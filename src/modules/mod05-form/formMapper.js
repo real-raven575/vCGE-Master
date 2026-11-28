@@ -15,6 +15,7 @@
 import { NAME_PREFIXES, NAME_SUFFIXES, REGIONS, DEFAULT_COUNTRY, SOCIAL_HOSTS, splitStreetUnit, websiteTypeFor, socialProfileUrl } from '../../share/contactOptions.js';
 import { wordSwaps, guessesFor } from '../mod04-ocr/guesses.js';
 import { fixTown } from './zipTowns.js';
+import { isCommonFirstName } from './firstNames.js';
 
 export class ContactFormMapper {
     constructor() {
@@ -137,6 +138,15 @@ export class ContactFormMapper {
             const kind = phones.length === 1 ? phones[0].label || line.label : null;
             line.role = PHONE_ROLE[kind] || 'phone';
         });
+        // A phone number with a digit too few or too many ("616-555-014") is kept as a phone and asked about, not lost
+        // to Ignore: written after a phone label, or in the 3-3-n shape of one (Team 9to5's phone checker, HQ-0427).
+        lines.forEach(line => {
+            if (!free(line)) return;
+            const ask = phoneDigitCountAsk(line.body, !!PHONE_ROLE[line.label]);
+            if (!ask) return;
+            line.role = PHONE_ROLE[line.label] || 'phoneWork';
+            line.check = ask;
+        });
 
         // Address: City, ST ZIP (comma optional, state as code or full name, OCR slips repaired); street above it
         for (let i = 0; i < lines.length; i++) {
@@ -192,6 +202,8 @@ export class ContactFormMapper {
             // How big it is printed (HQ-0427, the Herd's ideas for Glyph): a name is usually set larger than the lines
             // around it. A clue, never a rule: the email username (+3) and the title and company words still decide.
             score += nameSizeBonus(line.size);
+            // A common first name in front is one clue more (firstNames.js, HQ-0427); smaller than the email match.
+            if (words.length > 1 && isCommonFirstName(words[0])) score += FIRST_NAME_BONUS;
             candidates.push({ line, index, score, trimmed, ofDomain: !!domain && domainMatches(line.text, domain) });
         });
         // A name-shaped line that spells the web or email domain ("Brightpath Tech", brightpathtech.com) is the company
@@ -302,7 +314,10 @@ export class ContactFormMapper {
             const ask = line.atAsk || line.check ? line.atAsk || null : line.role === 'email' || line.role === 'website' ? (lookalikeAsk(text) || commonDomainAsk(text) || (line.role === 'email' && domainMismatchAsk(text, site)))
                 : line.role === 'organization' ? companyMismatchAsk(text, site, (lines.find(l => l.role === 'email') || {}).text) : null;
             if (ask) line.check = ask.check;
-            const guesses = ask ? ask.guesses : line.check && line.unsure ? guessesFor(text, line.swaps) : [];
+            const read2 = ask ? ask.guesses : line.check && line.unsure ? guessesFor(text, line.swaps) : [];
+            // An unsure name line also offers the name its email spells ("jane.doe@" is "Jane Doe"; History, HQ-0427).
+            const fromMail = line.role === 'name' && (line.unsure || line.low) ? nameFromEmail(text, (lines.find(l => l.role === 'email') || {}).text) : null;
+            const guesses = fromMail ? [fromMail, ...read2.filter(g => g !== fromMail)].slice(0, 3) : read2;
             return { text, role: line.role || 'ignore', icon: line.icon, ...(line.check ? { check: line.check } : {}), ...(guesses.length ? { guesses } : {}) };
         // Scraps left on Ignore (3 letters or digits at most: "ne", "J y", "oF", "3") are wood grain, a logo's edge or
         // a split the joins above did not take; they are not listed (build 562 phone run: about 15 of them on a wood table).
@@ -532,6 +547,9 @@ function rejoinSplitLines(raw) {
 }
 
 /** 3 letters or digits at most: too little to be any field (see the end of classifyLines). */
+/** How much a common first name in front adds to a name line's score (the email username adds 3). */
+export const FIRST_NAME_BONUS = 0.5;
+
 /** A name candidate's bonus for its printed size (MOD04 lineSize: its height over a usual line's): +0.75 when set at
  * least 1.25 times as tall, -0.25 when at most 0.8 times, else 0 (also when the size is unknown). */
 export function nameSizeBonus(size) {
@@ -585,6 +603,20 @@ const FREE_MAIL = /^(?:gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|aol
 const ICON_LABEL = { phone: 'work', mobile: 'mobile', fax: 'fax', home: 'home', email: 'email', web: 'web' };
 // Review-picker role for a phone line whose type is known.
 const PHONE_ROLE = { work: 'phoneWork', mobile: 'phoneMobile', home: 'phoneHome', fax: 'phoneFax' };
+
+/**
+ * The ask for a phone number with the wrong count of digits, or null. `labelled` is true after a phone label (Tel, Cell,
+ * a phone icon...), when any run of 7 to 13 digits counts; without one only the 3-3-n shape of a phone number does, so
+ * a ZIP+4 or a street number is never asked about. US and Canada numbers have 10 digits, or 11 starting with 1.
+ */
+export function phoneDigitCountAsk(body, labelled) {
+    const t = String(body || '').trim();
+    if (findPhones(t).length || /[A-Za-z]{2}/.test(t.replace(/\b(?:x|ext)\b/gi, ''))) return null;
+    const shaped = labelled ? /^\+?[\d\s().\-]{7,}$/.test(t) : /^\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{2,6}$/.test(t);
+    const digits = t.replace(/\D/g, '').length;
+    if (!shaped || digits < 7 || digits > 13) return null;
+    return `This phone number has ${digits} digits; a US number has 10. Please check it.`;
+}
 
 /** A line whose own shape shows it was read right: one whole phone number, an email or web address, or a fitting City/State/ZIP. */
 function provenByShape(line) {
@@ -907,6 +939,22 @@ function surnameFromEmail(name, local) {
     if (!found) return name;
     const spelled = last === last.toUpperCase() ? found.toUpperCase() : found[0].toUpperCase() + found.slice(1);
     return [...words.slice(0, -1), spelled].join(' ');
+}
+
+/**
+ * The name an email's user name spells, when it is two words joined by a dot, dash or underscore ("jane.doe@",
+ * "j_doe@" is too short): "Jane Doe". Null when it is not that shape or already matches the name as read
+ * (HQ-0427, Team History: a guess on an unsure name line, never a change).
+ */
+export function nameFromEmail(name, email) {
+    const m = /([A-Za-z][A-Za-z'-]*[._-][A-Za-z][A-Za-z'-]*)@/.exec(String(email || ''));
+    if (!m) return null;
+    const parts = m[1].split(/[._]|-(?=[A-Za-z]{2})/).filter(Boolean);
+    if (parts.length !== 2 || parts.some(p => p.replace(/[^A-Za-z]/g, '').length < 2)) return null;
+    const cap = (w) => w[0].toUpperCase() + w.slice(1).toLowerCase();
+    const guess = parts.map(cap).join(' ');
+    const plain = (t) => String(t || '').toLowerCase().replace(/[^a-z]/g, '');
+    return plain(guess) === plain(name) ? null : guess;
 }
 
 function editDistance(a, b) {
