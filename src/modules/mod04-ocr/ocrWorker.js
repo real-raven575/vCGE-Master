@@ -83,6 +83,10 @@ export const OCR_UNSURE_WORD_CONFIDENCE = 50;
 // Straight cards rarely have unsure lines, and a re-read that is not clearly surer changes nothing.
 export const SECOND_LOOK_PAGE_SEG_MODE = '7';                  // one line of text
 export const SECOND_LOOK_SCALE = 2;
+// Tiny type (Team Creative's idea, HQ-0427): a line under TINY_TYPE_PX tall in the reader's pixels goes first in the
+// second look and is enlarged TINY_TYPE_SCALE times, since small print is where the reader slips most.
+export const TINY_TYPE_PX = 12;
+export const TINY_TYPE_SCALE = 3;
 // Shear of the strip (x moves by shear * y): negative straightens text that leans backwards ("\"), positive forwards.
 export const SECOND_LOOK_SHEARS = [0, -0.15, -0.3, 0.15, 0.3];
 export const SECOND_LOOK_MAX_LINES = 3;
@@ -131,6 +135,15 @@ export const COLOUR_LOOK_MIN_CONFIDENCE = 60;
 export const COLOUR_LOOK_BUDGET_MS = 6000;
 
 /** Thrown when the photo is too blurry or unclear to read; the caller should ask for a new photo. */
+// Look-win log (Team HomeLab idea #8, HQ-0427): how many lines each extra look changed on the last scan, so the lab
+// can see which looks earn their time and retire the weak ones. Counts only, never text; reset when a scan starts.
+const LOOK_NAMES = ['second', 'digits', 'faint', 'colour'];
+let lookWins = Object.fromEntries(LOOK_NAMES.map(n => [n, 0]));
+function resetLookWins() { lookWins = Object.fromEntries(LOOK_NAMES.map(n => [n, 0])); }
+function countLookWin(name) { lookWins[name] += 1; }
+/** The per-look win counts of the last scan, as a fresh copy: { second, digits, faint, colour }. */
+export function lookWinsOfLastScan() { return { ...lookWins }; }
+
 export class OcrUnreadableError extends Error {
     /** `sharp`: the photo itself looked sharp (OCR_SHARP_BLUR), so the card's lettering is what could not be read. */
     constructor(confidence, readableWords, sharp = false) {
@@ -516,11 +529,11 @@ export function joinDigitsLook(text, words, reread) {
 }
 
 /** The strip of `page` (an image) inside `box`, padded, enlarged and sheared, as a PNG data URL. */
-function stripImage(page, box, shear) {
+function stripImage(page, box, shear, scale = SECOND_LOOK_SCALE) {
     const h = box.y1 - box.y0;
     const x0 = Math.max(0, box.x0 - 0.15 * h), x1 = Math.min(page.naturalWidth, box.x1 + 0.35 * h);
     const y0 = Math.max(0, box.y0 - 0.35 * h), y1 = Math.min(page.naturalHeight, box.y1 + 0.35 * h);
-    const width = Math.round((x1 - x0) * SECOND_LOOK_SCALE), height = Math.round((y1 - y0) * SECOND_LOOK_SCALE);
+    const width = Math.round((x1 - x0) * scale), height = Math.round((y1 - y0) * scale);
     const extra = Math.ceil(Math.abs(shear) * height);
     const canvas = document.createElement('canvas');
     canvas.width = width + extra;
@@ -541,8 +554,18 @@ function stripImage(page, box, shear) {
  * reading wins (secondLookWins). Changes `lines` in place. Best effort: a failure keeps the first reading; only a wipe
  * (OcrCancelledError) ends the scan.
  */
+/** Whether a second-look box is tiny type (under TINY_TYPE_PX tall). */
+export function isTinyType(box) { return !!box && box.y1 - box.y0 < TINY_TYPE_PX; }
+
+/** The lines the second look reads, in order: tiny type first, then least sure first; at most SECOND_LOOK_MAX_LINES. */
+export function secondLookOrder(lines) {
+    return lines.filter(l => l.look)
+        .sort((a, b) => (isTinyType(b.look.box) - isTinyType(a.look.box)) || a.look.confidence - b.look.confidence)
+        .slice(0, SECOND_LOOK_MAX_LINES);
+}
+
 async function secondLook(worker, processedImage, lines, started) {
-    const todo = lines.filter(l => l.look).sort((a, b) => a.look.confidence - b.look.confidence).slice(0, SECOND_LOOK_MAX_LINES);
+    const todo = secondLookOrder(lines);
     if (!todo.length) return;
     const until = Date.now() + SECOND_LOOK_BUDGET_MS;
     try {
@@ -554,7 +577,7 @@ async function secondLook(worker, processedImage, lines, started) {
             let best = null;
             for (const shear of SECOND_LOOK_SHEARS) {
                 if (Date.now() > until) break;
-                const { data } = await readWithin(worker, stripImage(page, line.look.box, shear), OCR_READ_TIMEOUT_MS);
+                const { data } = await readWithin(worker, stripImage(page, line.look.box, shear, isTinyType(line.look.box) ? TINY_TYPE_SCALE : SECOND_LOOK_SCALE), OCR_READ_TIMEOUT_MS);
                 if (generation !== started) throw new OcrCancelledError();
                 const words = refineLines(data.lines || []).flatMap(l => l.words).filter(w => w.text && w.text.trim());
                 if (!words.length) continue;
@@ -564,6 +587,7 @@ async function secondLook(worker, processedImage, lines, started) {
             }
             const text = secondLookWins(line.look.confidence, best) && joinSecondLook(line.text, line.look.word, best.text);
             if (!text) continue;
+            countLookWin('second');
             console.log(`[${MODULE_ID}] Second look: a line read again with confidence ${Math.round(best.confidence)} (was ${Math.round(line.look.confidence)})`);
             line.alts = mergeReadingAlts(line.text, line.alts, text, altsForText(text, [...line.look.before, ...best.words]));
             line.text = text;
@@ -620,6 +644,7 @@ async function digitsLook(worker, processedImage, lines, started) {
             }
             const text = digitsLookWins(line.digits, best) && joinDigitsLook(line.text, line.digits.words, best.text);
             if (!text) continue;
+            countLookWin('digits');
             console.log(`[${MODULE_ID}] Digits look: a phone number read again in digits only, confidence ${Math.round(best.confidence)} (was ${Math.round(line.digits.confidence)})`);
             const all = [...line.digits.before, ...best.words, ...line.digits.after];
             line.alts = mergeReadingAlts(line.text, line.alts, text, altsForText(text, all));
@@ -689,6 +714,7 @@ async function faintLook(worker, processedImage, data, found, started) {
             const text = trimStripText(words.map(w => w.text).join(' '));
             const real = words.some(w => w.confidence >= 60 && (w.text.match(/[A-Za-z0-9]/g) || []).length >= 3);
             if (!text || !real || confidence < FAINT_LOOK_MIN_CONFIDENCE || known.has(text.toLowerCase())) continue;
+            countLookWin('faint');
             console.log(`[${MODULE_ID}] Faint look: a light line read with confidence ${confidence}`);
             known.add(text.toLowerCase());
             const at = found.findIndex(l => l.y > band.y0);
@@ -765,6 +791,7 @@ async function colourLook(worker, imageSrc, data, found, started) {
                 const text = trimStripText(words.map(w => w.text).join(' '));
                 const real = words.some(w => w.confidence >= 60 && (w.text.match(/[A-Za-z0-9]/g) || []).length >= 3);
                 if (!text || !real || confidence < COLOUR_LOOK_MIN_CONFIDENCE || known.has(text.toLowerCase())) continue;
+                countLookWin('colour');
                 console.log(`[${MODULE_ID}] Colour look: a line on a coloured band read in the ${strip.channel} channel${strip.flipped ? ', flipped' : ''}, confidence ${confidence}`);
                 known.add(text.toLowerCase());
                 const y = band.y0 + (line.bbox ? Math.round(line.bbox.y0 / SECOND_LOOK_SCALE) : 0);
@@ -831,6 +858,7 @@ async function linesWithIcons(processedImage, data) {
 export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOUT_MS, readTimeoutMs = OCR_READ_TIMEOUT_MS, onStatus = () => {}, gate = true } = {}) {
     console.log(`[${MODULE_ID}] Starting OCR extraction pipeline...`);
     const started = generation;
+    resetLookWins();
     let cancel;
     const cancelled = new Promise((_, reject) => { cancel = reject; });
     cancelled.catch(() => {});

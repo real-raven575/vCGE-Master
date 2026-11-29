@@ -1758,6 +1758,22 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('worker lock blocks XHR, importScripts and WebSocket to other hosts', xhr === 'blocked' && imp === 'blocked' && ws === 'blocked', [xhr, imp, ws].join());
   const evil = run('#' + encodeURIComponent('https://example.com/evil.js'));
   ok('worker lock refuses to load a worker script from another host', evil.error && evil.loaded.length === 0);
+  // Model pin (Vault, HQ-0427): the guard's fingerprint is the bundled model's, and a swapped model is refused.
+  const nodeCrypto = await import('node:crypto');
+  const model = fs.readFileSync(`${R}/vendor/tesseract/lang/eng.traineddata.gz`);
+  const pinned = (code.match(/MODEL_SHA256 = '([0-9a-f]{64})'/) || [])[1];
+  ok('model pin: the guard pins the bundled model\'s sha256', pinned === nodeCrypto.createHash('sha256').update(model).digest('hex'));
+  const asResponse = (bytes) => ({ ok: true, clone() { return this; }, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+  const pin = (bytes) => {
+    class XHR { open() {} }
+    const self = { location: { href: `http://localhost/src/modules/mod01-shell/workerGuard.js#${encodeURIComponent('http://localhost/src/vendor/tesseract/worker.min.js')}` },
+      fetch: async () => asResponse(bytes), importScripts() {}, XMLHttpRequest: XHR, crypto: globalThis.crypto };
+    vm.runInContext(code, vm.createContext({ self, XMLHttpRequest: XHR, Request: class {}, URL, console: { warn() {} }, Promise, TypeError, Error, decodeURIComponent, Uint8Array, Array }));
+    return self.fetch('http://localhost/src/vendor/tesseract/lang/eng.traineddata.gz').then(() => 'loaded', (e) => e.message);
+  };
+  const swapped = Buffer.from(model); swapped[100] ^= 0xff;
+  const [kept, refused] = await Promise.all([pin(model), pin(swapped)]);
+  ok('model pin: the bundled model loads and a changed one is refused', kept === 'loaded' && /pinned fingerprint/.test(refused), `${kept} / ${refused}`);
 }
 
 // MOD06 3D Card: logo trimming and tone (pure pixel logic), and the card look kept in the contact
@@ -3123,6 +3139,20 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('colour bands: the strip uses the red channel, flipped so the band is light and the letters dark', strip.channel === 'R' && strip.flipped && at(10, 25) > 200 && at(48, 40) < 50, JSON.stringify({ c: strip.channel, f: strip.flipped, band: at(10, 25), ink: at(48, 40) }));
 
   const { lineSize } = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const tiny = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const lk = (h, c) => ({ look: { box: { x0: 0, y0: 0, x1: 100, y1: h }, confidence: c } });
+  const order = tiny.secondLookOrder([lk(30, 20), lk(10, 70), lk(30, 40), { text: 'sure' }, lk(9, 80)]);
+  ok('tiny type: lines under 12 px go first in the second look, then least sure first, at most 3 (Creative, HQ-0427)',
+    order.length === 3 && order[0].look.confidence === 70 && order[1].look.confidence === 80 && order[2].look.confidence === 20
+    && tiny.isTinyType({ y0: 0, y1: 11 }) && !tiny.isTinyType({ y0: 0, y1: 12 }) && tiny.TINY_TYPE_SCALE > tiny.SECOND_LOOK_SCALE);
+  const { lookWinsOfLastScan } = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const wins = lookWinsOfLastScan();
+  wins.second = 99;
+  ok('look-win log: four looks start at zero and the getter hands out a copy (HomeLab #8, HQ-0427)',
+    JSON.stringify(lookWinsOfLastScan()) === JSON.stringify({ second: 0, digits: 0, faint: 0, colour: 0 }));
+  const ocrSrc = (await import('node:fs')).readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
+  ok('look-win log: every extra look counts its wins, and a scan starts the count over',
+    ['second', 'digits', 'faint', 'colour'].every(n => ocrSrc.includes(`countLookWin('${n}')`)) && /const started = generation;\n    resetLookWins\(\);/.test(ocrSrc));
   ok('line size: a line 1.5 times a usual line is size 1.5; unknown sizes give nothing', lineSize({ bbox: { y0: 0, y1: 45 } }, 30).size === 1.5 && Object.keys(lineSize({}, 30)).length === 0 && Object.keys(lineSize({ bbox: { y0: 0, y1: 45 } }, 0)).length === 0);
 
   const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
@@ -3134,6 +3164,23 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('name size: the line printed largest wins the name over an earlier one', roles([{ text: 'Avery Collins', size: 1 }, { text: 'Jordan Patel', size: 1.6 }])['Jordan Patel'] === 'name');
   ok('name size: the email username still beats size', roles([{ text: 'Avery Collins', size: 1 }, { text: 'Jordan Patel', size: 1.6 }, { text: 'avery.collins@northwind.com' }])['Avery Collins'] === 'name');
 
+  ok('name from email: jane.doe@ spells Jane Doe; a one-word user name or a match gives nothing (History, HQ-0427)',
+    fm.nameFromEmail('Jone Dae', 'jane.doe@northwind.example') === 'Jane Doe' && fm.nameFromEmail('Jane Doe', 'jane.doe@northwind.example') === null
+    && fm.nameFromEmail('Jone', 'jdoe@northwind.example') === null && fm.nameFromEmail('X', 'j.d@northwind.example') === null && fm.nameFromEmail('Ann Lee', 'ann_lee@northwind.example') === null);
+  const unsureName = mapper.classifyLines([{ text: 'Jone Dae', unsure: ['Jone'], lowConfidence: false }, { text: 'jane.doe@northwind.example' }]).find(l => l.role === 'name');
+  ok('name from email: an unsure name line offers the email\'s spelling first', !!unsureName && (unsureName.guesses || [])[0] === 'Jane Doe', JSON.stringify(unsureName));
+  const fnl = await import(`${R}/modules/mod05-form/firstNames.js`);
+  ok('first names: common names count, accents and capitals folded, other words do not (HQ-0427)',
+    fnl.isCommonFirstName('José') && fnl.isCommonFirstName('AVERY') && fnl.isCommonFirstName('Jordan') && !fnl.isCommonFirstName('Northwind') && fnl.FIRST_NAMES.size > 400);
+  ok('first names: with no other clue, a line starting with a common first name wins the name over an earlier one',
+    roles([{ text: 'Quill Harbor' }, { text: 'Sarah Quinlan' }])['Sarah Quinlan'] === 'name');
+  ok('first names: the list is plain data (no imports, network or storage)', !/^import |fetch\(|localStorage|https?:\/\//m.test((await import('node:fs')).readFileSync(`${R}/modules/mod05-form/firstNames.js`, 'utf8')));
+  ok('phone checker: a 9-digit number after Tel, or in the 3-3-n shape, is asked about; ZIP+4, streets and whole numbers are not (9to5, HQ-0427)',
+    /has 9 digits/.test(fm.phoneDigitCountAsk('616-555-014', false)) && /has 9 digits/.test(fm.phoneDigitCountAsk('616 555 014', true))
+    && fm.phoneDigitCountAsk('49503-1234', false) === null && fm.phoneDigitCountAsk('1234 Main St', true) === null && fm.phoneDigitCountAsk('616-555-0140', true) === null);
+  const shortPhone = mapper.classifyLines([{ text: 'Avery Collins' }, { text: 'Tel: 616-555-014' }, { text: 'Grand Rapids, MI 49503-1234' }]);
+  ok('phone checker: the short number stays a work phone with its ask, and the ZIP+4 line keeps its role',
+    shortPhone[1].role === 'phoneWork' && /has 9 digits/.test(shortPhone[1].check || '') && shortPhone[2].role === 'cityStateZip', JSON.stringify(shortPhone));
   ok('common domains: gmai1.com asks for gmail.com', (fm.commonDomainAsk('jo@gmai1.com') || {}).guesses?.[0] === 'jo@gmail.com');
   ok('common domains: hotmial.com asks for hotmail.com', (fm.commonDomainAsk('jo@hotmial.com') || {}).guesses?.[0] === 'jo@hotmail.com');
   ok('common domains: .corn asks for .com, on a web address too', (fm.commonDomainAsk('www.acme.corn') || {}).guesses?.[0] === 'www.acme.com' && (fm.commonDomainAsk('jo@acme.corn') || {}).guesses?.[0] === 'jo@acme.com');
