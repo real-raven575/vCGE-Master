@@ -1691,6 +1691,29 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   hold = false; statuses = [];
   await ocr.executeOCRScan('data:image/png;base64,x', { onStatus: s => statuses.push(s) });
   ok('the scan after a timeout starts a fresh engine', created === before.created + 1 && statuses.join() === 'starting,reading', `${created} ${statuses.join()}`);
+  // A later pass running out of time stops the reader mid-scan (Night Shift 2026-11-28 hang, band card 143 on 11-29).
+  // Tesseract.js 5.1.1 never answers a job sent to a stopped reader, so every later step must not wait on it.
+  {
+    const sharedTesseract = globalThis.Tesseract;
+    share.globalEventBus.publish(share.Events.VAULT_WIPED, { reason: 'test' });
+    await new Promise(res => setTimeout(res, 0));
+    let reads = 0, stoppedReaders = 0;
+    globalThis.Tesseract = { createWorker: async () => { let dead = false; return {
+      setParameters: async () => (dead ? new Promise(() => {}) : undefined),
+      recognize: async () => {
+        if (dead) return new Promise(() => {});
+        reads++;
+        if (reads === 4) return new Promise(() => {});   // the second turned read runs out of time: the reader is stopped
+        return { data: reads === 3 ? { text: 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com', confidence: 70, words: words(14, 90) } : { text: '~ |', confidence: 20, words: words(1, 30) } };
+      },
+      terminate() { dead = true; stoppedReaders++; } }; } };
+    const limit = new Promise(res => setTimeout(() => res('still waiting after 3 s'), 3000));
+    const late = await Promise.race([ocr.executeOCRScan('data:image/png;base64,x', { readTimeoutMs: 50 }).catch(e => e), limit]);
+    ok('a pass that runs out of time mid-scan: the scan still ends, with the best reading so far, and never waits on the stopped reader',
+      late && late.text === 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com' && late.confidence === 70 && reads === 4 && stoppedReaders === 1,
+      typeof late === 'string' ? late : JSON.stringify({ reads, stoppedReaders, text: late && late.text, error: late && late.message }));
+    globalThis.Tesseract = sharedTesseract;
+  }
   const curve = [0, 2000, 10000, 27500, 50000, 55000, 90000].map(t => ocr.readProgress(t));
   ok('the read wash fills fast, then slower than real time, full exactly at the 55 s read limit', curve[0] === 0 && curve[3] === 0.75 && curve[5] === 1 && curve[6] === 1 && curve.every((v, i) => i === 0 || v >= curve[i - 1]) && curve[2] > 10000 / 55000, curve.join());
   ok('OCR no longer exposes a duplicate parser', !('parseExtractedTextToSchema' in ocr));

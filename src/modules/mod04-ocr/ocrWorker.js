@@ -32,9 +32,14 @@ let cancelRunning = null;
 // 137281776598, right after a wipe had stopped another reader); memory held by the old reader is the likely cause.
 let retiring = null;
 export const RETIRE_WAIT_MS = 3000;
+// Every reader that has been stopped. Tesseract.js 5.1.1 never answers a job sent to a stopped reader (its send()
+// throws "Cannot read properties of null (reading 'postMessage')" where nothing catches it), so a later step of the
+// same scan that asked it anything waited forever (Night Shift hang, 2026-11-28; band card 143, 2026-11-29).
+const stoppedReaders = new WeakSet();
 
 /** Stops `worker` and notes it, so the next reader starts only once it is gone. */
 function retire(worker) {
+    stoppedReaders.add(worker);
     const stopped = Promise.resolve().then(() => worker.terminate()).catch(() => {});
     retiring = stopped;
     stopped.then(() => { if (retiring === stopped) retiring = null; });
@@ -184,6 +189,20 @@ export class OcrTimeoutError extends Error {
         this.name = 'OcrTimeoutError';
         this.code = 'OCR_TIMEOUT';
     }
+}
+
+/** Thrown inside a scan when one of its steps would ask a reader that was stopped earlier in the same scan; the step keeps the reading it had. */
+export class OcrReaderStoppedError extends Error {
+    constructor() {
+        super('The reader was stopped earlier in this scan');
+        this.name = 'OcrReaderStoppedError';
+    }
+}
+
+/** worker.setParameters, or OcrReaderStoppedError at once when the reader was stopped (it would never answer). */
+function setParams(worker, params) {
+    if (stoppedReaders.has(worker)) return Promise.reject(new OcrReaderStoppedError());
+    return worker.setParameters(params);
 }
 
 /** Thrown when the OCR engine cannot start; the caller should tell the user and leave the form untouched. */
@@ -572,7 +591,7 @@ async function secondLook(worker, processedImage, lines, started) {
         const page = new Image();
         page.src = processedImage;
         await page.decode();
-        await worker.setParameters({ tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE });
+        await setParams(worker, { tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE });
         for (const line of todo) {
             let best = null;
             for (const shear of SECOND_LOOK_SHEARS) {
@@ -629,7 +648,7 @@ async function digitsLook(worker, processedImage, lines, started) {
         const page = new Image();
         page.src = processedImage;
         await page.decode();
-        await worker.setParameters({ tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE, tessedit_char_whitelist: DIGITS_LOOK_CHARS });
+        await setParams(worker, { tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE, tessedit_char_whitelist: DIGITS_LOOK_CHARS });
         for (const line of todo) {
             let best = null;
             for (const shear of DIGITS_LOOK_SHEARS) {
@@ -700,7 +719,7 @@ async function faintLook(worker, processedImage, data, found, started) {
         const page = new Image();
         page.src = processedImage;
         await page.decode();
-        await worker.setParameters({ tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE });
+        await setParams(worker, { tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE });
         const known = new Set(found.map(l => l.text.toLowerCase()));
         for (const band of bands) {
             if (Date.now() > until) break;
@@ -963,7 +982,7 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
  */
 async function secondBinarize(worker, processedImage, first, timeoutMs, started) {
     try {
-        await worker.setParameters({ thresholding_method: THRESHOLD_LOCAL });
+        await setParams(worker, { thresholding_method: THRESHOLD_LOCAL });
         const second = await readWithin(worker, processedImage, timeoutMs);
         if (generation !== started) throw new OcrCancelledError();
         const was = Math.round(first.data.confidence || 0), now = Math.round(second.data.confidence || 0);
@@ -1048,7 +1067,7 @@ async function tryTurns(worker, processedImage, first, timeoutMs, started) {
             if (error instanceof OcrCancelledError) throw error;
             console.warn(`[${MODULE_ID}] Reading the photo turned ${quarter * 90}° stopped, kept the best so far:`, error);
             // A read past its time limit retired the worker: no more turns with it.
-            if (error instanceof OcrTimeoutError) break;
+            if (error instanceof OcrTimeoutError || error instanceof OcrReaderStoppedError) break;
         }
     }
     return best;
@@ -1063,6 +1082,7 @@ export function isEngineCrash(error) {
 
 /** worker.recognize, or OcrTimeoutError after `timeoutMs`; a worker that ran out of time is stopped, so the next scan starts a fresh one. */
 async function readWithin(worker, image, timeoutMs) {
+    if (stoppedReaders.has(worker)) throw new OcrReaderStoppedError();
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new OcrTimeoutError(timeoutMs)), timeoutMs); });
     try {
