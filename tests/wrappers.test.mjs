@@ -304,5 +304,28 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   ok('Code guide: system fonts only (nothing downloaded), and no draft banner', !/@import|@font-face|url\(\s*['"]?https?:/i.test(gCss) && !/Draft for/.test(guide));
 }
 
+// --- Terms of Service page (site/terms, public site only; raven575 14:53 UTC 2026-11-29 for the Play trader form) ---
+{
+  const terms = read('site/terms/index.html');
+  const pages = read('.github/workflows/pages.yml');
+  const vite = read('vite.config.mjs');
+  const listing = JSON.parse(read('store/listing.json'));
+  ok('Terms page: published by the Pages workflow after the build, never inside the app bundles, and named in listing.json',
+    /run: cp -r site\/terms dist\/terms/.test(pages) && pages.indexOf('cp -r site/terms') > pages.indexOf('npm run build') && !/site\/terms/.test(vite)
+      && listing.termsOfServiceUrl === 'https://real-raven575.github.io/vCGE-Master/terms/');
+  ok('Terms page: no scripts, no inline styles, and a CSP that loads nothing from another site',
+    !/<script|\sstyle=|<style/i.test(terms) && /default-src 'none'; style-src 'self'; img-src 'self'/.test(terms));
+  const tLinks = [...terms.matchAll(/\s(?:src|href)="([^"]+)"/g)].map(m => m[1]);
+  const tAway = [...new Set(tLinks.filter(u => /^https?:/.test(u)))].sort();
+  ok('Terms page: the only outside links are the privacy policy, the licence and the issues page',
+    JSON.stringify(tAway) === JSON.stringify(['https://github.com/real-raven575/vCGE-Master/blob/main/LICENSE.md', 'https://github.com/real-raven575/vCGE-Master/blob/main/PRIVACY.md', 'https://github.com/real-raven575/vCGE-Master/issues']), tAway.join(' '));
+  ok('Terms page: every local file it uses is inside its own folder, so it works on any host',
+    tLinks.filter(u => !/^https?:/.test(u) && u !== '../').every(u => !u.includes('/') && existsSync(ROOT + 'site/terms/' + u)));
+  ok('Terms page: matches the app (no internet, $0.99 store price, publisher, copyright), no tagline (CASH-0053), never "local contact management"',
+    /does not connect to the internet/.test(terms) && /\$0\.99 USD/.test(terms) && /<b>Publisher:<\/b> raven575/.test(terms)
+      && terms.includes('&copy; 2026 raven575, Herd of Helpers (claude) &amp; gemini')
+      && !/Never Lose Contact|Keep the person for good|local contact management/i.test(terms));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
