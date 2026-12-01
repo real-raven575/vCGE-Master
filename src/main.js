@@ -50,6 +50,7 @@ import { pictureSelect } from './modules/mod01-shell/pictureSelect.js';
 import { exportQrDialog, printChoiceDialog, sendChoiceDialog, renderOptions, cleanChoices, LOOK_SELECTS } from './modules/mod08-egress/exportDialogs.js';
 import { wireHatches, wireFalcon, flyFalcon, showReadyLights } from './modules/mod08-egress/airlockTouches.js';
 import { VaultStore, READINGS } from './modules/mod02-vault/vaultStore.js';
+import { initCheckIt, openCheckIt, closeCheckIt } from './modules/mod05-form/checkIt.js';
 
 const $ = (id) => document.getElementById(id);
 const IDLE_PURGE_SECONDS = 120;
@@ -957,7 +958,7 @@ function openReviewFrom(readings, photo = null, qr = null) {
     const unreadable = merged.filter(l => l.unreadable).map(l => ({ text: l.text, role: 'ignore', icon: l.icon || null, check: UNREADABLE_LINE_NOTE }));
     // A QR code's vCard, MECARD or web address is exact: its lines come first and win their fields (MOD07 qrReader.js).
     ocrReview = { lines: withQrLines([...formMapper.classifyLines(merged.filter(l => !l.unreadable)), ...unreadable], parseQrPayload(qrText)), fields: null };
-    if (quickMode && quickHandOff()) return;
+    if ((quickMode || (goMode && easyMode())) && quickHandOff()) return;
     renderOcrLines();
     $('ocrBackBtn').classList.toggle('hidden', !$('reviewImage').getAttribute('src'));
     readThumb.show(photo || reviewPhoto());
@@ -1080,6 +1081,8 @@ function quickLookAgain(missing) {
     deckToast(`One more look for ${describeMissing(missing)}: hold the card still.`);
     camera.initCamera();
 }
+// Check it (raven575, 2026-12-01): Quick Scan always, and Easy mode's Go, open the one-page check before anything leaves.
+const easyMode = () => document.documentElement.dataset.easymode === 'on';
 function quickHandOff() {
     const { fields } = formMapper.buildFields(ocrReview.lines);
     cardView.mergeContact(fields);
@@ -1092,6 +1095,13 @@ function quickHandOff() {
         return false;
     }
     closeReviewDialog();
+    openCheckIt(ocrReview.lines);
+    return true;
+}
+// Save to my phone on Check it: the contact goes to the phone's own new-contact screen through MOD08, then this card is wiped.
+function checkItSave() {
+    if (!vcgeQREngine.hasDetails(cardView.getContact())) { deckToast('There is nothing to save yet. Tap Scan again.'); return; }
+    setGo(false);
     expectExternalApp();
     const saved = egressController.newContact();
     if (saved === 'failed') { setQuick(false); cardView.showToast('No app on this phone opens a contact card.'); showCard('share'); return true; }
@@ -1190,6 +1200,24 @@ function wireIntake() {
         e.preventDefault(); e.stopImmediatePropagation();
         $('welcomeGoBtn').click();
     }, true);
+    // Easy mode: Go is Quick Scan (the photo takes itself), and "Use a photo or screenshot" reads a picture from the device;
+    // both end on Check it.
+    $('welcomeGoBtn').addEventListener('click', async (e) => {
+        if (easyMode()) { e.stopImmediatePropagation(); startQuickScan(); }
+    }, true);
+    $('easyPhotoBtn').addEventListener('click', async () => {
+        if (vaultMode !== 'open' || hasWork()) { deckToast('Finish or wipe the card you have open first.'); return; }
+        setGo(true);
+        await showCard('capture');
+        $('imageUpload').click();
+    });
+    initCheckIt({
+        getContact: () => cardView.getContact(),
+        setContact: (c) => { cardView.setContact(c); refresh(); },
+        onSave: checkItSave,
+        onAgain: () => { setQuick(false); setGo(false); cardView.clear(); refresh(); if (easyMode()) startQuickScan(); else showCard('capture'); },
+        onClose: () => { setQuick(false); setGo(false); showCard('fields'); }
+    });
     $('welcomeGoBtn').addEventListener('click', async () => {
         setGo(true);
         await showCard('capture');
@@ -1252,7 +1280,7 @@ function wireIntake() {
         // Go: read the photo as soon as it is on the crop step (its whole frame, as OK would)
         else if (goMode) $('reviewImage').addEventListener('load', () => setTimeout(() => { if (goMode && !$('runOcrBtn').disabled) runOcr(); }, 0), { once: true });
     });
-    globalEventBus.subscribe(Events.VAULT_WIPED, () => { setGo(false); setQuick(false); });
+    globalEventBus.subscribe(Events.VAULT_WIPED, () => { setGo(false); setQuick(false); closeCheckIt(); });
     globalEventBus.subscribe(Events.MEMORY_PURGED, () => { setGo(false); setQuick(false); });
 }
 

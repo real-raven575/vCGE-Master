@@ -3394,14 +3394,30 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         ok('quick scan: ?quick opens the camera straight away, and the word comes off the address', opened.quick === 'on' && opened.camera && opened.url === '', JSON.stringify(opened));
         await pQ.waitForFunction(() => /the photo takes itself/.test(document.getElementById('camHint').textContent), null, { timeout: 8000 }).catch(() => {});
         ok('quick scan: the hint says the photo takes itself once the card is found', /Hold still: the photo takes itself/.test(await pQ.textContent('#camHint')));
+        // Check it (raven575, 2026-12-01: Quick Scan always checks first): one page, a row per field, ✓ and ✗ on each
+        const checkShown = await pQ.waitForSelector('#checkItSheet:not(.hidden)', { timeout: 90000 }).then(() => true, () => false);
+        const rows = await pQ.evaluate(() => [...document.querySelectorAll('#checkItList .check-it-row')].map(r => ({ key: r.dataset.key, value: r.querySelector('.check-it-value').textContent,
+          ok: !!r.querySelector('.check-it-ok'), fix: !!r.querySelector('.check-it-fix') })));
+        ok('check it: the photo takes itself, is read, and Check it lists what was read, each row with ✓ and ✗, nothing sent yet',
+          checkShown && rows.length >= 2 && rows.every(r => r.ok && r.fix) && rows.some(r => /555/.test(r.value)), JSON.stringify(rows));
+        // ✗ on the email: it opens in place; the fix is kept
+        const emailRow = rows.findIndex(r => /^emails\./.test(r.key));
+        if (emailRow >= 0) {
+          await pQ.click(`#checkItList .check-it-row:nth-child(${emailRow + 1}) .check-it-fix`);
+          await pQ.fill('#checkItList .check-it-input', 'alex.fixed@example.com');
+          await pQ.click('#checkItList .check-it-done');
+        }
+        const fixedRow = await pQ.evaluate(() => [...document.querySelectorAll('#checkItList .check-it-value')].map(v => v.textContent).join('|'));
+        ok('check it: ✗ opens the line in place and the fix is kept', emailRow < 0 || /alex\.fixed@example\.com/.test(fixedRow), `${emailRow} ${fixedRow}`);
+        await pQ.click('#checkItSaveBtn');
         const dl = await download;
         const vcf = dl ? await dl.createReadStream().then(st => new Promise(res => { let t = ''; st.on('data', d => { t += d; }); st.on('end', () => res(t)); })) : '';
-        ok('quick scan: no press needed: the photo takes itself, is read and goes out as a .vcf with no review step', !!dl && /\.vcf$/.test(dl.suggestedFilename()) && /BEGIN:VCARD/.test(vcf) && /5550100|555-0100|alex@example\.com|Alex/i.test(vcf),
-          dl ? `${dl.suggestedFilename()} ${vcf.slice(0, 300)}` : 'no download');
+        ok('check it: Save to my phone sends the checked contact out through MOD08 (a .vcf here)', !!dl && /\.vcf$/.test(dl.suggestedFilename()) && /BEGIN:VCARD/.test(vcf) && /5550100|555-0100/i.test(vcf)
+          && (emailRow < 0 || /alex\.fixed@example\.com/.test(vcf)), dl ? `${dl.suggestedFilename()} ${vcf.slice(0, 300)}` : 'no download');
         await pQ.waitForFunction(() => !document.documentElement.dataset.quick && document.getElementById('firstName').value === '' && !document.getElementById('reviewImage').getAttribute('src'), null, { timeout: 8000 }).catch(() => {});
         const after = await pQ.evaluate(() => ({ quick: document.documentElement.dataset.quick || '', first: document.getElementById('firstName').value, photo: document.getElementById('reviewImage').getAttribute('src') || '',
           toast: (document.getElementById('toastMessage') || {}).textContent || '' }));
-        ok('quick scan: after the hand-off the card and photo are wiped and Quick Scan ends', after.quick === '' && after.first === '' && after.photo === '', JSON.stringify(after));
+        ok('quick scan: after the hand-off the card and photo are wiped, Check it is closed and Quick Scan ends', after.quick === '' && after.first === '' && after.photo === '' && await pQ.evaluate(() => document.getElementById('checkItSheet').classList.contains('hidden')), JSON.stringify(after));
         // The iPhone home-screen page (quick.html): no script; it sends the icon's press straight into Quick Scan
         const pQ2 = await ctxQ.newPage();
         await pQ2.goto(`${ORIGIN}quick.html`);
@@ -3835,30 +3851,59 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       await p.goto(ORIGIN); await p.waitForTimeout(400);
       return p;
     };
-    // First-run tour (raven575, 2026-11-11): on the very first start it opens by itself once the splash has gone, on the
-    // Welcome card; Skip closes it and tour=1 in vcge_settings keeps it from opening by itself again (Take a Tour still works)
+    // First start (raven575, 2026-12-01, replaces the tour opening by itself): once the splash has gone, the first-start
+    // page asks Easy or Expert (Easy picked first), then "Show me how to use vCGE" (the tour, no Skip) or "I've used vCGE
+    // before". Either saves the mode and tour=1, so it never shows again (Take a Tour still works)
     const SEEN = 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0;tour=1';
     let pH = await openH();
-    const early = await pH.evaluate(() => ({ layer: !!document.getElementById('welcomeLayer'), entry: localStorage.getItem('vcge_settings') }));
+    const early = await pH.evaluate(() => ({ page: !document.getElementById('firstRunPage').classList.contains('hidden'), layer: !!document.getElementById('welcomeLayer'), entry: localStorage.getItem('vcge_settings') }));
+    const firstPage = await pH.waitForSelector('#firstRunPage', { state: 'visible', timeout: 6000 }).then(() => true, () => false);
+    const pageState = await pH.evaluate(() => ({ easy: document.getElementById('firstRunEasy').getAttribute('aria-checked'), expert: document.getElementById('firstRunExpert').getAttribute('aria-checked'),
+      focus: document.activeElement && document.activeElement.id, layer: !!document.getElementById('welcomeLayer'),
+      splashGone: getComputedStyle(document.getElementById('vcgeSplash')).visibility === 'hidden' || getComputedStyle(document.getElementById('vcgeSplash')).opacity === '0' }));
+    ok('first start: not before the splash goes, then the first-start page with Easy picked and Show me how focused, no tour yet',
+      !early.page && !early.layer && early.entry === null && firstPage && pageState.easy === 'true' && pageState.expert === 'false' && pageState.focus === 'firstRunShowBtn' && !pageState.layer && pageState.splashGone, JSON.stringify({ early, pageState }));
+    // Expert, then Show me how: the six-step tour with no Skip, a close X instead
+    await pH.click('#firstRunExpert');
+    await pH.click('#firstRunShowBtn');
     const autoTour = await pH.waitForSelector('#tourTip', { state: 'visible', timeout: 6000 }).then(() => true, () => false);
-    const tourFirst = await pH.evaluate(() => ({ step: (document.getElementById('tourStep') || {}).textContent, skip: !!document.getElementById('tourSkipBtn'),
-      splashGone: getComputedStyle(document.getElementById('vcgeSplash')).visibility === 'hidden' || getComputedStyle(document.getElementById('vcgeSplash')).opacity === '0',
+    const tourFirst = await pH.evaluate(() => ({ step: (document.getElementById('tourStep') || {}).textContent, skip: !!document.getElementById('tourSkipBtn'), x: !!document.getElementById('tourCloseBtn'),
+      page: !document.getElementById('firstRunPage').classList.contains('hidden'), easymode: document.documentElement.dataset.easymode || null,
       art: (() => { const a = document.querySelector('#tourTip .vcge-tour-art'); return a ? { pilot: a.dataset.pilot, kind: a.dataset.art, hidden: a.getAttribute('aria-hidden'), h: a.getBoundingClientRect().height,
         svgH: a.querySelector('svg') ? a.querySelector('svg').getBoundingClientRect().height : 0, round: a.querySelector('svg g') ? getComputedStyle(a.querySelector('svg g path')).strokeLinecap : '' } : null; })() }));
-    ok('first-run tour: not before the splash goes, then opens by itself on step 1 with Skip tour', !early.layer && early.entry === null && autoTour && tourFirst.step === 'Step 1 of 6' && tourFirst.skip && tourFirst.splashGone, JSON.stringify({ early, tourFirst }));
+    ok('first start: Expert + Show me how opens the six-step tour with no Skip, and a close X', autoTour && tourFirst.step === 'Step 1 of 6' && !tourFirst.skip && tourFirst.x && !tourFirst.page && tourFirst.easymode === null, JSON.stringify(tourFirst));
     if (!EDITION_PLAIN) ok('tour art: step 1 shows Creative\'s Iris drawing, hidden from screen readers, up to 160 px, its styles from tour-art.css (round line ends)',
       !!tourFirst.art && tourFirst.art.pilot === 'iris' && tourFirst.art.kind === 'svg' && tourFirst.art.hidden === 'true' && tourFirst.art.h >= 60 && tourFirst.art.h <= 160
       && tourFirst.art.svgH >= 60 && tourFirst.art.round === 'round', JSON.stringify(tourFirst.art));
     else ok('plain edition: the tour shows no pilot art', tourFirst.art === null, JSON.stringify(tourFirst.art));
-    await pH.click('#tourSkipBtn');
-    const skipped = await pH.waitForSelector('#welcomeLayer', { state: 'detached', timeout: 5000 }).then(() => true, () => false);
-    ok('first-run tour: Skip closes it and remembers it in the one entry (tour=1), nothing else', skipped
+    await pH.click('#tourCloseBtn');
+    const closed = await pH.waitForSelector('#welcomeLayer', { state: 'detached', timeout: 5000 }).then(() => true, () => false);
+    ok('first start: the close X ends the tour; Expert and tour=1 are in the one entry, nothing else', closed
       && (await pH.evaluate(() => [localStorage.getItem('vcge_settings'), Object.keys(localStorage).join(), sessionStorage.length])).join('|') === `${SEEN}|vcge_settings|0`);
     { const oldH = pH; pH = await openH(); await oldH.close(); }
     await pH.waitForTimeout(2600);
-    ok('first-run tour: the next start does not open it by itself; Take a Tour still does', !(await pH.$('#welcomeLayer'))
+    ok('first start: the next start shows neither the page nor the tour; Take a Tour still opens it, with Skip', !(await pH.$('#welcomeLayer')) && !(await pH.isVisible('#firstRunPage'))
       && await pH.evaluate(() => document.getElementById('cardWelcome').classList.contains('is-current'))
-      && await pH.evaluate(() => { document.getElementById('welcomeTourBtn').click(); return !!document.getElementById('tourTip'); }));
+      && await pH.evaluate(() => { document.getElementById('welcomeTourBtn').click(); return !!document.getElementById('tourTip') && !!document.getElementById('tourSkipBtn'); }));
+    // Easy (as picked) + I've used vCGE before: straight in, Easy mode on (one GO, a photo button, no step bar), easy=2 saved
+    {
+      const ctxE = await plainContext(); await editionRoute(ctxE);
+      const pE = await ctxE.newPage();
+      await pE.goto(ORIGIN);
+      const shownE = await pE.waitForSelector('#firstRunPage', { state: 'visible', timeout: 6000 }).then(() => true, () => false);
+      await pE.click('#firstRunUsedBtn');
+      await pE.waitForTimeout(300);
+      const easyState = await pE.evaluate(() => ({ page: !document.getElementById('firstRunPage').classList.contains('hidden'), layer: !!document.getElementById('welcomeLayer'),
+        easymode: document.documentElement.dataset.easymode, easy: document.documentElement.dataset.easy, entry: localStorage.getItem('vcge_settings'),
+        photo: !!document.getElementById('easyPhotoBtn').offsetParent, steps: !!document.querySelector('.vcge-dock .vcge-steps').offsetParent }));
+      ok('first start: Easy + I\'ve used vCGE before goes straight in, in Easy mode (GO and a photo button, no step bar), easy=2 and tour=1 saved',
+        shownE && !easyState.page && !easyState.layer && easyState.easymode === 'on' && easyState.easy === 'on' && easyState.photo && !easyState.steps && easyState.entry === `${SEEN};easy=2`, JSON.stringify(easyState));
+      // Settings shows Easy mode on, and Bigger buttons on and fixed
+      await pE.evaluate(() => document.getElementById('navSettings') ? document.getElementById('navSettings').click() : null);
+      const sw = await pE.evaluate(() => ({ mode: document.getElementById('easyModeToggle').checked, big: document.getElementById('easyToggle').checked, fixed: document.getElementById('easyToggle').disabled }));
+      ok('easy mode: Settings shows Easy mode on, and Bigger buttons on and fixed', sw.mode && sw.big && sw.fixed, JSON.stringify(sw));
+      await ctxE.close();
+    }
     await pH.keyboard.press('Escape');
     { const oldH = pH; pH = await openH(); await oldH.close(); }
     const state = () => pH.evaluate(() => ({

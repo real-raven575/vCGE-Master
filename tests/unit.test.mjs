@@ -3252,5 +3252,56 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('square cards: the card finder allows a 1 : 1 card (Creative, HQ-0427)', ASPECT_RANGE[0] === 1 && !!sqQuad && Math.abs(sqQuad[0].x - 350) < 15 && Math.abs(sqQuad[2].y - 750) < 15, JSON.stringify(sqQuad));
 }
 
+// Easy mode, the first-start page and Check it (raven575, 2026-12-01; plan https://claude.ai/artifact/3iJLnT57xiHpNcbGvkWbix)
+{
+  const fs = await import('node:fs');
+  const st = await import(`${R}/modules/mod01-shell/settings.js`);
+  ok('easy mode: easy=2 is Easy, 1 stays Expert with bigger buttons (old Easy touch entries read the same), 3 is out of range',
+    st.isEasyMode(st.parseSettings('easy=2')) && !st.isEasyMode(st.parseSettings('easy=1')) && st.parseSettings('easy=1').easy === 1 && st.parseSettings('easy=3').easy === 0);
+  ok('easy mode: Easy always has the bigger buttons; Expert has them only when that switch is on',
+    st.easyCode(true, false) === 2 && st.easyCode(true, true) === 2 && st.easyCode(false, true) === 1 && st.easyCode(false, false) === 0);
+  const root = { dataset: {}, classList: { toggle() {} }, style: { setProperty() {}, removeProperty() {} } };
+  st.applySettings({ easy: 2 }, root); const easy = { ...root.dataset };
+  st.applySettings({ easy: 1 }, root); const bigger = { ...root.dataset };
+  st.applySettings({ easy: 0 }, root); const expert = { ...root.dataset };
+  ok('easy mode: Easy puts data-easy and data-easymode on <html>; bigger buttons alone only data-easy; Expert neither',
+    easy.easy === 'on' && easy.easymode === 'on' && bigger.easy === 'on' && !bigger.easymode && !expert.easy && !expert.easymode);
+  const mem = new Map();
+  const store = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  st.setEasyMode(true, store); const on = mem.get('vcge_settings');
+  st.setEasyMode(false, store); const off = mem.get('vcge_settings');
+  ok('easy mode: the first-start page saves the mode in the one vcge_settings entry, nothing else', on.endsWith(';easy=2') && !off.includes('easy=') && mem.size === 1, JSON.stringify({ on, off }));
+
+  const welcome = await import(`${R}/modules/mod01-shell/welcome.js`);
+  ok('easy tour: three steps (GO, a photo, Check it); Expert keeps the six-step tour',
+    welcome.tourStepsFor(true).length === 3 && welcome.tourStepsFor(false) === welcome.TOUR_STEPS && welcome.TOUR_STEPS.length === 6
+    && welcome.EASY_TOUR_STEPS[0].spot === '#welcomeGoBtn' && welcome.EASY_TOUR_STEPS[1].spot === '#easyPhotoBtn');
+  const wcode = fs.readFileSync(`${R}/modules/mod01-shell/welcome.js`, 'utf8');
+  ok('first-start page: the tour opened from it has no Skip, and a close X instead', /if \(!last && !firstRun\)/.test(wcode) && /firstRun \? el\('button', \{ type: 'button', id: 'tourCloseBtn'/.test(wcode));
+  ok('first-start page: either button saves the mode and tour=1, so it never shows again', /setEasyMode\(firstRunEasy\);\s*rememberTourSeen\(\);/.test(wcode));
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  ok('first-start page: Easy is picked first, then Show me how and I\'ve used vCGE before',
+    /id="firstRunEasy"[^>]*aria-checked="true"/.test(html) && /id="firstRunExpert"[^>]*aria-checked="false"/.test(html)
+    && html.includes('>Show me how to use vCGE<') && html.includes(">I've used vCGE before<"));
+
+  const ci = await import(`${R}/modules/mod05-form/checkIt.js`);
+  const contact = { firstName: 'Avery', lastName: 'Collins', organization: 'Northwind Plumbing', jobTitle: '', phones: [{ type: 'cell', value: '555-0142' }, { type: 'work', value: '555-0100' }],
+    emails: [{ type: 'work', value: 'avery@example.com' }], websites: [], street: '12 Main St', city: 'Springfield', state: 'IL', zip: '62701' };
+  const lines = [{ text: 'M 555-0142', unsure: true }, { text: 'Avery Collins' }];
+  const rows = ci.checkRows(contact, lines);
+  ok('check it: one row per field found, in card order, empty fields left out',
+    JSON.stringify(rows.map(r => r.key)) === '["name","organization","phones.0","phones.1","emails.0","street","city","state","zip"]' && rows[0].value === 'Avery Collins' && rows[2].label === 'Mobile', JSON.stringify(rows.map(r => r.key)));
+  ok('check it: a line the reader was unsure about says Please check; the others do not', rows[2].unsure === true && rows[0].unsure === false && rows[3].unsure === false);
+  const fixed = ci.applyRow(contact, 'name', 'Ana María Ruiz');
+  ok('check it: a fixed name splits into first and last, as the phone shows it', fixed.firstName === 'Ana María' && fixed.lastName === 'Ruiz' && contact.firstName === 'Avery');
+  const dropped = ci.applyRow(contact, 'phones.0', '  ');
+  const edited = ci.applyRow(contact, 'emails.0', 'avery@northwind.example');
+  ok('check it: an emptied row comes off the contact; an edited one keeps its type', dropped.phones.length === 1 && dropped.phones[0].value === '555-0100' && edited.emails[0].value === 'avery@northwind.example' && edited.emails[0].type === 'work' && contact.phones.length === 2);
+  const cicode = fs.readFileSync(`${R}/modules/mod05-form/checkIt.js`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  ok('check it: keeps nothing, sends nothing, writes no markup from read text', !/localStorage|sessionStorage|indexedDB|document\.cookie|globalEventBus|innerHTML|fetch\(|XMLHttpRequest/.test(cicode));
+  const main = fs.readFileSync(`${R}/main.js`, 'utf8');
+  ok('check it: Quick Scan always opens Check it, and Save goes out only through MOD08 newContact', /\(quickMode \|\| \(goMode && easyMode\(\)\)\) && quickHandOff\(\)/.test(main) && /openCheckIt\(ocrReview\.lines\)/.test(main) && /function checkItSave\(\)[\s\S]{0,400}egressController\.newContact\(\)/.test(main));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

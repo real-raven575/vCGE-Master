@@ -54,6 +54,7 @@
     <!-- MOD01 wide screens: laptop, monitor and wider get two panes and no scrolling (easy + premium plan, step 1) -->
     <link rel="stylesheet" href="src/modules/mod01-shell/layout-wide.css">
     <link rel="stylesheet" href="src/modules/mod01-shell/premium.css">
+    <link rel="stylesheet" href="src/modules/mod01-shell/easy-mode.css">
 </head>
 <body class="bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100 h-screen flex flex-col antialiased overflow-hidden">
     <!-- Opening splash (MOD01, CRTV-0020): the Herd of Helpers maker mark, "presents", then the vCGE logo (plain: the
@@ -118,6 +119,8 @@
                     <div class="r2-go">
                         <button id="welcomeGoBtn" type="button" class="r2-go-btn" aria-describedby="welcomeGoNote"><span aria-hidden="true">GO</span><span class="vcge-sr-only">Go</span></button>
                         <p id="welcomeGoNote" class="r2-go-note">Take the photo and the app does the rest. Or press Scan a card to go step by step.</p>
+                        <!-- Easy mode only (raven575, 2026-12-01): a photo or screenshot already on the device -->
+                        <button id="easyPhotoBtn" type="button" class="vcge-btn vcge-btn-quiet r2-easy-photo"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#photo"></use></svg>Use a photo or screenshot</button>
                     </div>
                     <div class="r2-privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Nothing is saved. Your card stays in memory and is wiped after you lock or close the app.</span></div>
                     <p id="welcomeTagline" class="r2-tag">Operation: Never Lose Contact</p>
@@ -646,6 +649,38 @@
     <!-- Settings sheet (0.8 redo R5, Creative's CRTV-0020 mock-up; MOD01): App theme swatches and Appearance, the
          platform style, text size and font, the Accessibility and Comfort switches, the Cornerstone credit and About. Kept in the one
          settings entry (settings.js). -->
+    <!-- First start (raven575, 2026-12-01): shown once, instead of the tour opening by itself. Easy / Expert at the top
+         (Easy picked first), then "Show me how" (the tour) or "I've used vCGE before". Either saves tour=1. -->
+    <div id="firstRunPage" class="vcge-firstrun hidden" role="dialog" aria-modal="true" aria-labelledby="firstRunTitle">
+        <div class="vcge-firstrun-panel">
+            <div class="vcge-firstrun-mode" role="radiogroup" aria-label="How vCGE works for you">
+                <button id="firstRunEasy" type="button" role="radio" aria-checked="true" class="vcge-firstrun-chip">Easy</button>
+                <button id="firstRunExpert" type="button" role="radio" aria-checked="false" class="vcge-firstrun-chip">Expert</button>
+            </div>
+            <p id="firstRunModeNote" class="vcge-firstrun-note">Easy: one button. Take a photo, check what was read, save it to your phone.</p>
+            <h2 id="firstRunTitle">Welcome to vCGE</h2>
+            <p class="vcge-firstrun-lede">It turns a photo of a business card into a contact on your phone. Everything stays on this device.</p>
+            <button id="firstRunShowBtn" type="button" class="vcge-btn vcge-btn-primary vcge-firstrun-big">Show me how to use vCGE</button>
+            <button id="firstRunUsedBtn" type="button" class="vcge-btn vcge-firstrun-big">I've used vCGE before</button>
+            <p class="vcge-firstrun-note">You can switch between Easy and Expert any time in Settings.</p>
+        </div>
+    </div>
+    <!-- Check it (raven575, 2026-12-01): Easy mode and Quick Scan. Every field read, each with Right or Fix, on one page;
+         then straight to the phone's contacts through MOD08. Built by checkIt.js (MOD05). -->
+    <div id="checkItSheet" class="vcge-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="checkItTitle">
+        <div class="vcge-sheet-panel check-it">
+            <div class="vcge-sheet-head">
+                <h2 id="checkItTitle" class="vcge-sheet-title">Check it</h2>
+                <button id="checkItCloseBtn" type="button" class="vcge-sheet-close" aria-label="Close and see every line" title="Close and see every line"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+            </div>
+            <p class="check-it-lede">Is this right? Tap ✓ if it is. Tap ✗ to fix it.</p>
+            <ul id="checkItList" class="check-it-list"></ul>
+            <div class="check-it-actions">
+                <button id="checkItSaveBtn" type="button" class="vcge-btn vcge-btn-primary">Save to my phone</button>
+                <button id="checkItAgainBtn" type="button" class="vcge-btn vcge-btn-quiet">Scan again</button>
+            </div>
+        </div>
+    </div>
     <div id="settingsSheet" class="vcge-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
         <div class="vcge-sheet-panel r5-sheet">
             <div class="vcge-sheet-head r5-head">
@@ -653,6 +688,14 @@
                 <button type="button" class="vcge-sheet-close" data-sheet-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
             </div>
             <div class="r5-body">
+                <!-- Easy / Expert (raven575, 2026-12-01): the same switch as the first-start page. Easy: one Scan button, then
+                     one Check it page, then the phone's contacts. Expert: every step and choice. easy=2 in vcge_settings. -->
+                <div class="r5-group">
+                    <div class="r5-sw-row">
+                        <label class="r5-lbl" for="easyModeToggle"><b>Easy mode</b><small id="easyModeHint">On: one Scan button, check what was read, save to your phone. Off (Expert): every step and choice</small></label>
+                        <input id="easyModeToggle" type="checkbox" role="switch" class="r5-toggle" aria-describedby="easyModeHint">
+                    </div>
+                </div>
                 <!-- Screen language (translation wave 1, raven575 2026-11-20; i18n.js): lang in vcge_settings. Each language
                      shows in its own name; card reading stays on the English reader in every language. -->
                 <div class="r5-group">
@@ -710,9 +753,9 @@
                         <label class="r5-lbl" for="cvdSelect"><b>Colour vision</b><small id="cvdHint">Moves colours that are hard to tell apart. Turns on words and marks too</small></label>
                         <select id="cvdSelect" aria-label="Colour vision" aria-describedby="cvdHint"></select>
                     </div>
-                    <!-- Easy touch (easy + premium step 7, the plan's one new switch): bigger buttons, a tap instead of a hold, Go first -->
+                    <!-- Bigger buttons (was Easy touch, easy + premium step 7): on and fixed while Easy mode is on (raven575, 2026-12-01) -->
                     <div class="r5-sw-row">
-                        <label class="r5-lbl" for="easyToggle"><b>Easy touch</b><small id="easyHint">Bigger buttons, tap instead of hold, and Go to start</small></label>
+                        <label class="r5-lbl" for="easyToggle"><b>Bigger buttons</b><small id="easyHint">Bigger buttons, and a tap instead of a long press. Always on in Easy mode</small></label>
                         <input id="easyToggle" type="checkbox" role="switch" class="r5-toggle" aria-describedby="easyHint">
                     </div>
                     <div class="r5-sw-row">
