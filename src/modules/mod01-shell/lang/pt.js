@@ -456,6 +456,7 @@ const strings = {
     'The languages vCGE reads on cards. English is always on. Each one is read on this device.': 'Os idiomas que o vCGE lê nos cartões. O inglês está sempre ativo. Tudo é lido neste aparelho.',
     'Same as screens': 'Igual às telas',
     'English + Español': 'Inglês + Espanhol',
+    'English + Português': 'Inglês + Português',
     'Screen language': 'Idioma das telas',
     'App look': 'Visual do app',
     "Changes vCGE's screens and buttons. Your card keeps its own design.": 'Muda as telas e os botões do vCGE. Seu cartão mantém o próprio design.',

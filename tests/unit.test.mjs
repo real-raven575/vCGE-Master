@@ -3300,15 +3300,15 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const st = await import(`${R}/modules/mod01-shell/settings.js`);
   const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
   const { ContactFormMapper } = await import(`${R}/modules/mod05-form/formMapper.js`);
-  ok('reading: fixed codes 0 same as screens (the default), 1 English, 2 English + Español', i18n.READING.map(r => `${r.code}:${r.id}`).join() === '0:screens,1:eng,2:eng+spa' && st.DEFAULTS.read === 0);
-  ok('reading: Same as screens reads Spanish with Spanish screens only; an explicit pick wins over the screens',
-    i18n.readingModels(0, 'es') === 'eng+spa' && i18n.readingModels(0, 'en') === 'eng' && i18n.readingModels(0, 'pt') === 'eng' && i18n.readingModels(1, 'es') === 'eng' && i18n.readingModels(2, 'en') === 'eng+spa' && i18n.readingModels(9, 'es') === 'eng+spa');
+  ok('reading: fixed codes 0 same as screens (the default), 1 English, 2 English + Español, 3 English + Português', i18n.READING.map(r => `${r.code}:${r.id}`).join() === '0:screens,1:eng,2:eng+spa,3:eng+por' && st.DEFAULTS.read === 0);
+  ok('reading: Same as screens reads Spanish with Spanish screens and Portuguese with Portuguese ones; an explicit pick wins over the screens',
+    i18n.readingModels(0, 'es') === 'eng+spa' && i18n.readingModels(0, 'en') === 'eng' && i18n.readingModels(0, 'pt') === 'eng+por' && i18n.readingModels(3, 'es') === 'eng+por' && i18n.readingModels(1, 'es') === 'eng' && i18n.readingModels(2, 'en') === 'eng+spa' && i18n.readingModels(9, 'es') === 'eng+spa');
   ok('reading: read is saved only once it differs from the default, and an out-of-range code reads as the default',
     !st.serializeSettings(st.DEFAULTS).includes('read') && st.serializeSettings({ ...st.DEFAULTS, read: 2 }).endsWith(';read=2') && st.parseSettings('read=2').read === 2 && st.parseSettings('read=7').read === 0);
   const page = (read) => ({ documentElement: { dataset: read === undefined ? {} : { read } } });
-  ok('reading: MOD04 starts English plus only the bundled models the page asks for, English always first',
-    ocr.readingModelsFromPage(page('eng+spa')) === 'eng+spa' && ocr.readingModelsFromPage(page('spa')) === 'eng+spa' && ocr.readingModelsFromPage(page()) === 'eng'
-    && ocr.readingModelsFromPage(page('eng+xyz')) === 'eng' && ocr.readingModelsFromPage(null) === 'eng' && ocr.READING_MODELS.join() === 'eng,spa');
+  ok('reading: MOD04 starts only the bundled models the page asks for, the card\'s language first and English always in (last)',
+    ocr.readingModelsFromPage(page('eng+spa')) === 'spa+eng' && ocr.readingModelsFromPage(page('spa')) === 'spa+eng' && ocr.readingModelsFromPage(page()) === 'eng'
+    && ocr.readingModelsFromPage(page('eng+xyz')) === 'eng' && ocr.readingModelsFromPage(null) === 'eng' && ocr.readingModelsFromPage(page('eng+por')) === 'por+eng' && ocr.READING_MODELS.join() === 'eng,spa,por');
   const worker = fs.readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
   ok('reading: the reader starts with the page\'s models and restarts when Card reading changes', /Tesseract\.createWorker\(models, 1,/.test(worker) && /tesseractModels !== models\) \{ const old = tesseractWorker; tesseractWorker = null; retire\(old\); \}/.test(worker));
   {
@@ -3326,8 +3326,8 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     const three = await ocr.executeOCRScan('data:image/png;base64,x').catch(e => e);
     if (hadDoc) globalThis.document = oldDoc; else delete globalThis.document;
     bus.globalEventBus.publish(bus.Events.VAULT_WIPED, { reason: 'test' });
-    ok('reading: switching to English + Español between scans starts one new reader with eng+spa and the scan still reads',
-      one.text.startsWith('Ana Ruiz') && two && two.text && two.text.startsWith('Ana Ruiz') && three.text.startsWith('Ana Ruiz') && asked.join() === 'eng,eng+spa', JSON.stringify({ asked, two: two && (two.text || two.message) }));
+    ok('reading: switching to English + Español between scans starts one new reader with spa+eng and the scan still reads',
+      one.text.startsWith('Ana Ruiz') && two && two.text && two.text.startsWith('Ana Ruiz') && three.text.startsWith('Ana Ruiz') && asked.join() === 'eng,spa+eng', JSON.stringify({ asked, two: two && (two.text || two.message) }));
   }
   ok('reading: every model MOD04 can ask for is bundled (same origin, no download)', ocr.READING_MODELS.every(m => fs.existsSync(`${R}/vendor/tesseract/lang/${m}.traineddata.gz`)));
   const fm = new ContactFormMapper();
@@ -3340,10 +3340,20 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const atFix = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.emails.map(e => e.value).join();
   ok('reading: after an email label, an @ read as O or Q is put back; a line without the label is left alone',
     atFix('Correo: ana Qvcge.app') === 'ana@vcge.app' && atFix('E-mail: ana Oexample.com') === 'ana@example.com' && atFix('Visit Overstock.com') === '', JSON.stringify([atFix('Correo: ana Qvcge.app'), atFix('Visit Overstock.com')]));
+  const br = 'João Silva\nDiretor Comercial\nWhatsApp: (11) 98765-4321\nTel.: (11) 3456-7890\nE-mail: joao@vcge.app\nSite: www.herdofhelpers.com\nRua das Flores, 45 - Sala 12';
+  const bf = fm.buildFields(fm.classifyLines(br)).fields;
+  ok('reading pt: WhatsApp is the mobile, Tel. the work line, Site the web address, a Portuguese title keeps its spelling and a Rua line is the street',
+    bf.firstName === 'João' && bf.jobTitle === 'Diretor Comercial' && JSON.stringify(bf.phones) === '[{"type":"mobile","value":"(11) 98765-4321"},{"type":"work","value":"(11) 3456-7890"}]'
+    && bf.emails[0].value === 'joao@vcge.app' && bf.websites[0].value === 'www.herdofhelpers.com' && bf.street === 'Rua das Flores, 45 - Sala 12', JSON.stringify(bf));
+  const num = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.phones.map(p => p.value).join();
+  ok('reading: a Brazilian (11) or Mexican 2-4-4 number is never given a +1; US numbers still are',
+    num('Tel. (21) 3456-7890') === '(21) 3456-7890' && num('Tel.: 11) 3550-0107') === '(11) 3550-0107' && num('Tel. 55 1234 5678') === '55 1234 5678' && num('T 616.555.0140') === '+1 (616) 555-0140', JSON.stringify([num('Tel. (21) 3456-7890'), num('Tel. 55 1234 5678')]));
+  const sp = fm.buildFields(fm.classifyLines('Lucía Fernández\nDirectora\nCalle Peñascos 120, Piso 1')).fields;
+  ok('reading es: a street with its word first (Calle Peñascos 120) is the street', sp.street === 'Calle Peñascos 120, Piso 1', JSON.stringify(sp));
   const lone = fm.classifyLines('Ana Ruiz\nMÓVIL\n555 222 3333').map(l => l.role).join();
   ok('reading es: a label alone on its line (MÓVIL) types the number under it (the label line is dropped)', lone === 'name,phoneMobile', lone);
   const esPack = (await import(`${R}/modules/mod01-shell/lang/es.js`)).default, ptPack = (await import(`${R}/modules/mod01-shell/lang/pt.js`)).default;
-  ok('reading: the Card reading setting has its Spanish and Portuguese', ['Card reading', 'Same as screens', 'English + Español', 'Card reading languages'].every(l => i18n.translateLine(esPack, l) !== null && i18n.translateLine(ptPack, l) !== null));
+  ok('reading: the Card reading setting has its Spanish and Portuguese', ['Card reading', 'Same as screens', 'English + Español', 'English + Português', 'Card reading languages'].every(l => i18n.translateLine(esPack, l) !== null && i18n.translateLine(ptPack, l) !== null));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

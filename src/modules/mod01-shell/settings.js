@@ -30,7 +30,7 @@
  *          everywhere, the wipe's Yes is a tap (tap Wipe, then a big Yes) instead of a hold, and Welcome's start is Go.
  *   lang   the screen language by its fixed code (i18n.js LANGUAGES; 0 the device's language when vCGE has a pack for it,
  *          else English, the default; 1 English; 2 Español; 3 Português (Brasil)): <html lang> and the words on the screens.
- *   read   card reading (i18n.js READING; 0 same as screens, the default; 1 English; 2 English + Español): <html data-read>,
+ *   read   card reading (i18n.js READING; 0 same as screens, the default; 1 English; 2 English + Español; 3 English + Português): <html data-read>,
  *          the reading models MOD04 loads (raven575 2026-12-01).
  *          mode, style, tex, easy, lang and read are written only once they differ from their defaults, so older entries read the same.
  *

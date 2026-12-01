@@ -25,6 +25,8 @@ const FILES = [
     // Spanish reading model (raven575 2026-12-01, languages plan step 3), the same best_int build; loaded only when
     // Settings > Card reading includes Español.
     ['@tesseract.js-data/spa/4.0.0_best_int/spa.traineddata.gz', 'tesseract/lang/spa.traineddata.gz'],
+    // Portuguese reading model (languages plan step 5), loaded only when Card reading includes Português.
+    ['@tesseract.js-data/por/4.0.0_best_int/por.traineddata.gz', 'tesseract/lang/por.traineddata.gz'],
     // Card typography (SIL OFL 1.1), Latin subset, weights 400/600/700; declared in mod06-gui/cardStyles.css.
     ['@fontsource/inter/files/inter-latin-400-normal.woff2', 'fonts/inter-latin-400.woff2'],
     ['@fontsource/inter/files/inter-latin-600-normal.woff2', 'fonts/inter-latin-600.woff2'],

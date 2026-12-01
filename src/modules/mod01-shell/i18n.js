@@ -31,19 +31,20 @@ export const DEFAULT_LANG = 0;
 
 /*
  * Card reading (languages plan step 3, raven575 2026-12-01): which bundled reading models MOD04 loads, by fixed code
- * (never reused). 0 follows the screens: Español screens read English + Spanish, every other screen language reads
- * English. English is always in, because most cards carry English words (emails, web addresses, brand names).
+ * (never reused). 0 follows the screens: Español screens read English + Spanish, Português screens English + Portuguese,
+ * the others English. English is always in, because most cards carry English words (emails, web addresses, brand names).
  * Settings writes the result to <html data-read="eng+spa">; MOD04 reads it when a scan starts the reader.
  */
 export const READING = Object.freeze([
     { code: 0, id: 'screens', name: 'Same as screens' },
     { code: 1, id: 'eng', name: 'English' },
-    { code: 2, id: 'eng+spa', name: 'English + Español' }
+    { code: 2, id: 'eng+spa', name: 'English + Español' },
+    { code: 3, id: 'eng+por', name: 'English + Português' }
 ]);
 export const DEFAULT_READING = 0;
 // The reading models a screen language brings when Card reading is "Same as screens"
-const READ_FOR_SCREEN = { es: 'eng+spa' };
-/** The reading models ('eng' or 'eng+spa') for a saved Card reading code and the screen language showing (en or a pack id). */
+const READ_FOR_SCREEN = { es: 'eng+spa', pt: 'eng+por' };
+/** The reading models ('eng', 'eng+spa' or 'eng+por') for a saved Card reading code and the screen language showing (en or a pack id). */
 export function readingModels(code, screenId) {
     const r = READING.find(x => x.code === code) || READING[0];
     return r.id === 'screens' ? (READ_FOR_SCREEN[screenId] || 'eng') : r.id;
