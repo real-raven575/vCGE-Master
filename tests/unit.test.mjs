@@ -3103,6 +3103,18 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('i18n es: pilot names stay English with the animal in Spanish beside them (raven575, 2026-11-20)',
     i18n.translateLine(pack, '🐢 Shutout the Box Turtle') === '🐢 Shutout (la Tortuga de caja)' && i18n.translateLine(pack, 'Cornerstone the Elephant') === 'Cornerstone (la Elefanta)'
     && Object.keys(es.NAMES).length === 10 && Object.keys(es.NAMES).every(n => i18n.translateLine(pack, `${n} ${es.NAMES[n].en}`).startsWith(`${n} (`)));
+  ok('i18n es round 2 (raven575 phone test, 2026-11-20): screen titles, dock buttons, camera, read-line chips, toasts and the Vault have Spanish',
+    ['Hello there', 'Scan a card', 'Check the text', 'Contact details', 'Make the card', 'Share or save', 'Scan another', 'Hold still, then tap the shutter', 'Card found',
+      'Check this line.', '⌨️ Type it', '📸 Take it again', 'Form filled. Please check the details.', 'City / State / ZIP', 'Work phone', 'Mobile phone', 'Ignore']
+      .every(l => i18n.translateLine(pack, l) !== null)
+    && i18n.translateLine(pack, 'Card colour: Spruce stock') === 'Color de la tarjeta: Cartulina Pícea' && i18n.translateLine(pack, 'Work email') === 'Correo del trabajo'
+    && i18n.translateLine(pack, 'This would be photo 2 of 3.') === 'Esta sería la foto 2 de 3.' && i18n.translateLine(pack, 'Wrong PIN. 1 try left.') === 'PIN incorrecto. Queda 1 intento.'
+    && /^Tenemos casi toda la tarjeta, pero no el nombre\./.test(i18n.translateLine(pack, 'We got most of this card, but not the name. Can you take one more photo? Try a different angle or more light.')));
+  ok('i18n es: pilot chips and the country list translate only in their own places (a contact named Chad elsewhere is untouched)',
+    pack.contexts.length === 2 && pack.contexts[0].strings.Shutout === 'Shutout (la Tortuga de caja)' && pack.contexts[0].strings.Cornerstone === 'Cornerstone (la Elefanta)'
+    && pack.contexts[1].strings['United States'] === 'Estados Unidos' && pack.contexts[1].strings.Germany === 'Alemania'
+    && i18n.translateLine(pack, 'Chad') === null && i18n.translateLine(pack, 'Shutout') === null);
+  ok('i18n es: Go is IR, short enough for the round Go button', pack.strings.GO === 'IR' && pack.strings.Go === 'Ir');
   const keys = Object.keys(pack.strings), vals = Object.values(pack.strings);
   ok('i18n es: every key is one folded line and every value a non-empty string', keys.every(k => k === i18n.normalize(k) && k.length) && vals.every(v => typeof v === 'string' && v.trim().length), keys.find(k => k !== i18n.normalize(k)));
   ok('i18n es: the tagline is never translated (Locked) and the pack never says "local contact management"', !keys.includes('Operation: Never Lose Contact') && !vals.some(v => /Operation: Never Lose Contact|local contact management/i.test(v)) && i18n.translateLine(pack, 'Operation: Never Lose Contact') === null);
@@ -3116,6 +3128,27 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const brand = new Set(['Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'A', 'Cornerstone']);
   const missing = lines.filter(l => !brand.has(l) && i18n.translateLine(pack, l) === null);
   ok('i18n es: every line in the Settings sheet has its Spanish', lines.length > 40 && missing.length === 0, JSON.stringify(missing));
+  // Whole-page coverage (raven575 2026-12-01: keep every language current): every line the page shows has the pack's
+  // words, except what stays as written on purpose (brand, font, theme-style and pilot names, numbers, file names,
+  // contact data such as name prefixes, countries and states, which the pack covers in its own contexts)
+  const keepAsIs = new Set(['vCard Generator Engine (vCGE)', 'vCard Generator Engine', 'vCGE', 'Herd of Helpers', 'Team vCGE', 'Operation: Never Lose Contact', 'VC', 'A',
+    'Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'Inter', 'Sans (Inter)', 'Serif (Playfair)', 'Mono (Fira Code)', 'Atkinson Hyperlegible', 'Lexend', 'Tinos', 'Comic Neue', 'Macondo', 'OpenDyslexic',
+    'English', 'Español', 'Contact.vcf', 'Contact QR.png', 'name@example.com', 'Mr., Dr., ...', 'Jr., PhD, ...',
+    'LinkedIn', 'X / Twitter', 'Facebook', 'Instagram', 'GitHub', 'YouTube', 'TikTok', 'Reddit', ...Object.keys(es.NAMES)]);
+  const contactLists = /<(select|datalist)\b[^>]*\bid="(country|stateSelect|namePrefixOptions|nameSuffixOptions|unitTypeOptions|websiteType\d+)"[\s\S]*?<\/\1>/g;
+  const pageRaw = html.replace(/<!--[\s\S]*?-->/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').replace(contactLists, '');
+  // Drop each translate="no" element whole (nested tags counted, so a long English-only block goes with its children)
+  const dropNoTranslate = (h) => { const m = h.match(/<([a-z]+)\b[^>]*\btranslate="no"[^>]*>/); if (!m) return h;
+    const tag = new RegExp(`<(/?)${m[1]}\\b[^>]*>`, 'g'); tag.lastIndex = m.index + m[0].length; let depth = 1, t;
+    while (depth && (t = tag.exec(h))) depth += t[1] ? -1 : 1;
+    return dropNoTranslate(h.slice(0, m.index) + h.slice(t ? tag.lastIndex : h.length)); };
+  const page = dropNoTranslate(pageRaw);
+  const pageLines = [...new Set([...[...page.matchAll(/>([^<>]*[A-Za-z][^<>]*)</g)].map(m => m[1]), ...[...page.matchAll(/\b(?:aria-label|title|placeholder|alt)="([^"]*[A-Za-z][^"]*)"/g)].map(m => m[1])]
+    .map(l => i18n.normalize(l.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+      .replace(/&(amp|apos|quot|nbsp|copy|times);/g, (_, e) => ({ amp: '&', apos: "'", quot: '"', nbsp: ' ', copy: '©', times: '×' })[e])))
+    .filter(l => l && !keepAsIs.has(l) && !/^[\d.,:x ]+(min|x)?$/.test(l) && l !== '✕' && !/^vCGE \d/.test(l) && !/^©/.test(l)))];
+  const pageMissing = pageLines.filter(l => i18n.translateLine(pack, l) === null);
+  ok('i18n es: every line on the page has its Spanish, or is on the keep-as-written list', pageLines.length > 300 && pageMissing.length === 0, JSON.stringify(pageMissing.slice(0, 40)) + ` (${pageMissing.length} of ${pageLines.length})`);
   ok('i18n es: the welcome and Settings disclaimers name the screen language among the saved settings', html.includes('splash, tour seen, language)') && html.includes('the opening splash, screen language, and whether'));
 }
 
