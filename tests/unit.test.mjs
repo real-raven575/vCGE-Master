@@ -1440,6 +1440,21 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   result = { text: 'Jane Doe\njane@example.com', confidence: 88, words: words(8, 90) };
   const sure = await ocr.executeOCRScan('data:image/png;base64,x');
   ok('a read that passes the check carries no lowConfidence', !('lowConfidence' in sure) && sure.lines.every(l => !('lowConfidence' in l)), JSON.stringify(sure));
+  // Handwritten mode (raven575's yes, 2026-12-01, handwriting plan step 4): a shaky handwritten read is kept and checked, not turned down
+  result = { text: 'call Juniper\n555 0119', confidence: 38, words: words(3, 60) };
+  const shakyHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a low-confidence read with a readable word is kept, every line marked to check', ocr.HANDWRITING_MIN_WORDS === 1 && shakyHand.lowConfidence === true && shakyHand.lines.length === 2 && shakyHand.lines.every(l => l.lowConfidence === true), JSON.stringify(shakyHand));
+  const sameNotHandwritten = await failure(ocr.executeOCRScan('data:image/png;base64,x'));
+  ok('the same read without Handwritten is still turned down (cards unchanged)', sameNotHandwritten && sameNotHandwritten.code === 'OCR_UNREADABLE', sameNotHandwritten && sameNotHandwritten.message);
+  result = { text: 'Jo', confidence: 80, words: words(2, 90) };
+  const fewHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a sure read with few words is kept too, marked to check', fewHand.lowConfidence === true && fewHand.text === 'Jo', JSON.stringify(fewHand));
+  result = { text: 'x . ,', confidence: 20, words: [{ text: 'x', confidence: 20 }, { text: '.', confidence: 20 }] };
+  const nothingHand = await failure(ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true }));
+  ok('handwritten: a read with no readable word is still turned down', nothingHand && nothingHand.code === 'OCR_UNREADABLE' && nothingHand.readableWords === 0, nothingHand && nothingHand.message);
+  result = { text: 'Jane Doe\njane@example.com', confidence: 88, words: words(8, 90) };
+  const sureHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a sure read is not marked to check', !('lowConfidence' in sureHand), JSON.stringify(sureHand));
   ok('OCR worker is started once and reused after a failure', created === 1, String(created));
   ok('OCR asks the engine for second guesses', seenParams.some(p => p.lstm_choice_mode === '2'), JSON.stringify(seenParams));
   // Second black-and-white (raven575's ask, 2026-11-21): an unsure first reading is read again with the local step.

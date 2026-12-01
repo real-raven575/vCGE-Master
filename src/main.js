@@ -704,7 +704,7 @@ function onActivity() {
 // handwriting-style font was called "too blurry"). OK stays, as Try again, so the same photo can be read once more
 // (raven575, 2026-10-22: "so you don't get stuck on that card").
 const BLURRY_NOTICE = 'This photo is too blurry or unclear to read. Retake it closer, in good light, and hold steady.';
-const LETTERING_NOTICE = 'The photo looks sharp, but the reader can\'t make out this card\'s lettering. Fancy or handwriting-style fonts are hard for it. Type the details in, or try another photo.';
+const LETTERING_NOTICE = 'The photo looks sharp, but the reader can\'t make out this card\'s lettering. Fancy or handwriting-style fonts are hard for it. If it is handwritten, press Handwritten and Try again. Or type the details in, or try another photo.';
 function showRetakePrompt(show, sharp = false) {
     $('ocrRetakeNotice').textContent = sharp ? LETTERING_NOTICE : BLURRY_NOTICE;
     $('ocrRetakeNotice').classList.toggle('hidden', !show);
@@ -811,6 +811,13 @@ function turnPhoto(direction, times) {
         step();
     });
 }
+// Handwritten choice (raven575's yes, 2026-12-01, handwriting plan step 4): read as handwriting, so a shaky reading is kept
+// with every line marked to check instead of being turned down. Held only in memory, off again when the app restarts.
+let handwritten = false;
+function setHandwritten(on) {
+    handwritten = !!on;
+    $('handwrittenBtn').setAttribute('aria-pressed', String(handwritten));
+}
 async function runOcr(how) {
     if (!$('reviewImage').getAttribute('src')) return;
     if (how !== AUTO_TURN) turnsTried = 0;
@@ -846,7 +853,7 @@ async function runOcr(how) {
             openReviewFrom([...heldReadings(), []], photo, qr);
             return;
         }
-        const { text, lines, boxes } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus });
+        const { text, lines, boxes } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus, handwriting: handwritten });
         offerLogoGuess(photo, boxes);
         // Finished early: the wash fills up (and the owl closes its eyes) before the review step opens.
         readIndicator.stop(); readIndicator.set(1); readIndicator.finish();
@@ -1134,6 +1141,7 @@ function wireIntake() {
     $('rotateLeftBtn').addEventListener('click', () => { showRetakePrompt(false); cropEditor.rotate(-1); });
     $('rotateRightBtn').addEventListener('click', () => { showRetakePrompt(false); cropEditor.rotate(1); });
     // Snap to card moves the handles only when it finds a card; otherwise it says so and leaves them alone.
+    $('handwrittenBtn').addEventListener('click', () => setHandwritten(!handwritten));
     $('snapCardBtn').addEventListener('click', () => { if (!cropEditor.snapToCard()) deckToast('No card edges found. Drag the corners onto the card yourself.'); });
     // Cancel on the crop step drops the photo: back to the viewfinder (Start the camera, or Photo).
     $('cancelReviewBtn').addEventListener('click', () => { showRetakePrompt(false); camera.discardPhoto(); if (heldReadings().length) openReviewFrom(heldReadings()); });
