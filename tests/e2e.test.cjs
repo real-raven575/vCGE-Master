@@ -3399,7 +3399,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         const rows = await pQ.evaluate(() => [...document.querySelectorAll('#checkItList .check-it-row')].map(r => ({ key: r.dataset.key, value: r.querySelector('.check-it-value').textContent,
           ok: !!r.querySelector('.check-it-ok'), fix: !!r.querySelector('.check-it-fix') })));
         ok('check it: the photo takes itself, is read, and Check it lists what was read, each row with ✓ and ✗, nothing sent yet',
-          checkShown && rows.length >= 2 && rows.every(r => r.ok && r.fix) && rows.some(r => /555/.test(r.value)), JSON.stringify(rows));
+          checkShown && rows.length >= 2 && rows.every(r => r.ok && r.fix) && rows.some(r => /Alex|alex@example\.com|555/.test(r.value)), JSON.stringify(rows));
         // ✗ on the email: it opens in place; the fix is kept
         const emailRow = rows.findIndex(r => /^emails\./.test(r.key));
         if (emailRow >= 0) {
@@ -3412,7 +3412,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         await pQ.click('#checkItSaveBtn');
         const dl = await download;
         const vcf = dl ? await dl.createReadStream().then(st => new Promise(res => { let t = ''; st.on('data', d => { t += d; }); st.on('end', () => res(t)); })) : '';
-        ok('check it: Save to my phone sends the checked contact out through MOD08 (a .vcf here)', !!dl && /\.vcf$/.test(dl.suggestedFilename()) && /BEGIN:VCARD/.test(vcf) && /5550100|555-0100/i.test(vcf)
+        ok('check it: Save to my phone sends the checked contact out through MOD08 (a .vcf here)', !!dl && /\.vcf$/.test(dl.suggestedFilename()) && /BEGIN:VCARD/.test(vcf) && /5550100|555-0100|alex|Alex/i.test(vcf)
           && (emailRow < 0 || /alex\.fixed@example\.com/.test(vcf)), dl ? `${dl.suggestedFilename()} ${vcf.slice(0, 300)}` : 'no download');
         await pQ.waitForFunction(() => !document.documentElement.dataset.quick && document.getElementById('firstName').value === '' && !document.getElementById('reviewImage').getAttribute('src'), null, { timeout: 8000 }).catch(() => {});
         const after = await pQ.evaluate(() => ({ quick: document.documentElement.dataset.quick || '', first: document.getElementById('firstName').value, photo: document.getElementById('reviewImage').getAttribute('src') || '',

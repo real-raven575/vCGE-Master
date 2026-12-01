@@ -1094,8 +1094,9 @@ function quickHandOff() {
         deckToast('Not enough was read for a contact. Check the lines below.');
         return false;
     }
+    const lines = ocrReview.lines;   // closing the review drops ocrReview
     closeReviewDialog();
-    openCheckIt(ocrReview.lines);
+    openCheckIt(lines);
     return true;
 }
 // Save to my phone on Check it: the contact goes to the phone's own new-contact screen through MOD08, then this card is wiped.

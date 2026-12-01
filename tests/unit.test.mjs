@@ -3300,7 +3300,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const cicode = fs.readFileSync(`${R}/modules/mod05-form/checkIt.js`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   ok('check it: keeps nothing, sends nothing, writes no markup from read text', !/localStorage|sessionStorage|indexedDB|document\.cookie|globalEventBus|innerHTML|fetch\(|XMLHttpRequest/.test(cicode));
   const main = fs.readFileSync(`${R}/main.js`, 'utf8');
-  ok('check it: Quick Scan always opens Check it, and Save goes out only through MOD08 newContact', /\(quickMode \|\| \(goMode && easyMode\(\)\)\) && quickHandOff\(\)/.test(main) && /openCheckIt\(ocrReview\.lines\)/.test(main) && /function checkItSave\(\)[\s\S]{0,400}egressController\.newContact\(\)/.test(main));
+  ok('check it: Quick Scan always opens Check it, and Save goes out only through MOD08 newContact', /\(quickMode \|\| \(goMode && easyMode\(\)\)\) && quickHandOff\(\)/.test(main) && /const lines = ocrReview\.lines;[\s\S]{0,120}closeReviewDialog\(\);\s*openCheckIt\(lines\)/.test(main) && /function checkItSave\(\)[\s\S]{0,400}egressController\.newContact\(\)/.test(main));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
