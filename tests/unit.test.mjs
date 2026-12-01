@@ -2192,7 +2192,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     && /<div class="vcge-maker"><small>Made by<\/small><span class="vcge-hoh" role="img" aria-label="Herd of Helpers"><\/span><\/div>/.test(welcomeHtml)
     && /html:not\(\[data-edition="plain"\]\) \.vcge-welcome-logo\.vcge-logo-mark \{ background-image: url\('\.\.\/\.\.\/assets\/brand\/vcge-logo\.svg'\); \}/.test(css));
   ok('welcome (0.8): the promise and the privacy line, no Start button of its own: the dock\'s primary reads "Scan a card" and moves on (empty data-next)',
-    /<h3 id="welcomeTitle">Scan a card\. Keep the contact\.<\/h3>/.test(welcomeHtml) && welcomeHtml.includes('Nothing is saved. Your card stays in memory and is wiped after you lock or close the app.')
+    /<h3 id="welcomeTitle">Scan a card\. Keep the contact\.<\/h3>/.test(welcomeHtml) && welcomeHtml.includes('vCGE saves nothing. The card is erased when you close vCGE or after it locks.')
     && !/welcomeStartBtn/.test(html) && /<section id="cardWelcome"[^>]*data-next="" data-next-label="Scan a card"/.test(html));
   ok('splash and maker mark (0.8): the splash takes the theme\'s colours, and the C1 mark is drawn to its art (the mock-up\'s crop)',
     /\.vcge-splash \{[^}]*background: var\(--sh-bg\); color: var\(--sh-ink\);/.test(css) && /\.vcge-splash small \{[^}]*color: var\(--sh-muted\);/.test(css)

@@ -722,7 +722,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   await page.click('#navSettings');
   ok('the cog opens Settings (0.8 sheet): theme swatches, Appearance, the six styles, text size, font, the Left-handed, colour-blind, texture and Plain look switches, and the disclaimer', await page.isVisible('#settingsSheet') && await page.isVisible('#handToggle') && await page.isVisible('#cbToggle') && await page.isVisible('#dyslexiaToggle') && await page.isVisible('#themeSummary')
     && await page.isVisible('#appearanceChips') && (await page.$$eval('#styleChips button', bs => bs.map(b => b.textContent).join())) === 'Herd,Material,iOS,Windows,GNOME,KDE'
-    && await page.isVisible('#sizeRange') && await page.isVisible('#fontSelect') && await page.isVisible('#texToggle') && await page.$eval('#plainToggle', c => c.disabled === (document.documentElement.dataset.edition === 'plain')) && (EDITION_PLAIN ? /This is the Plain edition/ : /Hides the Herd pilots and art/).test(await text('plainNote'))
+    && await page.isVisible('#sizeRange') && await page.isVisible('#fontSelect') && await page.isVisible('#texToggle') && await page.$eval('#plainToggle', c => c.disabled === (document.documentElement.dataset.edition === 'plain')) && (EDITION_PLAIN ? /This is the Plain edition/ : /No animal characters or pictures/).test(await text('plainNote'))
     && (await text('settingsNote')) === 'vCGE keeps one small settings file on this device (hand, colors, theme, appearance, style, texture, font, text size, wipe time, Plain look, the opening splash, screen language, and whether you have seen the tour). Nothing you scan, upload or type is ever saved.');
   // raven575 (2026-11-03): the theme box starts closed, naming the theme in use; one tap shows the 3 quick picks, More themes stays closed
   ok('the theme box starts closed and names Herd; no swatch shows until it is opened', !(await page.$eval('#themePicker', d => d.open)) && (await text('themeSummaryName')) === 'Herd'
@@ -3399,7 +3399,10 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         const rows = await pQ.evaluate(() => [...document.querySelectorAll('#checkItList .check-it-row')].map(r => ({ key: r.dataset.key, value: r.querySelector('.check-it-value').textContent,
           ok: !!r.querySelector('.check-it-ok'), fix: !!r.querySelector('.check-it-fix') })));
         ok('check it: the photo takes itself, is read, and Check it lists what was read, each row with ✓ and ✗, nothing sent yet',
-          checkShown && rows.length >= 2 && rows.every(r => r.ok && r.fix) && rows.some(r => /Alex|alex@example\.com|555/.test(r.value)), JSON.stringify(rows));
+          checkShown && rows.length >= 2 && rows.every(r => r.ok && r.fix) && rows.some(r => /Alex|alex@example\.com|555/.test(r.value)), JSON.stringify(rows) + (checkShown ? '' : ' ' + JSON.stringify(await pQ.evaluate(() => ({
+            sheet: document.getElementById('checkItSheet').className, quick: document.documentElement.dataset.quick || '', review: !document.getElementById('cropReviewModal').classList.contains('hidden'),
+            camera: !document.getElementById('cameraPanel').classList.contains('hidden'), toast: (document.getElementById('toastMessage') || {}).textContent || '',
+            first: (document.getElementById('firstName') || {}).value || '', locked: document.documentElement.dataset.locked || '' }))) + ' errors: ' + errorsQ.join(' | ')));
         // ✗ on the email: it opens in place; the fix is kept
         const emailRow = rows.findIndex(r => /^emails\./.test(r.key));
         if (emailRow >= 0) {
@@ -3930,8 +3933,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       ok('plain edition: the Thank You page has no logo and reads "Session ended."', await logoMarkGone(pH, '#thankYouPage .vcge-welcome-logo')
         && (await pH.textContent('#thankYouText')) === 'Session ended.');
     }
-    ok('welcome: buttons read Set Up PIN/BIO Lock Now, Take a Tour, CANCEL; the primary is the dock\'s "Scan a card" (no Start button in the card)', (await pH.textContent('#welcomePinBtn')) === 'Set Up PIN/BIO Lock Now' && (await pH.textContent('#dockNext')) === 'Scan a card'
-      && !(await pH.$('#welcomeStartBtn')) && (await pH.textContent('#welcomeTourBtn')) === 'Take a Tour' && (await pH.textContent('#welcomeCancelBtn')) === 'CANCEL');
+    ok('welcome: buttons read Lock with a PIN or fingerprint, Take a Tour, Close vCGE; the primary is the dock\'s "Scan a card" (no Start button in the card)', (await pH.textContent('#welcomePinBtn')) === 'Lock with a PIN or fingerprint' && (await pH.textContent('#dockNext')) === 'Scan a card'
+      && !(await pH.$('#welcomeStartBtn')) && (await pH.textContent('#welcomeTourBtn')) === 'Take a Tour' && (await pH.textContent('#welcomeCancelBtn')) === 'Close vCGE');
     // The mock-up's order: Shutout, the promise, the line under it, the privacy line with its shield, the tagline, "Made by"
     // (in reading order: on a laptop or wider the screen has two columns, so the order runs down the left one, then the right)
     const order = await pH.evaluate(() => { const mid = document.querySelector('#cardWelcome .deck-card-body').getBoundingClientRect(); const half = mid.left + mid.width / 2;
@@ -3939,7 +3942,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         .map(e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2 > half ? 1 : 0, Math.round(r.top)]; }); });
     ok('welcome (0.8): the mock-up\'s order, top to bottom (column by column on a wide screen), with the shield in the privacy line', order.length === (EDITION_PLAIN ? 4 : 6)
       && order.every(([c, t], i) => !i || c > order[i - 1][0] || (c === order[i - 1][0] && t > order[i - 1][1]))
-      && await pH.$eval('.r2-privacy', p => !!p.querySelector('svg') && p.textContent.includes('Nothing is saved.')), JSON.stringify(order));
+      && await pH.$eval('.r2-privacy', p => !!p.querySelector('svg') && p.textContent.includes('vCGE saves nothing.')), JSON.stringify(order));
     ok('0.8 shell: the screens out of view are hidden (from sight, taps and assistive tech); only Welcome shows', await pH.evaluate(() => document.querySelectorAll('.deck-card[aria-hidden="true"]').length === 5 && document.getElementById('cardWelcome').getAttribute('aria-hidden') === 'false'
       && Array.from(document.querySelectorAll('.deck-card')).filter(c => getComputedStyle(c).display !== 'none').map(c => c.id).join() === 'cardWelcome'));
     await pH.click('#dockNext'); await pH.waitForTimeout(700);
@@ -3969,11 +3972,11 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const oldH = pH; pH = await openH(); await oldH.close();
     ok('welcome: shows again on the next start (nothing remembers the Welcome card was seen)', lastTab === 0 && (await state()).welcomeCurrent && (await stored()) === 0, String(lastTab));
     await pH.click('#welcomePinBtn');
-    ok('welcome: Set Up PIN/BIO Lock Now opens the Vault page', (await state()).vault && await pH.isVisible('#pinSwitch'));
+    ok('welcome: Lock with a PIN or fingerprint opens the Vault page', (await state()).vault && await pH.isVisible('#pinSwitch'));
     await pH.keyboard.press('Escape');
     ok('deck: Esc closes a sheet', !(await state()).vault);
     await pH.click('#welcomeSampleBtn'); await pH.waitForTimeout(700);
-    ok('welcome: "Play with sample fields" goes to the Fields card', (await state()).card === 'fields', (await state()).card);
+    ok('welcome: "Try it with a sample card" goes to the Fields card', (await state()).card === 'fields', (await state()).card);
     await pH.keyboard.press('ArrowLeft'); await pH.waitForTimeout(700);
     ok('deck: the arrow keys move one card at a time', (await state()).card === 'read', (await state()).card);
     await pH.click('#navCard'); await pH.waitForTimeout(700);

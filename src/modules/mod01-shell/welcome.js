@@ -23,15 +23,15 @@ export const TOUR_STEPS = [
     { card: 'capture', spot: '#capCamera', pilot: 'iris', title: 'Scan a business card',
         body: 'Point the camera at a card and tap the shutter, or tap Photo to choose one. vCGE reads it right here on this device. The photo never leaves.' },
     { card: 'fields', pilot: 'pidge', title: 'Check the details',
-        body: 'First you straighten the photo and check each line it read. Nothing fills these fields until you say so. You can also type or fix anything here.' },
+        body: 'Check each line vCGE read and say what it is: name, phone, email. You can type or fix anything.' },
     { card: 'card', pilot: 'flipside', title: 'Your 3D card',
-        body: 'Pick colors and a font. Flip the card to see its QR code. A phone camera can scan it to save the contact.' },
+        body: 'Make it look nice: colours and a font. Flip it over for a QR code that any phone camera can scan.' },
     { card: 'share', pilot: 'airlock', title: 'Share when you choose',
         body: 'Save a .vcf file, show the QR, email, text or print. Nothing leaves vCGE until you press one of these.' },
     { sheet: 'vaultPage', pilot: 'ghost', title: 'Your card stays private',
-        body: 'Nothing is saved. Step away and the card locks, then wipes. Set a 4-digit PIN to unlock it fast. Wipe and start over, at the bottom of this sheet, clears everything now.' },
+        body: 'vCGE saves nothing. If you walk away, the card locks, then erases itself. A 4-digit PIN unlocks it. "Wipe and start over" erases it right now.' },
     { header: true, pilot: 'cornerstone', title: 'You’re ready',
-        body: 'The steps at the bottom jump to any screen. The lock at the top shows the time left before your card locks, and the cog opens Settings. That’s the tour.' }
+        body: 'Tap a step at the bottom to jump there. The lock at the top shows how long until the card locks. The gear opens Settings.' }
 ];
 
 // Easy mode's own tour (raven575, 2026-12-01): three steps, the ones an Easy start uses.
