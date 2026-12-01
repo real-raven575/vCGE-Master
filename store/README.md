@@ -9,6 +9,7 @@ Everything a store form asks for, kept in one place. Listing text: [`listing.jso
 | Price | 0.99 USD, paid up front | 0.99 USD |
 | Category | Business | Business |
 | Privacy policy URL | `privacyPolicyUrl` in listing.json | same |
+| Terms of Service URL (Play: App content > trader status) | `termsOfServiceUrl` in listing.json (page source `site/terms/`) | same |
 
 ## Google Play: Data safety form
 

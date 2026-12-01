@@ -526,7 +526,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
 // OCR for the Monday testers (raven575's ask, 2026-11-21): faint lines and mapping slips from the lab's card bench. Fictional people.
 {
   const fl = await import(`${R}/modules/mod04-ocr/faintLines.js`);
-  const { ContactFormMapper, repairCapitalIT } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const { ContactFormMapper, repairCapitalIT, repairWww } = await import(`${R}/modules/mod05-form/formMapper.js`);
   // A 400 x 200 card at paper 230: a dark line read at y 40-60, a pale line (200) at y 100-120 nobody read, a dark
   // blade of grass from top to bottom at x 5-8, and a dark band (a coloured stripe) at y 160-200.
   const W = 400, H = 200, gray = new Uint8Array(W * H).fill(230);
@@ -567,6 +567,35 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     /^The company name is close to the card's web address \(northwindtrails\)/.test(line(co, 'organization').check || '')
     && !line(lines('Dana Quill\nNorthwind Trails\nwww.northwindtrails.com'), 'organization').check
     && line(lines('Dana Quill\nNorthwind Trails\nwww.northwindtrails.com'), 'organization').text === 'Northwind Trails', JSON.stringify(co));
+  // Font bench quick fixes (2026-11-24), all made-up cards.
+  const ww = lines('Rowan Pike\nPike Harbor Supply\nrpike@pikeharbor.com\nw.pikeharbor.com');
+  ok('font fix: "w." in front of a web address is "www.", and the email does not take the slip', role(ww, 'website') === 'www.pikeharbor.com' && role(ww, 'email') === 'rpike@pikeharbor.com', JSON.stringify(ww));
+  ok('font fix: "ww." and "wow." are "www." too; a plain two-part domain is left alone', repairWww('ww.pikeharbor.com') === 'www.pikeharbor.com' && repairWww('wow.pikeharbor.com') === 'www.pikeharbor.com' && repairWww('w.co') === 'w.co' && repairWww('wade.pikeharbor.com') === 'wade.pikeharbor.com');
+  const runA = lines('Rowan Pike\nrowanapikeharbor.com\npikeharbor.com');
+  ok('font fix: an email with its @ read as "a" is an email, asked about, the web address kept', role(runA, 'email') === 'rowan@pikeharbor.com' && /@ read as a letter/.test(line(runA, 'email').check || '') && JSON.stringify(line(runA, 'email').guesses) === '["rowan@pikeharbor.com"]' && role(runA, 'website') === 'pikeharbor.com', JSON.stringify(runA));
+  const runAn = fm.buildFields(lines('Rowan Pike\nrpikeanpikeharbor.com\nwww.pikeharbor.com')).fields;
+  ok('font fix: "an" for the @ fills the email and one web address', runAn.emails[0]?.value === 'rpike@pikeharbor.com' && runAn.websites.length === 1 && runAn.websites[0].value === 'www.pikeharbor.com', JSON.stringify(runAn));
+  ok('font fix: a card with an email, or two different web addresses, is not changed',
+    !lines('Rowan Pike\nrpike@pikeharbor.com\nshoppikeharbor.com\npikeharbor.com').some(l => /read as a letter/.test(l.check || ''))
+    && lines('Rowan Pike\nnorthwind.com\npikeharbor.com').every(l => l.role !== 'email'));
+  const csz = (t) => fm.buildFields(lines(`Rowan Pike\n12 Dock Street\n${t}`)).fields;
+  ok('font fix: a ZIP with no space after the state, and an O read for a zero, are read', ['IL62701', 'ME o4101'].every((z, i) => { const f = csz(`Springfield, ${z}`); return f.city === 'Springfield' && f.state === ['IL', 'ME'][i] && f.zip === ['62701', '04101'][i]; }), JSON.stringify(csz('Springfield, IL62701')));
+  const split = fm.buildFields(lines('Rowan Pike\n12 Dock Street\nSpringfield,\nIL 62701')).fields;
+  ok('font fix: a town split from its state and ZIP is joined back', split.city === 'Springfield' && split.state === 'IL' && split.zip === '62701' && split.street === '12 Dock Street', JSON.stringify(split));
+  ok('font fix: a name line above "IL 62701" is not joined (no comma)', fm.buildFields(lines('Rowan Pike\nIL 62701')).fields.city !== 'Rowan Pike');
+  // Play 695 run (2026-11-24), made-up cards: label words on their own lines, and a low-confidence read.
+  const lone = fm.classifyLines([{ text: 'Rowan Pike', icon: null }, { text: 'MAIN', icon: null }, { text: 'MOBILE', icon: null }, { text: 'EMAIL', icon: null },
+    { text: '(269) 555-0140', icon: 'fax' }, { text: '(269) 555-0177', icon: null }, { text: 'rpike@pikeharbor.com', icon: null }]);
+  ok('695: lone label lines give their labels to the phones in order, over a wrong Fax icon, and are dropped',
+    role(lone, 'phoneWork') === '(269) 555-0140' && role(lone, 'phoneMobile') === '(269) 555-0177' && !lone.some(l => /^(MAIN|MOBILE|EMAIL)$/.test(l.text)) && !lone.some(l => l.role === 'phoneFax'), JSON.stringify(lone));
+  const ownLabel = fm.classifyLines('Rowan Pike\nMOBILE\nF (269) 555-0140\n(269) 555-0177');
+  ok('695: a phone line with its own written label keeps it; the lone label goes to the next unlabelled one',
+    role(ownLabel, 'phoneFax') === '(269) 555-0140' && role(ownLabel, 'phoneMobile') === '(269) 555-0177', JSON.stringify(ownLabel));
+  const low = fm.classifyLines(['Rowan Pike', 'Harbor Master', '(269) 555-0140', 'rpike@pikeharbor.com', 'www.pikeharbor.com', '12 Dock Street', 'Portage, MI 49024'].map(text => ({ text, icon: null, lowConfidence: true })));
+  ok('695: on an unsure photo, lines proven by their shape (phone, email, web, City/State/ZIP) are not flagged; the others are',
+    ['phoneWork', 'phone', 'email', 'website', 'cityStateZip'].every(r => !low.some(l => l.role === r && l.check)) && line(low, 'street').check && low.find(l => l.text === 'Rowan Pike').check, JSON.stringify(low.map(l => [l.role, !!l.check])));
+  const lowUnsure = fm.classifyLines([{ text: 'rpike@pikeharbor.com', icon: null, lowConfidence: true, unsure: [{ at: 2 }] }]);
+  ok('695: a proven line with unsure letters is still flagged', !!line(lowUnsure, 'email').check, JSON.stringify(lowUnsure));
   const peak = lines('Owner & Ceneral Manager\n7950 Lakeview Road\nPortage, MI 49024\nE jdoe@PeakLogiclT.com\nT 269.555.0140\nW PeakLogiclT.com/KalamazooMI');
   ok('mapping: "Ceneral" is General in a title; "lT" is "IT" in the email and web address', role(peak, 'jobTitle') === 'Owner & General Manager' && role(peak, 'email') === 'jdoe@PeakLogicIT.com' && role(peak, 'website') === 'PeakLogicIT.com/KalamazooMI', JSON.stringify(peak));
   const advisor = lines('Technology\nAdvisor\nOwner & General Manager\n7950 Lakeview Road\nPortage, MI 49024\nT 269.555.0140');
@@ -639,9 +668,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('a ZIP code that fits its state is not flagged', zipCheck('Portage, MI 49024') === undefined && zipCheck('Boston, MA 02108') === undefined && zipCheck('Austin, TX 73301') === undefined, zipCheck('Boston, MA 02108'));
   ok('a line with words the reader was unsure of is flagged for checking', camera.find(l => l.role === 'website').check === 'The reader was not sure of some letters here. Please check them.');
   {
-    // A reading the reader was unsure of as a whole (MOD04 lowConfidence): every line is flagged, phone numbers too
+    // A reading the reader was unsure of as a whole (MOD04 lowConfidence): lines are flagged, except a whole phone
+    // number, an email or web address, or a fitting City/State/ZIP that the reader was sure of (raven575, Play 695 run)
     const low = fm.classifyLines([{ text: 'Jo Smith', lowConfidence: true }, { text: 'T 616.555.0140', lowConfidence: true }, { text: 'jo@acme.com', lowConfidence: true }, { text: '12 Main Street', lowConfidence: true }, { text: 'Portage, MI 42024', lowConfidence: true }]);
-    ok('every line of a low-confidence reading is flagged for checking, phone included', low.length === 5 && low.filter(l => l.role !== 'cityStateZip').every(l => l.check === LOW_CONFIDENCE_NOTE) && low.some(l => l.role === 'phoneWork' && l.check === LOW_CONFIDENCE_NOTE), JSON.stringify(low));
+    ok('a low-confidence reading flags name and street; a whole phone number and an email stay unflagged', low.length === 5 && ['name', 'street'].every(r => low.find(l => l.role === r).check === LOW_CONFIDENCE_NOTE) && ['phoneWork', 'email'].every(r => !low.find(l => l.role === r).check), JSON.stringify(low));
     ok('a wrong ZIP code keeps its own, more exact note', low.find(l => l.role === 'cityStateZip').check === '42024 is not a Michigan ZIP code. Please check it.', JSON.stringify(low));
     ok('lines of a sure reading get no low-confidence note', fm.classifyLines([{ text: 'Jo Smith' }, { text: 'T 616.555.0140' }]).every(l => !('check' in l)));
   }
@@ -1111,6 +1141,30 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   })();
   const beige = findCardQuad(counter.image);
   ok('finder: a white card on a beige counter of the same brightness is found by colour, every corner within 2% of the diagonal (cut corner included)', !!beige && beige.every((p, i) => Math.hypot(p.x - counter.truth[i][0], p.y - counter.truth[i][1]) < 0.02 * Math.hypot(1200, 1000)), JSON.stringify({ beige, truth: counter.truth }));
+  // A card with a coloured header band (Night Shift, 2026-11-27: band cards' edges right on 3 of 59 photos): a cream card
+  // with a blue strip across its top quarter, on a brown table, and the same card with only a darker-brown shadow along
+  // its bottom (the table's own hue in shade), which must not be taken for a band.
+  const colourCard = (band, shadow) => {
+    const W = 1600, H = 1200, data = new Uint8ClampedArray(W * H * 4), inv = invert(m);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const [u, v] = apply(inv, x + 0.5, y + 0.5);
+      let rgb = [128, 96, 70];                                                                     // brown table
+      if (shadow && u >= 0 && u < 1050 && v >= 600 && v < 690) rgb = [64, 48, 35];                // its shadow below the card
+      if (u >= 0 && u < 1050 && v >= 0 && v < 600) {
+        rgb = band && v < 150 ? [31, 95, 168] : [250, 248, 240];
+        if (v > 200 && v < 520 && u > 70 && u < 800 && Math.floor(v / 60) % 2 === 0 && Math.floor(u / 14) % 3 !== 2) rgb = [30, 34, 40];
+        if (band && v > 50 && v < 100 && u > 60 && u < 600 && Math.floor(u / 14) % 3 !== 2) rgb = [255, 255, 255];
+      }
+      const o = (y * W + x) * 4; data[o] = rgb[0]; data[o + 1] = rgb[1]; data[o + 2] = rgb[2]; data[o + 3] = 255;
+    }
+    return { data, width: W, height: H };
+  };
+  const within = (q, px) => !!q && q.every((p, i) => Math.hypot(p.x - corners[i][0], p.y - corners[i][1]) < px);
+  const banded = findCardQuad(colourCard(true, false));
+  ok('finder: a card with a blue header band keeps its band (all four corners within 2% of the diagonal, not the band\'s lower edge)', within(banded, 0.02 * Math.hypot(1600, 1200)), JSON.stringify(banded));
+  const shaded = findCardQuad(colourCard(false, true));
+  ok('finder: a dark shadow of the table\'s own colour next to the card is not taken for a band', within(shaded, 0.02 * Math.hypot(1600, 1200)), JSON.stringify(shaded));
+  ok('finder: a plain card on the brown table is still found as before', within(findCardQuad(colourCard(false, false)), 0.02 * Math.hypot(1600, 1200)));
   ok('finder: a corner far inside the rectangle while the other three sit on theirs counts as cut; a trapezoid does not', isCutCorner([2, 1, 160, 3], 2, [[0, 0], [550, 0], [550, 330], [0, 330]]) && !isCutCorner([20, 25, 30, 22], 2, [[0, 0], [550, 0], [550, 330], [0, 330]]));
   ok('convex hull drops inner points and keeps the corners', convexHull([[0, 0], [10, 0], [10, 10], [0, 10], [5, 5], [2, 3]]).length === 4);
   ok('corners are ordered top-left, top-right, bottom-right, bottom-left', orderCorners([{ x: 9, y: 9 }, { x: 0, y: 10 }, { x: 10, y: 0 }, { x: 1, y: 1 }]).map(p => `${p.x},${p.y}`).join(' ') === '1,1 10,0 9,9 0,10');
@@ -1257,13 +1311,30 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
 {
   // The fake canvas hands back `fakePixels(w, h)`: flat grey unless a check draws something (blur score checks)
   let fakePixels = (w, h) => new Uint8ClampedArray(w * h * 4).fill(128);
-  globalThis.document = { baseURI: 'http://localhost/', createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: (x, y, w, h) => ({ data: fakePixels(w, h) }), putImageData() {} }), toDataURL: () => 'data:image/png;base64,' }) };
+  globalThis.document = { baseURI: 'http://localhost/', createElement: () => ({ getContext: () => ({ drawImage() {}, translate() {}, rotate() {}, getImageData: (x, y, w, h) => ({ data: fakePixels(w, h) }), putImageData() {} }), toDataURL: () => 'data:image/png;base64,' }) };
   globalThis.Image = class { set src(v) { this.width = 10; this.height = 10; setTimeout(() => this.onload && this.onload(), 0); } };
   const origLog = console.log, origErr = console.error; console.log = () => {}; console.error = () => {};
   const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
   // raven575's first phone run of 0.8 (2026-11-03): "Preparing the reader…" sat still through the first ~7 MB load and read as a freeze
   ok('MOD04 0.8 run: start-up steps move forward from 0 to 1', ocr.startProgress('loading tesseract core', 0) === 0 && ocr.startProgress('loading tesseract core', 1) === 0.5 && ocr.startProgress('loading language traineddata', 0.5) === 0.75 && ocr.startProgress('initializing api', 1) === 1);
   ok('MOD04 0.8 run: the read\'s own progress ("recognizing text") is not a start-up step', ocr.startProgress('recognizing text', 0.4) === null);
+  // raven575's Play 695 test (2026-11-24): a card held the other way must still read
+  ok('695: a weak reading (unsure, or under 3 readable words) tries the photo turned; a sure one, even short, does not',
+    ocr.shouldTryTurns(40, 30) && ocr.shouldTryTurns(80, 2) && !ocr.shouldTryTurns(80, 12) && !ocr.shouldTryTurns(88, 8));
+  ok('695: a turned reading wins only with 2+ more readable words and no less confidence',
+    ocr.turnedWins({ confidence: 30, readableWords: 1 }, { confidence: 82, readableWords: 14 })
+    && !ocr.turnedWins({ confidence: 30, readableWords: 1 }, { confidence: 25, readableWords: 14 })
+    && !ocr.turnedWins({ confidence: 50, readableWords: 8 }, { confidence: 60, readableWords: 9 }));
+  {
+    // A 300 x 100 upright picture; a box near its top-left corner, read on the picture turned each way, comes back there
+    const W = 300, H = 100, up = { x0: 10, y0: 20, x1: 60, y1: 30 };
+    const cw = { x0: H - up.y1, y0: up.x0, x1: H - up.y0, y1: up.x1 };     // the same box on the picture turned 90° clockwise
+    const ccw = { x0: up.y0, y0: W - up.x1, x1: up.y1, y1: W - up.x0 };    // ... and turned 270° clockwise
+    const same = (a, b) => ['x0', 'y0', 'x1', 'y1'].every(k => a[k] === b[k]);
+    ok('695: boxes read on a turned picture are put back on the upright photo for the logo finder',
+      same(ocr.unturnBox(cw, 1, W, H), up) && same(ocr.unturnBox(ccw, 3, W, H), up) && same(ocr.unturnBox(up, 0, W, H), up),
+      JSON.stringify([ocr.unturnBox(cw, 1, W, H), ocr.unturnBox(ccw, 3, W, H)]));
+  }
   let evt = null; share.globalEventBus.subscribe(share.Events.OCR_TEXT_EXTRACTED, e => evt = e);
   const failure = (p) => p.then(() => null, e => e);
 
@@ -1393,6 +1464,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     result = () => { ++reads; return { text: 'Jane Doe\njane@example.com', confidence: 88, words: words(8, 90) }; };
     await ocr.executeOCRScan('data:image/png;base64,x');
     ok('second black-and-white: a sure reading is read once', reads === 1 && !seenParams.some(p => 'thresholding_method' in p), JSON.stringify({ reads, seenParams }));
+    // Play 695: a card held the other way reads as near nothing upright (and again with the local step); turned 90° it reads
+    reads = 0; seenParams = [];
+    result = () => (++reads === 3 ? { text: 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com', confidence: 86, words: words(14, 90) } : { text: '~ |', confidence: 20, words: words(1, 30) });
+    const turned = await ocr.executeOCRScan('data:image/png;base64,x');
+    ok('695: a sideways card is read turned a quarter and the turned reading kept', reads === 4 && turned.confidence === 86 && turned.lines.length === 4 && !('lowConfidence' in turned), JSON.stringify({ reads, c: turned.confidence }));
     reads = 0;
     result = () => { if (++reads === 2) throw new Error('boom'); return { text: 'Jane Doe\nSales Manager', confidence: 70, words: words(12, 80) }; };
     const failedSecond = await ocr.executeOCRScan('data:image/png;base64,x');
@@ -1620,6 +1696,29 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   hold = false; statuses = [];
   await ocr.executeOCRScan('data:image/png;base64,x', { onStatus: s => statuses.push(s) });
   ok('the scan after a timeout starts a fresh engine', created === before.created + 1 && statuses.join() === 'starting,reading', `${created} ${statuses.join()}`);
+  // A later pass running out of time stops the reader mid-scan (Night Shift 2026-11-28 hang, band card 143 on 11-29).
+  // Tesseract.js 5.1.1 never answers a job sent to a stopped reader, so every later step must not wait on it.
+  {
+    const sharedTesseract = globalThis.Tesseract;
+    share.globalEventBus.publish(share.Events.VAULT_WIPED, { reason: 'test' });
+    await new Promise(res => setTimeout(res, 0));
+    let reads = 0, stoppedReaders = 0;
+    globalThis.Tesseract = { createWorker: async () => { let dead = false; return {
+      setParameters: async () => (dead ? new Promise(() => {}) : undefined),
+      recognize: async () => {
+        if (dead) return new Promise(() => {});
+        reads++;
+        if (reads === 4) return new Promise(() => {});   // the second turned read runs out of time: the reader is stopped
+        return { data: reads === 3 ? { text: 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com', confidence: 70, words: words(14, 90) } : { text: '~ |', confidence: 20, words: words(1, 30) } };
+      },
+      terminate() { dead = true; stoppedReaders++; } }; } };
+    const limit = new Promise(res => setTimeout(() => res('still waiting after 3 s'), 3000));
+    const late = await Promise.race([ocr.executeOCRScan('data:image/png;base64,x', { readTimeoutMs: 50 }).catch(e => e), limit]);
+    ok('a pass that runs out of time mid-scan: the scan still ends, with the best reading so far, and never waits on the stopped reader',
+      late && late.text === 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com' && late.confidence === 70 && reads === 4 && stoppedReaders === 1,
+      typeof late === 'string' ? late : JSON.stringify({ reads, stoppedReaders, text: late && late.text, error: late && late.message }));
+    globalThis.Tesseract = sharedTesseract;
+  }
   const curve = [0, 2000, 10000, 27500, 50000, 55000, 90000].map(t => ocr.readProgress(t));
   ok('the read wash fills fast, then slower than real time, full exactly at the 55 s read limit', curve[0] === 0 && curve[3] === 0.75 && curve[5] === 1 && curve[6] === 1 && curve.every((v, i) => i === 0 || v >= curve[i - 1]) && curve[2] > 10000 / 55000, curve.join());
   ok('OCR no longer exposes a duplicate parser', !('parseExtractedTextToSchema' in ocr));
@@ -1687,6 +1786,22 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('worker lock blocks XHR, importScripts and WebSocket to other hosts', xhr === 'blocked' && imp === 'blocked' && ws === 'blocked', [xhr, imp, ws].join());
   const evil = run('#' + encodeURIComponent('https://example.com/evil.js'));
   ok('worker lock refuses to load a worker script from another host', evil.error && evil.loaded.length === 0);
+  // Model pin (Vault, HQ-0427): the guard's fingerprint is the bundled model's, and a swapped model is refused.
+  const nodeCrypto = await import('node:crypto');
+  const model = fs.readFileSync(`${R}/vendor/tesseract/lang/eng.traineddata.gz`);
+  const pinned = (code.match(/MODEL_SHA256 = '([0-9a-f]{64})'/) || [])[1];
+  ok('model pin: the guard pins the bundled model\'s sha256', pinned === nodeCrypto.createHash('sha256').update(model).digest('hex'));
+  const asResponse = (bytes) => ({ ok: true, clone() { return this; }, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+  const pin = (bytes) => {
+    class XHR { open() {} }
+    const self = { location: { href: `http://localhost/src/modules/mod01-shell/workerGuard.js#${encodeURIComponent('http://localhost/src/vendor/tesseract/worker.min.js')}` },
+      fetch: async () => asResponse(bytes), importScripts() {}, XMLHttpRequest: XHR, crypto: globalThis.crypto };
+    vm.runInContext(code, vm.createContext({ self, XMLHttpRequest: XHR, Request: class {}, URL, console: { warn() {} }, Promise, TypeError, Error, decodeURIComponent, Uint8Array, Array }));
+    return self.fetch('http://localhost/src/vendor/tesseract/lang/eng.traineddata.gz').then(() => 'loaded', (e) => e.message);
+  };
+  const swapped = Buffer.from(model); swapped[100] ^= 0xff;
+  const [kept, refused] = await Promise.all([pin(model), pin(swapped)]);
+  ok('model pin: the bundled model loads and a changed one is refused', kept === 'loaded' && /pinned fingerprint/.test(refused), `${kept} / ${refused}`);
 }
 
 // MOD06 3D Card: logo trimming and tone (pure pixel logic), and the card look kept in the contact
@@ -3039,6 +3154,102 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const second = await get();
   ok('serve.mjs: an idle kept-alive connection still answers on the same connection after 8 s (Node closes it at about 5 s by default)', first.status === 200 && second.status === 200 && second.socket === first.socket, JSON.stringify({ first: first.status, second: second.status, error: second.error, same: second.socket === first.socket }));
   agent.destroy(); srv.kill();
+}
+
+// HQ-0427: the Herd's ideas for Glyph (raven575's go, 2026-11-27)
+{
+  const cb = await import(`${R}/modules/mod04-ocr/colourBands.js`);
+  // A white card 400 x 200 with a blue band (rows 20-60) holding red "letters" of the same grey (rgb 220,40,40 on 40,110,160)
+  const W = 400, H = 200, rgba = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 4; let c = [255, 255, 255];
+    if (y >= 20 && y < 60) c = (y >= 30 && y < 50 && x > 40 && x < 300 && Math.floor(x / 8) % 2 === 0) ? [220, 40, 40] : [40, 110, 160];
+    else if (y >= 100 && y < 120 && x > 40 && x < 300 && Math.floor(x / 8) % 2 === 0) c = [20, 20, 20];
+    rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = 255;
+  }
+  const grey = (c) => Math.round(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]);
+  ok('colour bands: the made-up red-on-blue band really is one grey (the reading sees nothing there)', Math.abs(grey([220, 40, 40]) - grey([40, 110, 160])) <= 2);
+  ok('colour bands: the paper is white', cb.paperColour(rgba, W, H).every(v => v >= 240));
+  const bands = cb.findColourBands(rgba, W, H, [{ x0: 40, y0: 100, x1: 300, y1: 120 }], 20);
+  ok('colour bands: the unread band is found, the read black line is not a band', bands.length === 1 && bands[0].y0 === 20 && bands[0].y1 === 60, JSON.stringify(bands));
+  ok('colour bands: a band a reading already covers is left alone', cb.findColourBands(rgba, W, H, [{ x0: 40, y0: 30, x1: 300, y1: 50 }], 20).length === 0);
+  ok('colour bands: none without a line height', cb.findColourBands(rgba, W, H, [], 0).length === 0);
+  const strip = cb.bandStrip(rgba, W, bands[0]);
+  const at = (x, y) => strip.gray[(y - 20) * strip.width + x];
+  ok('colour bands: the strip uses the red channel, flipped so the band is light and the letters dark', strip.channel === 'R' && strip.flipped && at(10, 25) > 200 && at(48, 40) < 50, JSON.stringify({ c: strip.channel, f: strip.flipped, band: at(10, 25), ink: at(48, 40) }));
+
+  const { lineSize } = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const tiny = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const lk = (h, c) => ({ look: { box: { x0: 0, y0: 0, x1: 100, y1: h }, confidence: c } });
+  const order = tiny.secondLookOrder([lk(30, 20), lk(10, 70), lk(30, 40), { text: 'sure' }, lk(9, 80)]);
+  ok('tiny type: lines under 12 px go first in the second look, then least sure first, at most 3 (Creative, HQ-0427)',
+    order.length === 3 && order[0].look.confidence === 70 && order[1].look.confidence === 80 && order[2].look.confidence === 20
+    && tiny.isTinyType({ y0: 0, y1: 11 }) && !tiny.isTinyType({ y0: 0, y1: 12 }) && tiny.TINY_TYPE_SCALE > tiny.SECOND_LOOK_SCALE);
+  const { lookWinsOfLastScan } = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const wins = lookWinsOfLastScan();
+  wins.second = 99;
+  ok('look-win log: four looks start at zero and the getter hands out a copy (HomeLab #8, HQ-0427)',
+    JSON.stringify(lookWinsOfLastScan()) === JSON.stringify({ second: 0, digits: 0, faint: 0, colour: 0 }));
+  const ocrSrc = (await import('node:fs')).readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
+  ok('look-win log: every extra look counts its wins, and a scan starts the count over',
+    ['second', 'digits', 'faint', 'colour'].every(n => ocrSrc.includes(`countLookWin('${n}')`)) && /const started = generation;\n    resetLookWins\(\);/.test(ocrSrc));
+  ok('line size: a line 1.5 times a usual line is size 1.5; unknown sizes give nothing', lineSize({ bbox: { y0: 0, y1: 45 } }, 30).size === 1.5 && Object.keys(lineSize({}, 30)).length === 0 && Object.keys(lineSize({ bbox: { y0: 0, y1: 45 } }, 0)).length === 0);
+
+  const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
+  ok('name size: big type helps, small type hurts a little, unknown is neutral', fm.nameSizeBonus(1.5) === 0.75 && fm.nameSizeBonus(0.7) === -0.25 && fm.nameSizeBonus(1) === 0 && fm.nameSizeBonus(null) === 0);
+  const mapper = new fm.ContactFormMapper();
+  const roles = (lines) => Object.fromEntries(mapper.classifyLines(lines).map(l => [l.text, l.role]));
+  const two = [{ text: 'Avery Collins' }, { text: 'Jordan Patel' }];
+  ok('name size: with no sizes the first name-shaped line is the name (as before)', roles(two)['Avery Collins'] === 'name');
+  ok('name size: the line printed largest wins the name over an earlier one', roles([{ text: 'Avery Collins', size: 1 }, { text: 'Jordan Patel', size: 1.6 }])['Jordan Patel'] === 'name');
+  ok('name size: the email username still beats size', roles([{ text: 'Avery Collins', size: 1 }, { text: 'Jordan Patel', size: 1.6 }, { text: 'avery.collins@northwind.com' }])['Avery Collins'] === 'name');
+
+  ok('name from email: jane.doe@ spells Jane Doe; a one-word user name or a match gives nothing (History, HQ-0427)',
+    fm.nameFromEmail('Jone Dae', 'jane.doe@northwind.example') === 'Jane Doe' && fm.nameFromEmail('Jane Doe', 'jane.doe@northwind.example') === null
+    && fm.nameFromEmail('Jone', 'jdoe@northwind.example') === null && fm.nameFromEmail('X', 'j.d@northwind.example') === null && fm.nameFromEmail('Ann Lee', 'ann_lee@northwind.example') === null);
+  const unsureName = mapper.classifyLines([{ text: 'Jone Dae', unsure: ['Jone'], lowConfidence: false }, { text: 'jane.doe@northwind.example' }]).find(l => l.role === 'name');
+  ok('name from email: an unsure name line offers the email\'s spelling first', !!unsureName && (unsureName.guesses || [])[0] === 'Jane Doe', JSON.stringify(unsureName));
+  const fnl = await import(`${R}/modules/mod05-form/firstNames.js`);
+  ok('first names: common names count, accents and capitals folded, other words do not (HQ-0427)',
+    fnl.isCommonFirstName('José') && fnl.isCommonFirstName('AVERY') && fnl.isCommonFirstName('Jordan') && !fnl.isCommonFirstName('Northwind') && fnl.FIRST_NAMES.size > 400);
+  ok('first names: with no other clue, a line starting with a common first name wins the name over an earlier one',
+    roles([{ text: 'Quill Harbor' }, { text: 'Sarah Quinlan' }])['Sarah Quinlan'] === 'name');
+  ok('first names: the list is plain data (no imports, network or storage)', !/^import |fetch\(|localStorage|https?:\/\//m.test((await import('node:fs')).readFileSync(`${R}/modules/mod05-form/firstNames.js`, 'utf8')));
+  ok('phone checker: a 9-digit number after Tel, or in the 3-3-n shape, is asked about; ZIP+4, streets and whole numbers are not (9to5, HQ-0427)',
+    /has 9 digits/.test(fm.phoneDigitCountAsk('616-555-014', false)) && /has 9 digits/.test(fm.phoneDigitCountAsk('616 555 014', true))
+    && fm.phoneDigitCountAsk('49503-1234', false) === null && fm.phoneDigitCountAsk('1234 Main St', true) === null && fm.phoneDigitCountAsk('616-555-0140', true) === null);
+  const shortPhone = mapper.classifyLines([{ text: 'Avery Collins' }, { text: 'Tel: 616-555-014' }, { text: 'Grand Rapids, MI 49503-1234' }]);
+  ok('phone checker: the short number stays a work phone with its ask, and the ZIP+4 line keeps its role',
+    shortPhone[1].role === 'phoneWork' && /has 9 digits/.test(shortPhone[1].check || '') && shortPhone[2].role === 'cityStateZip', JSON.stringify(shortPhone));
+  ok('common domains: gmai1.com asks for gmail.com', (fm.commonDomainAsk('jo@gmai1.com') || {}).guesses?.[0] === 'jo@gmail.com');
+  ok('common domains: hotmial.com asks for hotmail.com', (fm.commonDomainAsk('jo@hotmial.com') || {}).guesses?.[0] === 'jo@hotmail.com');
+  ok('common domains: .corn asks for .com, on a web address too', (fm.commonDomainAsk('www.acme.corn') || {}).guesses?.[0] === 'www.acme.com' && (fm.commonDomainAsk('jo@acme.corn') || {}).guesses?.[0] === 'jo@acme.com');
+  ok('common domains: right spellings and company domains are left alone', fm.commonDomainAsk('jo@gmail.com') === null && fm.commonDomainAsk('jo@acme.com') === null && fm.commonDomainAsk('northwind.net') === null && fm.commonDomainAsk('jo@mail.com') === null && fm.commonDomainAsk('jo@ymail.com') === null);
+
+  const qr = await import(`${R}/modules/mod07-qr/qrReader.js`);
+  const vcard = 'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Avery Collins\r\nTEL;TYPE=WORK:+1 312 555 0147\r\nEND:VCARD';
+  ok('QR first: a vCard with a name and a phone fills the card without reading', qr.isFullQrContact(qr.parseQrPayload(vcard)));
+  ok('QR first: a vCard with a name only still has the card read', !qr.isFullQrContact(qr.parseQrPayload('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Avery Collins\r\nEND:VCARD')));
+  ok('QR first: a link or a coupon code never skips the read', !qr.isFullQrContact(qr.parseQrPayload('https://northwind.com/deal')) && qr.parseQrPayload('SAVE20 at checkout') === null && !qr.isFullQrContact(null));
+  const link = qr.parseQrPayload('https://northwind.com/coupon');
+  ok('QR links: a bare link is marked as a link only', link && link.linkOnly === true);
+  const read = [{ text: 'northwind.com', role: 'website' }, { text: 'Avery Collins', role: 'name' }];
+  const withLink = qr.withQrLines(read, link);
+  ok('QR links: a link that is not the printed website goes last, set to Ignore, with a note', withLink.length === 3 && withLink[0] === read[0] && withLink[2].role === 'ignore' && withLink[2].check === qr.QR_OTHER_LINK_NOTE);
+  ok('QR links: a link to the printed website adds nothing', qr.withQrLines(read, qr.parseQrPayload('https://northwind.com')).length === 2);
+  const noSite = qr.withQrLines([{ text: 'Avery Collins', role: 'name' }], link);
+  ok('QR links: with no printed website the link is offered first, as a website to check', noSite[0].role === 'website' && noSite[0].check === qr.QR_LINK_NOTE);
+
+  const { findCardQuad, ASPECT_RANGE } = await import(`${R}/modules/mod03-camera/cardFinder.js`);
+  const SW = 1200, SH = 1000, sq = new Uint8ClampedArray(SW * SH * 4);
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+    const inCard = x >= 350 && x < 850 && y >= 250 && y < 750;
+    const ink = inCard && y > 300 && y < 700 && x > 400 && x < 800 && Math.floor(y / 50) % 2 === 0 && Math.floor(x / 14) % 3 !== 2;
+    const v = inCard ? (ink ? 30 : 250) : 110, o = (y * SW + x) * 4;
+    sq[o] = sq[o + 1] = sq[o + 2] = v; sq[o + 3] = 255;
+  }
+  const sqQuad = findCardQuad({ data: sq, width: SW, height: SH });
+  ok('square cards: the card finder allows a 1 : 1 card (Creative, HQ-0427)', ASPECT_RANGE[0] === 1 && !!sqQuad && Math.abs(sqQuad[0].x - 350) < 15 && Math.abs(sqQuad[2].y - 750) < 15, JSON.stringify(sqQuad));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
