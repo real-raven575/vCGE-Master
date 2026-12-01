@@ -1189,9 +1189,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     pL.on('request', r => asked.push(r.url()));
     await pL.goto(ORIGIN); await pL.waitForTimeout(400);
     const tl = id => pL.$eval('#' + id, el => el.textContent.trim());
-    ok('language: English by default (device in English), html lang en, the picker lists Device language, English, Español',
+    ok('language: English by default (device in English), html lang en, the picker lists Device language, English, Español, Português (Brasil)',
       (await pL.evaluate(() => document.documentElement.lang)) === 'en' && (await tl('settingsTitle')) === 'Settings'
-      && (await pL.$$eval('#langSelect option', os => os.map(o => o.textContent).join())) === 'Device language,English,Español');
+      && (await pL.$$eval('#langSelect option', os => os.map(o => o.textContent).join())) === 'Device language,English,Español,Português (Brasil)');
     await pL.click('#navSettings'); await pL.waitForTimeout(200);
     await pL.selectOption('#langSelect', '2');
     await pL.waitForFunction(() => document.documentElement.lang === 'es', null, { timeout: 5000 }).catch(() => {});
@@ -1235,6 +1235,20 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('language: a device set to Spanish opens in Spanish by itself, and nothing is written for it', (await pD.evaluate(() => document.documentElement.lang)) === 'es'
       && (await pD.$eval('#settingsTitle', el => el.textContent.trim())) === 'Ajustes' && !/lang=/.test((await pD.evaluate(() => localStorage.getItem('vcge_settings'))) || ''));
     await ctxD.close();
+    // Português (Brasil), wave 1's second pack (raven575 2026-12-01): a Brazilian device opens in it; the country list
+    // shows Portuguese names while each option's value (what goes into the contact) stays English
+    const ctxP = await newContext({ locale: 'pt-BR' });
+    const pP = await ctxP.newPage();
+    await pP.goto(ORIGIN); await pP.waitForTimeout(400);
+    await pP.waitForFunction(() => document.documentElement.lang === 'pt-BR', null, { timeout: 5000 }).catch(() => {});
+    const ptv = await pP.evaluate(() => ({ lang: document.documentElement.lang, title: document.getElementById('settingsTitle').textContent.trim(),
+      welcome: document.getElementById('welcomeTitle').textContent.trim(), tagline: document.getElementById('welcomeTagline')?.textContent.trim() ?? null,
+      country: document.querySelector('#country option:checked')?.textContent, cval: document.getElementById('country').value, saved: localStorage.getItem('vcge_settings') }));
+    ok('language: a device set to Brazilian Portuguese opens in Português by itself (html lang pt-BR), nothing written for it',
+      ptv.lang === 'pt-BR' && ptv.title === 'Configurações' && ptv.welcome === 'Escaneie um cartão. Guarde o contato.' && !/lang=/.test(ptv.saved || ''), JSON.stringify(ptv));
+    ok('language: Português keeps the tagline (Locked) and the country value in English', (EDITION_PLAIN ? ptv.tagline === null || ptv.tagline === 'Operation: Never Lose Contact' : ptv.tagline === 'Operation: Never Lose Contact')
+      && ptv.country === 'Estados Unidos' && ptv.cval === 'United States', JSON.stringify(ptv));
+    await ctxP.close();
   }
 
   // Quick unlock: 4-digit session PIN after a lock (idle, screen off, Lock button); the card is held in memory only,

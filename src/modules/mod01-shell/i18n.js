@@ -16,19 +16,20 @@
  * (raven575, 2026-11-20): a pack's names table builds those lines.
  *
  * The choice is `lang` in vcge_settings (settings.js): fixed codes, never reused. 0 follows the device's language when a
- * pack exists for it (else English), 1 English, 2 Español. Wave 1 reserves 3 Português (Brasil), 4 Français, 5 Deutsch,
- * 6 Bahasa Indonesia and 7 Hindi (screens only). Card reading (MOD04) still uses the English reader in every language.
+ * pack exists for it (else English), 1 English, 2 Español, 3 Português (Brasil) (2026-12-01). Wave 1 reserves 4 Français,
+ * 5 Deutsch, 6 Bahasa Indonesia and 7 Hindi (screens only). Card reading (MOD04) still uses the English reader in every language.
  */
 
 // Fixed codes. `name` is the language's own name, so it reads right whatever language the screens are in.
 export const LANGUAGES = Object.freeze([
     { code: 0, id: 'device', name: 'Device language' },
     { code: 1, id: 'en', name: 'English' },
-    { code: 2, id: 'es', name: 'Español' }
+    { code: 2, id: 'es', name: 'Español' },
+    { code: 3, id: 'pt', name: 'Português (Brasil)' }
 ]);
 export const DEFAULT_LANG = 0;
 // The packs, loaded on first use. An explicit map (not a variable path) so the Vite build bundles each one.
-const PACKS = { es: () => import('./lang/es.js') };
+const PACKS = { es: () => import('./lang/es.js'), pt: () => import('./lang/pt.js') };
 export const PACK_IDS = Object.freeze(Object.keys(PACKS));
 
 /** The language id to show for a saved code: en, or a pack id. `device` reads the browser's language list. */

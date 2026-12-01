@@ -3089,11 +3089,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const i18n = await import(`${R}/modules/mod01-shell/i18n.js`);
   const es = (await import(`${R}/modules/mod01-shell/lang/es.js`));
   const pack = es.default, st = await import(`${R}/modules/mod01-shell/settings.js`);
-  ok('i18n: fixed language codes, 0 device (the default), 1 English, 2 Español, each in its own name', i18n.LANGUAGES.map(l => `${l.code}:${l.id}:${l.name}`).join() === '0:device:Device language,1:en:English,2:es:Español' && i18n.DEFAULT_LANG === 0 && st.DEFAULTS.lang === 0);
+  ok('i18n: fixed language codes, 0 device (the default), 1 English, 2 Español, 3 Português (Brasil), each in its own name', i18n.LANGUAGES.map(l => `${l.code}:${l.id}:${l.name}`).join() === '0:device:Device language,1:en:English,2:es:Español,3:pt:Português (Brasil)' && i18n.DEFAULT_LANG === 0 && st.DEFAULTS.lang === 0);
   ok('i18n: Device follows the first device language vCGE has a pack for, English when none; explicit picks win',
     i18n.resolveLanguage(0, ['es-MX', 'en-US']) === 'es' && i18n.resolveLanguage(0, ['en-GB', 'es']) === 'en' && i18n.resolveLanguage(0, ['ja-JP']) === 'en' && i18n.resolveLanguage(0, []) === 'en'
     && i18n.resolveLanguage(1, ['es-ES']) === 'en' && i18n.resolveLanguage(2, ['en-US']) === 'es' && i18n.resolveLanguage(99, ['es']) === 'es');
-  ok('i18n: lang is saved only once it differs from Device, and an out-of-range code reads as Device', st.serializeSettings(st.DEFAULTS).includes('lang') === false && st.serializeSettings({ ...st.DEFAULTS, lang: 2 }).endsWith(';lang=2') && st.parseSettings('lang=2').lang === 2 && st.parseSettings('lang=9').lang === 0);
+  ok('i18n: lang is saved only once it differs from Device, and an out-of-range code reads as Device', st.serializeSettings(st.DEFAULTS).includes('lang') === false && st.serializeSettings({ ...st.DEFAULTS, lang: 2 }).endsWith(';lang=2') && st.parseSettings('lang=2').lang === 2 && st.parseSettings('lang=3').lang === 3 && st.parseSettings('lang=9').lang === 0);
   ok('i18n: a known line translates with its spaces folded; an unknown line stays English (null); no pack means none', i18n.translateLine(pack, '  Settings \n') === 'Ajustes' && i18n.translateLine(pack, 'Some line nobody wrote') === null && i18n.translateLine(null, 'Settings') === null && i18n.t('Settings') === 'Settings');
   ok('i18n: patterns cover steps, themes, swatches and picture drop-downs, and say no when a part is unknown',
     i18n.translateLine(pack, 'Step 2 of 6') === 'Paso 2 de 6' && i18n.translateLine(pack, 'Step 4 of 5 · Card') === 'Paso 4 de 5 · Tarjeta'
@@ -3133,10 +3133,12 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   // contact data such as name prefixes, countries and states, which the pack covers in its own contexts)
   const keepAsIs = new Set(['vCard Generator Engine (vCGE)', 'vCard Generator Engine', 'vCGE', 'Herd of Helpers', 'Team vCGE', 'Operation: Never Lose Contact', 'VC', 'A',
     'Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'Inter', 'Sans (Inter)', 'Serif (Playfair)', 'Mono (Fira Code)', 'Atkinson Hyperlegible', 'Lexend', 'Tinos', 'Comic Neue', 'Macondo', 'OpenDyslexic',
-    'English', 'Español', 'Contact.vcf', 'Contact QR.png', 'name@example.com', 'Mr., Dr., ...', 'Jr., PhD, ...',
+    'English', 'Español', 'Português (Brasil)', 'Contact.vcf', 'Contact QR.png', 'name@example.com', 'Mr., Dr., ...', 'Jr., PhD, ...',
     'LinkedIn', 'X / Twitter', 'Facebook', 'Instagram', 'GitHub', 'YouTube', 'TikTok', 'Reddit', ...Object.keys(es.NAMES)]);
   const contactLists = /<(select|datalist)\b[^>]*\bid="(country|stateSelect|namePrefixOptions|nameSuffixOptions|unitTypeOptions|websiteType\d+)"[\s\S]*?<\/\1>/g;
-  const pageRaw = html.replace(/<!--[\s\S]*?-->/g, '').replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').replace(contactLists, '');
+  // Cut every stretch from `open` to the end of `close` (our own index.html, read as text; nothing here is shown)
+  const cut = (h, open, close) => { let out = '', at = 0, i; while ((i = h.indexOf(open, at)) !== -1) { const j = h.indexOf(close, i); out += h.slice(at, i); at = j === -1 ? h.length : j + close.length; } return out + h.slice(at); };
+  const pageRaw = [['<!--', '-->'], ['<svg', '</svg>'], ['<script', '</script>'], ['<style', '</style>']].reduce((h, [o, c]) => cut(h, o, c), html).replace(contactLists, '');
   // Drop each translate="no" element whole (nested tags counted, so a long English-only block goes with its children)
   const dropNoTranslate = (h) => { const m = h.match(/<([a-z]+)\b[^>]*\btranslate="no"[^>]*>/); if (!m) return h;
     const tag = new RegExp(`<(/?)${m[1]}\\b[^>]*>`, 'g'); tag.lastIndex = m.index + m[0].length; let depth = 1, t;
@@ -3147,8 +3149,30 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     .map(l => i18n.normalize(l.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
       .replace(/&(amp|apos|quot|nbsp|copy|times);/g, (_, e) => ({ amp: '&', apos: "'", quot: '"', nbsp: ' ', copy: '©', times: '×' })[e])))
     .filter(l => l && !keepAsIs.has(l) && !/^[\d.,:x ]+(min|x)?$/.test(l) && l !== '✕' && !/^vCGE \d/.test(l) && !/^©/.test(l)))];
-  const pageMissing = pageLines.filter(l => i18n.translateLine(pack, l) === null);
+  const missingOnPage = (p) => pageLines.filter(l => i18n.translateLine(p, l) === null);
+  const pageMissing = missingOnPage(pack);
   ok('i18n es: every line on the page has its Spanish, or is on the keep-as-written list', pageLines.length > 300 && pageMissing.length === 0, JSON.stringify(pageMissing.slice(0, 40)) + ` (${pageMissing.length} of ${pageLines.length})`);
+  // pt-BR, wave 1's second pack (raven575 2026-12-01)
+  const ptMod = await import(`${R}/modules/mod01-shell/lang/pt.js`), pt = ptMod.default;
+  const esKeys = Object.keys(pack.strings), ptKeys = new Set(Object.keys(pt.strings));
+  ok('i18n pt: a device set to Portuguese (Brazil or Portugal) opens in pt; explicit picks still win',
+    i18n.resolveLanguage(0, ['pt-BR', 'en-US']) === 'pt' && i18n.resolveLanguage(0, ['pt-PT']) === 'pt' && i18n.resolveLanguage(3, ['es-MX']) === 'pt' && i18n.resolveLanguage(2, ['pt-BR']) === 'es' && pt.htmlLang === 'pt-BR');
+  ok('i18n pt: the pack has every line the Spanish pack has, and no extra ones', esKeys.every(k => ptKeys.has(k)) && ptKeys.size === esKeys.length, JSON.stringify(esKeys.filter(k => !ptKeys.has(k)).slice(0, 10)));
+  ok('i18n pt: every line on the page has its Portuguese, or is on the keep-as-written list', missingOnPage(pt).length === 0, JSON.stringify(missingOnPage(pt).slice(0, 40)));
+  ok('i18n pt: a few lines read right (steps, PIN tries, themes, swatches, cm, line kinds)',
+    i18n.translateLine(pt, 'Settings') === 'Configurações' && i18n.translateLine(pt, 'Step 2 of 6') === 'Etapa 2 de 6' && i18n.translateLine(pt, 'Wrong PIN. 1 try left.') === 'PIN errado. Resta 1 tentativa.'
+    && i18n.translateLine(pt, 'Pumpkin theme, Oct (Seasonal)') === 'Tema Abóbora, out (Da estação)' && i18n.translateLine(pt, 'Card colour: Spruce stock') === 'Cor do cartão: Cartolina Abeto'
+    && i18n.translateLine(pt, '3.5 cm wide') === '3,5 cm de largura' && i18n.translateLine(pt, 'Work email') === 'E-mail do trabalho' && i18n.translateLine(pt, 'Tel: 555 0100') === null && pt.strings.GO === 'IR');
+  ok('i18n pt: pilot names stay English with the animal in Portuguese beside them (raven575, 2026-11-20)',
+    i18n.translateLine(pt, '🐢 Shutout the Box Turtle') === '🐢 Shutout (a Tartaruga-de-caixa)' && i18n.translateLine(pt, 'Cornerstone the Elephant') === 'Cornerstone (a Elefanta)'
+    && Object.keys(ptMod.NAMES).join() === Object.keys(es.NAMES).join() && Object.keys(ptMod.NAMES).every(n => i18n.translateLine(pt, `${n} ${ptMod.NAMES[n].en}`) === `${n} (${ptMod.NAMES[n].pt})`));
+  ok('i18n pt: pilot chips and the country list translate only in their own places (a contact named Chad elsewhere is untouched)',
+    pt.contexts.length === 2 && pt.contexts[0].strings.Shutout === 'Shutout (a Tartaruga-de-caixa)' && pt.contexts[1].strings['United States'] === 'Estados Unidos' && pt.contexts[1].strings.Germany === 'Alemanha'
+    && pt.contexts[1].strings['Hong Kong'] === 'Hong Kong' && !Object.values(pt.contexts[1].strings).some(v => /RAE| - /.test(v)) && i18n.translateLine(pt, 'Chad') === null);
+  const ptVals = Object.values(pt.strings);
+  ok('i18n pt: every value is a non-empty string; the tagline is never translated and the pack never says "local contact management"',
+    ptVals.every(v => typeof v === 'string' && v.trim().length) && !ptKeys.has('Operation: Never Lose Contact') && !ptVals.some(v => /Operation: Never Lose Contact|local contact management|gerenciamento local de contatos/i.test(v)) && i18n.translateLine(pt, 'Operation: Never Lose Contact') === null);
+  ok('i18n pt: the pack is pure data (no imports, network, storage or markup)', !/^import |fetch\(|localStorage|innerHTML|XMLHttpRequest/m.test(fs.readFileSync(`${R}/modules/mod01-shell/lang/pt.js`, 'utf8')));
   ok('i18n es: the welcome and Settings disclaimers name the screen language among the saved settings', html.includes('splash, tour seen, language)') && html.includes('the opening splash, screen language, and whether'));
 }
 
