@@ -22,6 +22,9 @@ const FILES = [
     ['tesseract.js-core/LICENSE', 'tesseract/core/LICENSE'],
     // "best_int" English model: integer-quantised, ~3 MB, the Tesseract.js default.
     ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'tesseract/lang/eng.traineddata.gz'],
+    // Spanish reading model (raven575 2026-12-01, languages plan step 3), the same best_int build; loaded only when
+    // Settings > Card reading includes Español.
+    ['@tesseract.js-data/spa/4.0.0_best_int/spa.traineddata.gz', 'tesseract/lang/spa.traineddata.gz'],
     // Card typography (SIL OFL 1.1), Latin subset, weights 400/600/700; declared in mod06-gui/cardStyles.css.
     ['@fontsource/inter/files/inter-latin-400-normal.woff2', 'fonts/inter-latin-400.woff2'],
     ['@fontsource/inter/files/inter-latin-600-normal.woff2', 'fonts/inter-latin-600.woff2'],
