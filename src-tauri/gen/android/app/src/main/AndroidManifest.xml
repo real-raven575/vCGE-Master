@@ -11,6 +11,24 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- Lets vCGE see which apps write email and text messages and take a .vcf, so Email and Text with the card attached
+         open that app itself, not the share menu (Android 11 and later hide other apps unless asked for here).
+         It asks for no permission and opens nothing by itself. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/x-vcard" />
+        </intent>
+    </queries>
+
     <!-- allowBackup off: vCGE keeps nothing but its settings, and those stay on this device. -->
     <application
         android:icon="@mipmap/ic_launcher"
