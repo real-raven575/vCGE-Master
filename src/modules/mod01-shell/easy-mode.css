@@ -4,6 +4,7 @@
 /* Easy mode: one way in (GO, or a photo), no step bar. Expert keeps everything. */
 .r2-easy-photo { display: none; }
 html[data-easymode="on"] .r2-easy-photo { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; font-weight: 700; }
+html[data-easymode="on"] #welcomeArt,
 html[data-easymode="on"] #welcomeGoNote,
 html[data-easymode="on"] #welcomeSampleBtn,
 html[data-easymode="on"] .vcge-dock .vcge-steps { display: none; }

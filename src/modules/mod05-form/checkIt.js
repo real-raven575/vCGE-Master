@@ -107,7 +107,10 @@ export function openCheckIt(lines = []) {
     ui.lines = lines;
     render();
     ui.sheet.classList.remove('hidden');
-    document.getElementById('checkItSaveBtn')?.focus();
+    // The page opens at its top (the title and the first rows), with Save ready for the keyboard
+    const panel = ui.sheet.querySelector('.vcge-sheet-panel');
+    if (panel) panel.scrollTop = 0;
+    document.getElementById('checkItSaveBtn')?.focus({ preventScroll: true });
 }
 
 export function closeCheckIt() {
