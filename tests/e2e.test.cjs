@@ -2929,6 +2929,12 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const notice = await p.textContent('#ocrRetakeNotice');
     ok('sharp unreadable photo: the advice names the lettering, not blur', await p.isVisible('#ocrRetakeNotice') && notice.includes('lettering') && !notice.includes('blurry'), `${notice} ${await readStage(p)}`);
     ok('sharp unreadable photo: Type it in, Retake photo and Try again are offered', await p.isVisible('#typeItInBtn') && await p.isVisible('#retakePhotoBtn') && await p.isVisible('#runOcrBtn') && (await p.textContent('#runOcrBtn')).trim() === 'Try again');
+    // Handwritten choice (handwriting plan step 4, 2026-12-01): the advice names it, and the button toggles on and off
+    ok('sharp unreadable photo: the advice points to the Handwritten choice', notice.includes('Handwritten') && await p.isVisible('#handwrittenBtn') && (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'false', notice);
+    await p.click('#handwrittenBtn');
+    const pressedOn = await p.getAttribute('#handwrittenBtn', 'aria-pressed');
+    await p.click('#handwrittenBtn');
+    ok('Handwritten toggles on and off (aria-pressed)', pressedOn === 'true' && (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'false', pressedOn);
     // Try again reads the same photo once more: the notice goes while it reads, then comes back for this photo
     await p.click('#runOcrBtn');
     const hidWhileReading = await p.waitForSelector('#ocrRetakeNotice', { state: 'hidden', timeout: 5000 }).then(() => true, () => false);
@@ -3375,7 +3381,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await pV.setInputFiles('#imageUpload', await renderCardImage(pV)); await pV.waitForTimeout(300);
     ok('upload: the handles start at the full photo', await pV.isVisible('#captureReview') && (await pV.getAttribute('#cropPolygon', 'points')) === '0,0 1050,0 1050,600 0,600');
     await pV.mouse.move(1, 1);   // (the pointer rests off the buttons, so OK shows its own green, not its hover green)
-    ok('crop step: Rotate left, Rotate right, Snap to card, Cancel and a green OK; OK is the only green one', (await pV.$$eval('#captureActions button', bs => bs.filter(b => b.offsetParent).map(b => b.textContent.trim()))).join('|') === 'Left|Right|Snap to card|Cancel|OK'
+    ok('crop step: Rotate left, Rotate right, Handwritten, Snap to card, Cancel and a green OK; OK is the only green one', (await pV.$$eval('#captureActions button', bs => bs.filter(b => b.offsetParent).map(b => b.textContent.trim()))).join('|') === 'Left|Right|Handwritten|Snap to card|Cancel|OK'
       && (await pV.getAttribute('#rotateLeftBtn', 'aria-label')).includes('counter-clockwise') && (await pV.getAttribute('#rotateRightBtn', 'aria-label')).includes(', clockwise')
       && await pV.$eval('#runOcrBtn', b => getComputedStyle(b).backgroundColor === 'rgb(22, 163, 74)'));
     // Finding 52: a two-finger pinch on the photo zooms the photo like a camera; the page, the buttons and the handles keep
