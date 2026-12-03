@@ -451,6 +451,8 @@ const strings = {
     'Language': 'Idioma',
     'Device language': 'Do aparelho',
     "Changes the words on vCGE's screens.": 'Muda as palavras nas telas do vCGE.',
+    'Handwritten': 'Manuscrito',
+    'Read it as handwriting: shaky words are kept and marked for you to check': 'Ler como letra à mão: as palavras incertas são mantidas e marcadas para você conferir',
     'Card reading': 'Leitura de cartões',
     'Card reading languages': 'Idiomas de leitura de cartões',
     'The languages vCGE reads on cards. English is always on. Each one is read on this device.': 'Os idiomas que o vCGE lê nos cartões. O inglês está sempre ativo. Tudo é lido neste aparelho.',

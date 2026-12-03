@@ -65,6 +65,9 @@ html[data-cb="1"] .cap-shutter[data-pressed] .cap-shutter-icon { color: #fff; fi
 .cap-rotate .cap-quiet { display: inline-flex; align-items: center; gap: 0.35rem; }
 .cap-rotate .vcge-icon { width: 1.25rem; height: 1.25rem; }
 .dark .cap-review-actions .cap-quiet { background: #1e293b; color: #f1f5f9; border-color: #334155; }
+/* Handwritten choice (handwriting plan step 4, 2026-12-01): pressed = read as handwriting */
+.cap-review-actions .cap-quiet[aria-pressed="true"] { background: #fef3c7; color: #78350f; border-color: #d97706; }
+.dark .cap-review-actions .cap-quiet[aria-pressed="true"] { background: #78350f; color: #fef3c7; border-color: #f59e0b; }
 .cap-ok {
     display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 1.25rem; min-width: 6rem;
     border-radius: 0.875rem; font-size: 1rem; font-weight: 800; letter-spacing: 0.04em; cursor: pointer;

@@ -89,6 +89,10 @@ export const OCR_MIN_READABLE_WORDS = 3;
 // for the user to check (raven575's yes, 2026-11-20, OCR tuning): on the lab sets such reads scored 56% of characters
 // on average and up to 96%, while reads with under 6 readable words scored 0-33%. Its lines carry `lowConfidence: true`.
 export const OCR_CHECK_MIN_WORDS = 10;
+// Handwritten mode (raven575 chose it 2026-12-01, handwriting plan step 4): handwriting reads with low confidence even when
+// it is right, so a reading with at least this many readable words is kept and every line goes to the review marked for
+// checking, instead of being turned down. Lab: 54 handwriting samples 63.5% -> 74.4% of characters, 15 -> 0 turned down.
+export const HANDWRITING_MIN_WORDS = 1;
 // A photo that fails the check above but scores at most this on blurScore is sharp: its lettering, not the focus, beat
 // the reader (raven575, 2026-10-22: a sharp card in a handwriting-style font was called "too blurry"). Prepared photos
 // score about 0.28-0.35 sharp, 0.43-0.55 with 1 px of blur and 0.75 or more with 3 px.
@@ -890,10 +894,12 @@ async function linesWithIcons(processedImage, data) {
  * longer than `readTimeoutMs` (the engine is restarted), and with OcrCancelledError when a wipe stopped it.
  * A reading under OCR_MIN_CONFIDENCE with at least OCR_CHECK_MIN_WORDS readable words is not rejected: it comes back with
  * `lowConfidence: true`, on the result and on every line, so the review asks the user to check each line.
+ * `handwriting: true` (the user's Handwritten choice) keeps a reading that would be turned down when it has at least
+ * HANDWRITING_MIN_WORDS readable words, as `lowConfidence` (every line checked); a reading with none is still turned down.
  * `gate: false` (lab use only) returns a reading that failed the unreadable check instead of rejecting it, with
  * `failedGate: { confidence, readableWords, sharp }`, so the lab can score what that check throws away.
  */
-export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOUT_MS, readTimeoutMs = OCR_READ_TIMEOUT_MS, onStatus = () => {}, gate = true } = {}) {
+export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOUT_MS, readTimeoutMs = OCR_READ_TIMEOUT_MS, onStatus = () => {}, gate = true, handwriting = false } = {}) {
     console.log(`[${MODULE_ID}] Starting OCR extraction pipeline...`);
     const started = generation;
     resetLookWins();
@@ -902,13 +908,13 @@ export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOU
     cancelled.catch(() => {});
     cancelRunning = cancel;
     try {
-        return await Promise.race([scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate), cancelled]);
+        return await Promise.race([scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting), cancelled]);
     } finally {
         if (cancelRunning === cancel) cancelRunning = null;
     }
 }
 
-async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate) {
+async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting) {
     // Preparing the photo counts as start-up: a photo the browser never finishes decoding ends at the same time limit.
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new OcrUnavailableError(`preparing the photo took longer than ${Math.round(initTimeoutMs / 1000)} s`)), initTimeoutMs); });
@@ -960,7 +966,12 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     console.log(`[${MODULE_ID}] OCR extraction complete. Confidence ${confidence}, ${readableWords} readable words, raw text length ${text.length}`);
     let failedGate = null;
     let lowConfidence = false;
-    if (gate && confidence < OCR_MIN_CONFIDENCE && readableWords >= OCR_CHECK_MIN_WORDS) {
+    const turnedDown = confidence < OCR_MIN_CONFIDENCE || readableWords < OCR_MIN_READABLE_WORDS;
+    if (gate && handwriting && turnedDown && readableWords >= HANDWRITING_MIN_WORDS) {
+        // Handwritten mode: a shaky reading is kept and every line is marked to check, rather than turned down.
+        console.log(`[${MODULE_ID}] Handwritten: confidence ${confidence} with ${readableWords} readable words kept, every line marked to check`);
+        lowConfidence = true;
+    } else if (gate && confidence < OCR_MIN_CONFIDENCE && readableWords >= OCR_CHECK_MIN_WORDS) {
         // Unsure overall but with many readable words: kept, and every line goes to the review marked for checking.
         console.log(`[${MODULE_ID}] Low confidence with ${readableWords} readable words: kept, every line marked to check`);
         lowConfidence = true;
