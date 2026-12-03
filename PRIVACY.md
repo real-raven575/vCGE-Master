@@ -1,7 +1,7 @@
 # vCGE Privacy Policy
 
 **App:** vCard Generator Engine (vCGE), every edition: web, Windows, macOS, Linux and Android, from GitHub or an app store.
-**Publisher:** raven575. **Effective:** 2026-11-19.
+**Publisher:** raven575. **Effective:** 2026-12-01.
 
 ## The short version
 
@@ -21,6 +21,7 @@ Data leaves vCGE only when you press one of its buttons: save a contact, share a
 ## Permissions
 
 - **Camera** (Android, and the browser's camera prompt): to photograph a business card. You can say no and upload a photo instead.
+- **Fingerprint or face** (Android): only to show Android's own fingerprint prompt when you turn on "Face or fingerprint" in the Vault. vCGE never sees your fingerprint or face; the phone only answers yes or no.
 - No other permissions. No contacts permission: saving a contact hands the card to your phone's own contacts app, which asks you to confirm.
 
 ## Children

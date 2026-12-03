@@ -234,6 +234,64 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('a signature from another credential is refused', !(await verifyAssertion({ ...(await assertion()), publicKey: other.publicKey })));
   const tampered = await assertion(); tampered.signature = tampered.signature.slice(); tampered.signature[10] ^= 1;
   ok('a tampered signature is refused', !(await verifyAssertion(tampered)));
+
+  // The Android app's fingerprint bridge (MainActivity.kt): a fake phone whose secure key signs after a "fingerprint"
+  const { BiometricUnlock, biometricAvailable, nativeFingerprint } = await import(`${R}/modules/mod02-vault/biometric.js`);
+  const b64 = (bytes) => Buffer.from(bytes).toString('base64');
+  const phone = ({ status = 'ok', answer = 'ok', key = keys, flip = false } = {}) => ({
+    calls: [], cleared: 0,
+    fingerprintStatus() { return status; },
+    fingerprintSetUp() { this.calls.push('setUp'); return status === 'ok' ? '' + this.spki : ''; },
+    fingerprintSign(id, challenge, title) {
+      this.calls.push('sign:' + title);
+      setTimeout(async () => {
+        if (answer !== 'ok') return window.__vcgeFingerprintDone(id, answer, '');
+        const signed = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, Buffer.from(challenge, 'base64')));
+        const der = rawToDer(signed); if (flip) der[10] ^= 1;
+        window.__vcgeFingerprintDone(id, 'ok', b64(der));
+      }, 5);
+      return true;
+    },
+    fingerprintClear() { this.cleared++; }
+  });
+  const spki = b64(new Uint8Array(await subtle.exportKey('spki', keys.publicKey)));
+  const make = (opts) => Object.assign(phone(opts), { spki });
+  ok('Android: no bridge on the page in a browser or the desktop app', nativeFingerprint() === null);
+  ok('Android: the fingerprint option is offered when the phone has a strong fingerprint set up', await biometricAvailable(make()));
+  ok('Android: no fingerprint added in Settings means no option', !(await biometricAvailable(make({ status: 'not-enrolled' }))));
+  window.vcgeAndroid = make();
+  ok('Android: the page finds the bridge only when all four fingerprint calls are there', nativeFingerprint() === window.vcgeAndroid);
+  window.vcgeAndroid = { addContact() {} };
+  ok('Android: an older app without the fingerprint calls is not taken for one', nativeFingerprint() === null);
+  delete window.vcgeAndroid;
+  {
+    const bridge = make(), bio = new BiometricUnlock({ bridge });
+    await bio.enroll();
+    ok('Android: setting up keeps the phone key\'s public half for this session', bio.isEnrolled() && bio.credential.native && bridge.calls.join() === 'setUp');
+    ok('Android: a genuine fingerprint signature unlocks', await bio.verify() && bridge.calls[1] === 'sign:Unlock vCGE');
+    bio.clear();
+    ok('Android: clearing deletes the phone key too', !bio.isEnrolled() && bridge.cleared === 1);
+  }
+  {
+    const bio = new BiometricUnlock({ bridge: make({ answer: 'cancelled' }) }); await bio.enroll();
+    ok('Android: "Use PIN" (cancelled) stays locked and says why', !(await bio.verify()) && bio.lastError === 'cancelled' && bio.isEnrolled());
+  }
+  {
+    const bio = new BiometricUnlock({ bridge: make({ answer: 'changed' }) }); await bio.enroll();
+    ok('Android: changed fingerprints stay locked and turn fingerprint off', !(await bio.verify()) && /changed/.test(bio.lastError) && !bio.isEnrolled());
+  }
+  {
+    const bio = new BiometricUnlock({ bridge: make({ key: other }) }); await bio.enroll();
+    ok('Android: a signature from another key is refused', !(await bio.verify()) && bio.lastError === 'signature not valid');
+  }
+  {
+    const bio = new BiometricUnlock({ bridge: make({ flip: true }) }); await bio.enroll();
+    ok('Android: a tampered signature is refused', !(await bio.verify()));
+  }
+  {
+    let threw = false; try { await new BiometricUnlock({ bridge: make({ status: 'none' }) }).enroll(); } catch (e) { threw = e.message === 'BIOMETRIC_UNSUPPORTED'; }
+    ok('Android: no key made (no sensor) fails setup cleanly', threw);
+  }
 }
 
 // Biometric per device (raven575's iPad run, 2026-11-20): one passkey that is replaced, one sheet at a time
@@ -259,7 +317,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     get: () => { asked.get++; return new Promise((_, no) => { release = () => no(Object.assign(new Error('x'), { name: 'NotAllowedError' })); }); }
   };
   Object.defineProperty(globalThis.navigator, 'credentials', { value: fakeCreds, configurable: true });
-  const b = new BiometricUnlock(ios);
+  const b = new BiometricUnlock({ profile: ios, bridge: null });
   for (let i = 0; i < 2; i++) { try { await b.enroll(); } catch (e) { /* cancelled */ } }
   ok('biometric: every enrolment uses the same account id, so the password manager replaces the vCGE passkey instead of adding one',
     asked.create.length === 2 && asked.create.every(p => p.user.id.length === PASSKEY_USER_ID.length && p.user.id.every((x, i) => x === PASSKEY_USER_ID[i]))
@@ -1445,6 +1503,21 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   result = { text: 'Jane Doe\njane@example.com', confidence: 88, words: words(8, 90) };
   const sure = await ocr.executeOCRScan('data:image/png;base64,x');
   ok('a read that passes the check carries no lowConfidence', !('lowConfidence' in sure) && sure.lines.every(l => !('lowConfidence' in l)), JSON.stringify(sure));
+  // Handwritten mode (raven575's yes, 2026-12-01, handwriting plan step 4): a shaky handwritten read is kept and checked, not turned down
+  result = { text: 'call Juniper\n555 0119', confidence: 38, words: words(3, 60) };
+  const shakyHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a low-confidence read with a readable word is kept, every line marked to check', ocr.HANDWRITING_MIN_WORDS === 1 && shakyHand.lowConfidence === true && shakyHand.lines.length === 2 && shakyHand.lines.every(l => l.lowConfidence === true), JSON.stringify(shakyHand));
+  const sameNotHandwritten = await failure(ocr.executeOCRScan('data:image/png;base64,x'));
+  ok('the same read without Handwritten is still turned down (cards unchanged)', sameNotHandwritten && sameNotHandwritten.code === 'OCR_UNREADABLE', sameNotHandwritten && sameNotHandwritten.message);
+  result = { text: 'Jo', confidence: 80, words: words(2, 90) };
+  const fewHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a sure read with few words is kept too, marked to check', fewHand.lowConfidence === true && fewHand.text === 'Jo', JSON.stringify(fewHand));
+  result = { text: 'x . ,', confidence: 20, words: [{ text: 'x', confidence: 20 }, { text: '.', confidence: 20 }] };
+  const nothingHand = await failure(ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true }));
+  ok('handwritten: a read with no readable word is still turned down', nothingHand && nothingHand.code === 'OCR_UNREADABLE' && nothingHand.readableWords === 0, nothingHand && nothingHand.message);
+  result = { text: 'Jane Doe\njane@example.com', confidence: 88, words: words(8, 90) };
+  const sureHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a sure read is not marked to check', !('lowConfidence' in sureHand), JSON.stringify(sureHand));
   ok('OCR worker is started once and reused after a failure', created === 1, String(created));
   ok('OCR asks the engine for second guesses', seenParams.some(p => p.lstm_choice_mode === '2'), JSON.stringify(seenParams));
   // Second black-and-white (raven575's ask, 2026-11-21): an unsure first reading is read again with the local step.
