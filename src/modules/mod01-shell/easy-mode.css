@@ -1,0 +1,51 @@
+/* vCGE-MOD01: Easy mode, the first-start page and Check it (raven575, 2026-12-01). Colours come from the sheet tokens
+   (deck.css --sh-*) and the good / stop pair (colourSet.css), so every theme, the colour-vision sets and plain follow. */
+
+/* Easy mode: one way in (GO, or a photo), no step bar. Expert keeps everything. */
+.r2-easy-photo { display: none; }
+html[data-easymode="on"] .r2-easy-photo { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; font-weight: 700; }
+html[data-easymode="on"] #welcomeArt,
+html[data-easymode="on"] #welcomeGoNote,
+html[data-easymode="on"] #welcomeSampleBtn,
+html[data-easymode="on"] .vcge-dock .vcge-steps { display: none; }
+
+/* First-start page: over everything but the lock screen (75) */
+.vcge-firstrun { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; overflow-y: auto;
+    padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    background: var(--sh-bg); color: var(--sh-ink); }
+.vcge-firstrun.hidden { display: none; }
+.vcge-firstrun-panel { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; text-align: center; }
+.vcge-firstrun-panel h2 { margin: 6px 0 0; font-size: 1.6rem; }
+.vcge-firstrun-lede { margin: 0; }
+.vcge-firstrun-note { margin: 0; font-size: 0.9rem; opacity: .85; }
+.vcge-firstrun-mode { display: flex; border-radius: 999px; padding: 4px; background: var(--sh-surface); box-shadow: 0 0 0 1px var(--sh-line); }
+.vcge-firstrun-chip { flex: 1; min-height: 48px; border: 0; border-radius: 999px; background: transparent; color: var(--sh-ink); font: inherit; font-weight: 700; font-size: 1.05rem; cursor: pointer; }
+.vcge-firstrun-chip[aria-checked="true"] { background: var(--sh-accent); color: var(--sh-on); }
+.vcge-firstrun-big { min-height: 60px; font-size: 1.1rem; font-weight: 700; width: 100%; }
+.vcge-firstrun-chip:focus-visible, .vcge-firstrun-big:focus-visible { outline: 3px solid var(--sh-accent); outline-offset: 3px; }
+
+/* The first-start tour's close X (it has no Skip) */
+.vcge-tour-close { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 1.6rem; line-height: 1; cursor: pointer; }
+
+/* Check it */
+.check-it-lede { margin: 0 0 10px; }
+.check-it-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.check-it-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--sh-line); }
+.check-it-row.is-editing { flex-direction: column; align-items: stretch; }
+.check-it-text { min-width: 0; display: flex; flex-direction: column; }
+.check-it-label { font-size: 0.8rem; opacity: .8; }
+.check-it-flag::before { content: " · "; }
+.check-it-flag { font-weight: 700; color: var(--vcge-stop, #b45309); }
+.check-it-value { font-size: 1.05rem; overflow-wrap: anywhere; }
+.check-it-buttons { display: flex; gap: 8px; flex: none; }
+.check-it-ok, .check-it-fix { width: 48px; height: 48px; border-radius: 12px; border: 2px solid var(--sh-line); background: var(--sh-surface); color: var(--sh-ink); font-size: 1.3rem; font-weight: 700; cursor: pointer; }
+.check-it-ok { border-color: var(--vcge-good, #15803d); color: var(--vcge-good, #15803d); }
+.check-it-fix { border-color: var(--vcge-stop, #b91c1c); color: var(--vcge-stop, #b91c1c); }
+.check-it-row.is-ok .check-it-ok { background: var(--vcge-good, #15803d); color: var(--sh-on); }
+.check-it-row.is-ok .check-it-value::after { content: "  ✓ right"; font-size: 0.8rem; color: var(--vcge-good, #15803d); }
+.check-it-editrow { display: flex; gap: 8px; margin-top: 4px; }
+.check-it-input { flex: 1; min-width: 0; min-height: 48px; padding: 0 12px; border-radius: 12px; border: 2px solid var(--sh-accent); background: var(--sh-surface); color: var(--sh-ink); font: inherit; font-size: 1.05rem; }
+.check-it-done { flex: none; min-height: 48px; }
+.check-it-empty { padding: 16px 0; }
+.check-it-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+.check-it-actions .vcge-btn { min-height: 56px; font-size: 1.1rem; font-weight: 700; width: 100%; }
