@@ -60,10 +60,29 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
       && /VERSION_CODES\.Q/.test(activity) && /IS_PENDING, 0/.test(activity) && !/WRITE_EXTERNAL_STORAGE/.test(main));
   ok('Android: Print opens Android\'s print screen for the page on the UI thread, named by the page',
     /fun print\(jobName: String\): Boolean/.test(activity) && /runOnUiThread/.test(activity) && /PrintManager/.test(activity) && /createPrintDocumentAdapter\(name\)/.test(activity));
-  ok('Android: Email with the .vcf tries mail apps first and falls back to the share menu when no mail app takes the pair (Play 562 phone test)',
+  // Play 0.8.1 phone test (raven575, 2026-12-01): Attach vCard under Email and Text opened the share menu, not the app
+  ok('Android: Email with the .vcf opens a mail app by name (no selector, which Android 14+ refuses), else a list of only mail apps',
     /fun emailFile\(vcard: String, fileName: String, subject: String, body: String\): Boolean/.test(activity)
-      && /Intent\(send\)\.apply \{ selector = Intent\(Intent\.ACTION_SENDTO,\s*Uri\.parse\("mailto:"\)\) \}/.test(activity)
-      && /launch\(mailOnly\)\s*\|\|\s*launch\(Intent\.createChooser\(send,\s*subject\)\)/.test(activity));
+      && !/selector\s*=/.test(activity)
+      && /openIn\(fileApps\(Uri\.parse\("mailto:"\), send\), send, "Email with"\)/.test(activity));
+  ok('Android: Text with the .vcf opens the default messaging app by name, else a list of only messaging apps',
+    /fun smsFile\(vcard: String, fileName: String, body: String\): Boolean/.test(activity)
+      && /fileApps\(Uri\.parse\("smsto:"\), send\)/.test(activity) && /getDefaultSmsPackage/.test(activity)
+      && /openIn\(defaultApp\.ifEmpty \{ apps \}, send, "Text with"\)/.test(activity));
+  ok('Android: attach targets are apps that answer the link AND take a .vcf through Send, one Send screen per app',
+    /queryIntentActivities\(Intent\(Intent\.ACTION_SENDTO, link\), 0\)/.test(activity) && /queryIntentActivities\(send, 0\)/.test(activity)
+      && /it\.exported && it\.packageName in linkApps/.test(activity) && /distinctBy \{ it\.packageName \}/.test(activity));
+  ok('Android: one app opens straight away; several get a pick list of only those apps (EXTRA_INITIAL_INTENTS)',
+    /if \(apps\.size == 1\) return launch\(first\)/.test(activity) && /EXTRA_INITIAL_INTENTS, rest/.test(activity));
+  ok('Android: the full share menu opens for Attach only when no app of that kind takes a .vcf, and its title says so',
+    /launch\(Intent\.createChooser\(send, "No email app takes the card\. Send it with"\)\)/.test(activity)
+      && /launch\(Intent\.createChooser\(send, "No messaging app takes the card\. Send it with"\)\)/.test(activity));
+  const queries = (main.match(/<queries>[\s\S]*?<\/queries>/) || [''])[0];
+  ok('Android: <queries> lets vCGE see mail apps, messaging apps and apps that take a .vcf (Android 11+ hides them otherwise)',
+    /SENDTO" \/>\s*<data android:scheme="mailto"/.test(queries) && /SENDTO" \/>\s*<data android:scheme="smsto"/.test(queries)
+      && /action\.SEND" \/>\s*<data android:mimeType="text\/x-vcard"/.test(queries));
+  ok('Android: <queries> adds no permission (the release manifest still asks only for CAMERA)',
+    !/uses-permission/.test(queries) && !/QUERY_ALL_PACKAGES/.test(main));
   // raven575's Android run (2026-11-16): a PIN was set but no fingerprint option showed (the WebView has no WebAuthn)
   ok('Android: fingerprint unlock signs with a session key in the Android Keystore that needs a strong biometric each time',
     /fun fingerprintSetUp\(\): String/.test(activity) && /"AndroidKeyStore"/.test(activity) && /setUserAuthenticationRequired\(true\)/.test(activity)
