@@ -12,6 +12,7 @@ import { loadIconTemplates, grayFromDataUrl, detectLineIcons } from './iconDetec
 import { refineLines, altsForText } from './glyphChoices.js';
 import { findFaintBands, usualLineHeight, trimStripText } from './faintLines.js';
 import { findColourBands, bandStrip } from './colourBands.js';
+import { readHandwriting, shutdownHandwritingReader } from './handwritingReader.js';
 
 const MODULE_ID = 'vCGE-MOD04';
 const MODULE_NAME = 'OCR Engine Module';
@@ -298,6 +299,7 @@ export function shutdownOCREngine() {
     const worker = tesseractWorker;
     tesseractWorker = null;
     if (worker) retire(worker);
+    shutdownHandwritingReader();
 }
 globalEventBus.subscribe(Events.VAULT_WIPED, shutdownOCREngine);
 globalEventBus.subscribe(Events.MEMORY_PURGED, shutdownOCREngine);
@@ -900,6 +902,14 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new OcrUnavailableError(`preparing the photo took longer than ${Math.round(initTimeoutMs / 1000)} s`)), initTimeoutMs); });
     let processedImage = await Promise.race([preProcessImageBuffer(imageSrc), late]).finally(() => clearTimeout(timer));
+    // Handwritten mode reads with the AccuScan handwriting reader first (raven575's pick, 2026-12-03 21:17 UTC). If it
+    // cannot start, finds no writing or reads nothing, the usual reader reads the photo in Handwritten mode as before.
+    if (handwriting) {
+        const hw = await readHandwriting(processedImage, { startTimeoutMs: initTimeoutMs, readTimeoutMs, onStarting: (f) => onStatus('starting', f), onReading: () => onStatus('reading') })
+            .catch((error) => { console.warn(`[${MODULE_ID}] Handwriting reader: ${error.message}; reading with the usual reader`); return null; });
+        if (generation !== started) throw new OcrCancelledError();
+        if (hw) return handwritingResult(hw);
+    }
     // Each start-up step moves the "Preparing the reader" percentage, so a slow first load (about 7 MB) is seen moving
     // and not taken for a freeze (raven575's first phone run of 0.8, 2026-11-03).
     // Only start-up steps: the same logger also reports "recognizing text" while reading, which must not relabel the read.
@@ -985,6 +995,24 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     globalEventBus.publish(Events.OCR_TEXT_EXTRACTED, { sourceModule: MODULE_ID, confidence, icons: lines.filter(l => l.icon).length, timestamp: Date.now() });
     if (failedGate) return { text, confidence, lines, boxes, failedGate };
     return lowConfidence ? { text, confidence, lines, boxes, lowConfidence } : { text, confidence, lines, boxes };
+}
+
+/**
+ * The handwriting reader's lines as a scan result: every line marked to check (`lowConfidence`), since even the best
+ * handwriting reader gets about half the characters right on real handwriting (bake-off, 2026-12-03). `reader` says
+ * which reader read it. No icons or second guesses: those come from the Tesseract reader only.
+ */
+export function handwritingResult({ lines, boxes }) {
+    const confidence = Math.round(lines.reduce((s, l) => s + l.confidence, 0) / Math.max(1, lines.length));
+    globalEventBus.publish(Events.OCR_TEXT_EXTRACTED, { sourceModule: MODULE_ID, confidence, icons: 0, timestamp: Date.now() });
+    return {
+        text: lines.map(l => l.text).join('\n'),
+        confidence,
+        lines: lines.map(l => ({ text: l.text, icon: null, alts: [], unsure: [], confidence: l.confidence, lowConfidence: true })),
+        boxes,
+        lowConfidence: true,
+        reader: 'handwriting'
+    };
 }
 
 /**
