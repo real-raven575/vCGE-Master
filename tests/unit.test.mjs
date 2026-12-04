@@ -3308,5 +3308,65 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('square cards: the card finder allows a 1 : 1 card (Creative, HQ-0427)', ASPECT_RANGE[0] === 1 && !!sqQuad && Math.abs(sqQuad[0].x - 350) < 15 && Math.abs(sqQuad[2].y - 750) < 15, JSON.stringify(sqQuad));
 }
 
+// Handwritten mode reads with the AccuScan handwriting model (raven575's pick, 2026-12-03 21:17 UTC, after the bake-off)
+{
+  const hw = await import(`${R}/modules/mod04-ocr/handwritingLines.js`);
+  const fs = await import('node:fs');
+  const nodeCrypto = await import('node:crypto');
+  // A made-up page: paper 235, ink 20. Two lines of "letters" (blocks with gaps), a dot above the first line, a second
+  // column far to the right on line two, and a speck that must not count as a line.
+  const W = 600, H = 220, page = new Uint8Array(W * H).fill(235);
+  const fill = (x0, y0, x1, y1, v = 20) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) page[y * W + x] = v; };
+  for (let x = 40; x < 300; x += 22) fill(x, 40, x + 14, 80);       // line 1
+  fill(62, 28, 68, 33);                                                // the dot of an i, just above line 1
+  for (let x = 40; x < 200; x += 22) fill(x, 130, x + 14, 170);      // line 2, left
+  for (let x = 420; x < 560; x += 22) fill(x, 132, x + 14, 168);     // line 2, a second column far to the right
+  fill(580, 10, 582, 12);                                              // a speck
+  const boxes = hw.findHandwritingLines(page, W, H);
+  ok('handwriting lines: two lines, the second split into two columns, in reading order', boxes.length === 3
+    && boxes[0].y0 <= 28 && boxes[0].y1 >= 80 && boxes[0].x0 === 40
+    && boxes[1].y0 === 130 && boxes[1].x1 === 208 && boxes[2].x0 === 420, JSON.stringify(boxes));
+  ok('handwriting lines: an i\'s dot joins its line and a speck is dropped', boxes[0].y0 === 28 && boxes.every(b => !(b.x0 >= 570 && b.y1 <= 20)), JSON.stringify(boxes));
+  ok('handwriting lines: a blank page has none', hw.findHandwritingLines(new Uint8Array(W * H).fill(235), W, H).length === 0);
+  const inverted = page.map(v => 255 - v);
+  ok('handwriting lines: light writing on a dark page is found the same way', JSON.stringify(hw.findHandwritingLines(inverted, W, H)) === JSON.stringify(boxes));
+  ok('handwriting lines: Otsu splits paper from ink', (() => { const t = hw.otsuThreshold(page); return t >= 20 && t < 235; })());
+
+  const line = hw.prepareLine(page, W, H, hw.padBox(boxes[0], W, H));
+  const inkCount = line ? Array.from(line.data).filter(v => v > 0.5).length : 0;
+  ok('handwriting line shape: 64 px high, width a multiple of 4, paper -1 and ink +1', !!line && line.width % 4 === 0 && line.data.length === 64 * line.width
+    && Math.min(...line.data) >= -1 && Math.max(...line.data) <= 1 && line.data[0] === -1 && inkCount > 0, line && JSON.stringify({ w: line.width, inkCount }));
+  ok('handwriting line shape: about as wide as the ink, scaled to 64 high', !!line && Math.abs(line.width - Math.round((260 + 8) * 64 / (52 + 9))) <= 8, line && line.width);
+  const flipped = hw.prepareLine(inverted, W, H, hw.padBox(boxes[0], W, H));
+  ok('handwriting line shape: light-on-dark gives the same line', !!flipped && flipped.width === line.width && flipped.data.every((v, i) => Math.abs(v - line.data[i]) < 1e-6));
+  ok('handwriting line shape: a line with no contrast is skipped', hw.prepareLine(new Uint8Array(W * H).fill(200).map((v, i) => v + (i % 7)), W, H, { x0: 0, y0: 0, x1: 100, y1: 50 }) === null);
+
+  // CTC with the model's 96 classes: frames "A A blank B blank B blank" read "ABB" (class = character code - 31).
+  const C = 96, frames = [34, 34, 0, 35, 0, 35, 0];
+  const lp = new Float32Array(frames.length * C).fill(Math.log(1e-4));
+  frames.forEach((c, t) => { lp[t * C + c] = Math.log(0.9); });
+  const read = hw.ctcDecode(lp, frames.length, C);
+  ok('handwriting reader: repeats merge, blanks split, ASCII from the space up', read.text === 'ABB' && read.confidence === 90, JSON.stringify(read));
+  ok('handwriting reader: an all-blank line reads as nothing', hw.ctcDecode(new Float32Array(4 * C).map((_, i) => (i % C === 0 ? 0 : -9)), 4, C).text === '');
+  ok('handwriting reader: lines without a letter or digit, or a single character, are not shown', !hw.isReadableLine('I') && !hw.isReadableLine('-.') && hw.isReadableLine('Zoe') && hw.isReadableLine('67'));
+
+  // The model is pinned in the worker, and the worker locks its network before it loads the engine.
+  const workerCode = fs.readFileSync(`${R}/modules/mod04-ocr/handwritingWorker.js`, 'utf8');
+  const model = fs.readFileSync(`${R}/vendor/accuscan/model.onnx`);
+  ok('handwriting model pin: the worker pins the bundled model\'s sha256', (workerCode.match(/MODEL_SHA256 = '([0-9a-f]{64})'/) || [])[1] === nodeCrypto.createHash('sha256').update(model).digest('hex'));
+  ok('handwriting worker: the network lock comes before the engine is imported, and only same-origin files load',
+    workerCode.indexOf('self.fetch = function') > 0 && workerCode.indexOf('self.fetch = function') < workerCode.indexOf('await import(') && /isSameOrigin\(vendor\(''\)\)/.test(workerCode) && workerCode.includes("numThreads = 1"));
+  ok('handwriting files: model, engine and their licences are bundled', ['accuscan/model.onnx', 'accuscan/LICENSE', 'onnxruntime/ort.wasm.min.mjs', 'onnxruntime/ort-wasm-simd-threaded.mjs', 'onnxruntime/ort-wasm-simd-threaded.wasm', 'onnxruntime/LICENSE', 'onnxruntime/ThirdPartyNotices.txt'].every(f => fs.existsSync(`${R}/vendor/${f}`)));
+  const vendorScript = fs.readFileSync(new URL('../scripts/vendor.mjs', import.meta.url), 'utf8');
+  const viteConfig = fs.readFileSync(new URL('../vite.config.mjs', import.meta.url), 'utf8');
+  ok('handwriting files: npm run vendor keeps the AccuScan folder, and the build copies the worker and its helpers', /const KEEP = \['accuscan'\]/.test(vendorScript) && viteConfig.includes("['handwritingWorker.js', 'handwritingLines.js']"));
+
+  // The handwriting reader's lines as a scan result: every line to check, no icons, and it says which reader read it.
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const result = ocr.handwritingResult({ lines: [{ text: 'call Juniper', confidence: 80 }, { text: '555 0119', confidence: 60 }], boxes: [] });
+  ok('handwriting result: every line marked to check, confidence averaged, reader named', result.lowConfidence === true && result.reader === 'handwriting' && result.confidence === 70
+    && result.text === 'call Juniper\n555 0119' && result.lines.every(l => l.lowConfidence === true && l.icon === null && Array.isArray(l.alts)), JSON.stringify(result));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;
