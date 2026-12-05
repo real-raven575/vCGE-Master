@@ -29,7 +29,7 @@ export const FIRST_CHAR_CODE = 32;
 export const MIN_INK_CONTRAST = 24;
 // At most this many lines are read from one photo, the largest first, so a busy photo still ends in reasonable time.
 export const MAX_LINES = 30;
-// A box lower than this share of the usual line (the median of the wide ones) is a piece (an underline, a stray mark), not a line.
+// A box lower than this share of the usual line (the median of the wide ones) is a piece (a line drawn under the writing, a stray mark), not a line.
 export const MIN_LINE_SHARE = 0.35;
 
 /** Otsu's threshold for a 0-255 picture: the grey level that best splits it into two groups (paper and ink). */
@@ -369,7 +369,7 @@ export function findHandwritingLines(gray, w, h, ink = null) {
             if (bottom > top) { boxes.push({ x0, y0: top, x1, y1: bottom }); inkOf.push(inked); }
         }
     }
-    // Pieces much lower than the usual line (an underline, a stray mark), and lines cut off by the photo's top or bottom
+    // Pieces much lower than the usual line (a line drawn under the writing, a stray mark), and lines cut off by the photo's top or bottom
     // edge (the next line up or down, caught in a close crop), are not lines to read. The piece with the most ink is
     // always kept: it is the writing the photo is of, even when a tall letter or a mark reaches the edge.
     const widest = Math.max(0, ...boxes.map(b => b.x1 - b.x0));
