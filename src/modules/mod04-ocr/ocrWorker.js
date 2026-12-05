@@ -24,6 +24,20 @@ const vendorUrl = (file) => new URL(`src/vendor/tesseract/${file}`, document.bas
 const guardedWorkerUrl = () => `${new URL('src/modules/mod01-shell/workerGuard.js', document.baseURI).href}#${encodeURIComponent(vendorUrl('worker.min.js'))}`;
 
 let tesseractWorker = null;
+let tesseractModels = 'eng';     // the reading models the running worker was started with
+
+// The bundled reading models (src/vendor/tesseract/lang/<code>.traineddata.gz). Settings > Card reading (MOD01) puts its
+// pick on <html data-read>, e.g. "eng+spa"; anything else, or no page, reads English (raven575 2026-12-01).
+export const READING_MODELS = Object.freeze(['eng', 'spa', 'por']);
+/**
+ * The models to start the reader with: any bundled model the page asks for, then English, which is always in. The card's
+ * own language goes first: Tesseract leans on its first model, and with English first the bench (20 made-up cards each,
+ * 2026-12-01) read 48 of 82 Spanish accents and 17 of 63 Portuguese ones; with the language first, 79 and 62.
+ */
+export function readingModelsFromPage(doc = typeof document !== 'undefined' ? document : null) {
+    const asked = String((doc && doc.documentElement && doc.documentElement.dataset && doc.documentElement.dataset.read) || 'eng').split('+');
+    return [...READING_MODELS.filter(m => m !== 'eng' && asked.includes(m)), 'eng'].join('+');
+}
 // Bumped by every shutdown, so a scan or start-up that was running at the time ends instead of finishing.
 let generation = 0;
 let cancelRunning = null;
@@ -239,6 +253,10 @@ export class OcrStartFailedError extends Error {
  * settles, so errors are caught through `errorHandler` and raced against the returned promise.
  */
 async function initOCREngine(timeoutMs, onStep = () => {}) {
+    // Card reading changed since the reader started: retire the old reader and start one with the new models. Not a
+    // shutdown: that would also cancel the scan that is starting now (bench, 2026-12-01).
+    const models = readingModelsFromPage();
+    if (tesseractWorker && tesseractModels !== models) { const old = tesseractWorker; tesseractWorker = null; retire(old); }
     if (tesseractWorker) return tesseractWorker;
     const started = generation;
     if (typeof Tesseract === 'undefined') throw new OcrUnavailableError('Tesseract.js is not loaded');
@@ -253,7 +271,7 @@ async function initOCREngine(timeoutMs, onStep = () => {}) {
     let fail, filesLoaded = false;
     const failed = new Promise((_, reject) => { fail = reject; });
     const timer = setTimeout(() => fail(new OcrUnavailableError(`start-up took longer than ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
-    const created = Promise.resolve().then(() => Tesseract.createWorker('eng', 1, {
+    const created = Promise.resolve().then(() => Tesseract.createWorker(models, 1, {
         workerPath: guardedWorkerUrl(),
         corePath: vendorUrl('core/'),
         langPath: vendorUrl('lang/'),
@@ -277,6 +295,7 @@ async function initOCREngine(timeoutMs, onStep = () => {}) {
         await Promise.race([worker.setParameters({ tessedit_pageseg_mode: OCR_PAGE_SEG_MODE, lstm_choice_mode: '2' }), failed]);
         if (generation !== started) throw new OcrCancelledError();
         tesseractWorker = worker;
+        tesseractModels = models;
         console.log(`[${MODULE_ID}] OCR Worker successfully initialized and locked for offline execution.`);
         return tesseractWorker;
     } catch (error) {

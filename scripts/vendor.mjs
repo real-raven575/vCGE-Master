@@ -22,6 +22,11 @@ const FILES = [
     ['tesseract.js-core/LICENSE', 'tesseract/core/LICENSE'],
     // "best_int" English model: integer-quantised, ~3 MB, the Tesseract.js default.
     ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'tesseract/lang/eng.traineddata.gz'],
+    // Spanish reading model (raven575 2026-12-01, languages plan step 3), the same best_int build; loaded only when
+    // Settings > Card reading includes Español.
+    ['@tesseract.js-data/spa/4.0.0_best_int/spa.traineddata.gz', 'tesseract/lang/spa.traineddata.gz'],
+    // Portuguese reading model (languages plan step 5), loaded only when Card reading includes Português.
+    ['@tesseract.js-data/por/4.0.0_best_int/por.traineddata.gz', 'tesseract/lang/por.traineddata.gz'],
     // Handwritten mode's engine (MIT): ONNX Runtime Web, WebAssembly build only (SIMD, run with one thread). It runs the
     // AccuScan model in src/vendor/accuscan/, which is not an npm package: that folder is committed as-is and kept here.
     ['onnxruntime-web/dist/ort.wasm.min.mjs', 'onnxruntime/ort.wasm.min.mjs'],

@@ -27,15 +27,18 @@ Left out on purpose: QRious, because it is GPL-3.0. The app uses no other code l
 
 ## Machine learning
 
-vCGE uses two trained models, both run only on the device:
+vCGE uses these trained models, all run only on the device:
 
 - Tesseract's English LSTM model (`eng.traineddata`, tessdata "best" `4.0.0_best_int`, Apache-2.0, Google / Tesseract OCR contributors), shipped as `src/vendor/tesseract/lang/eng.traineddata.gz`. It reads every card.
+- Tesseract's Spanish (`spa.traineddata`, `src/vendor/tesseract/lang/spa.traineddata.gz`) and Portuguese (`por.traineddata`, `src/vendor/tesseract/lang/por.traineddata.gz`) models, the same build and licence, added 2026-12-01. Each loads only when Settings > Card reading includes it.
 - The AccuScan handwriting line model (a small CRNN, MIT, © 2026 Shashank Yadav, trained by its author on the GNHK dataset, CC BY 4.0, GoodNotes, and SIL OFL fonts), shipped as `src/vendor/accuscan/model.onnx`. It reads only when the user presses Handwritten (raven575's pick, 2026-12-03, after a bake-off on 2,381 real GNHK lines: 54.9% of characters right, against 28.2% for the English model). The app pins it by sha256 and loads it only then.
 
 Checksums (sha256) of the bundled engine and model as of 2026-11-22:
 
 ```
 45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91  src/vendor/tesseract/lang/eng.traineddata.gz
+40be52f97b5d4eb7460073dc1f94cd546b27150333c0bf854ed7e7132db6bceb  src/vendor/tesseract/lang/spa.traineddata.gz (added 2026-12-01)
+dacebc1386ddaaf8389f81094236cca0d690897cde693d48cbdaa881c86e2b4c  src/vendor/tesseract/lang/por.traineddata.gz (added 2026-12-01)
 8f04aa0cc81e7bde33f80e92fa01a7a665f0b4884d098acf5de9c7104a11dfaa  src/vendor/tesseract/core/tesseract-core-lstm.wasm.js
 ce20eda9533cbed1e6c2b4276fbae1e0adc61b6754b5513084be601787b457cf  src/vendor/tesseract/core/tesseract-core-simd-lstm.wasm.js
 ```
