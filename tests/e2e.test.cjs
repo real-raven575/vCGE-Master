@@ -2974,8 +2974,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await ctx.close();
   });
   await rerunIfPageCrashed('try handwritten offer', async () => {
-    // A note in jittered handwriting-style letters, read with Handwritten off: the card reader gives up, the app offers
-    // Try Handwritten, and pressing it reads the same photo with the handwriting reader (raven575's phone test, 2026-12-04).
+    // A note in heavily jittered handwriting-style letters, read with Handwritten off: the card reader gives up or is unsure
+    // (it differs by browser; unsure with a missing email opens "One more photo?" too), the app offers Try Handwritten, and pressing it reads the same photo with the handwriting reader (raven575's phone test, 2026-12-04).
     const ctx = await newContext();
     const p = await ctx.newPage();
     await p.goto(ORIGIN); await p.waitForTimeout(300);
@@ -2983,11 +2983,11 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       const c = document.createElement('canvas'); c.width = 1200; c.height = 800;
       const x = c.getContext('2d'); x.fillStyle = '#fbfaf5'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#1d2a6b';
       let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-      const lines = ['Juniper Vale meets', 'call 555 0119 today', 'juniper@example.com', 'Tuesday at noon by the river', 'bring the blue folder'];
+      const lines = ['Juniper Vale meets', 'call 555 0119 today', 'Tuesday at noon by the river', 'bring the blue folder'];
       let y = 110; x.font = 'italic 50px serif';
       for (const t of lines) {
         let cx = 80;
-        for (const ch of t) { x.save(); x.translate(cx, y + (rnd() - 0.5) * 24); x.rotate((rnd() - 0.5) * 24 / 40); x.fillText(ch, 0, 0); x.restore(); cx += x.measureText(ch).width * 1.1 + 1; }
+        for (const ch of t) { x.save(); x.translate(cx, y + (rnd() - 0.5) * 34); x.rotate((rnd() - 0.5) * 34 / 40); x.fillText(ch, 0, 0); x.restore(); cx += x.measureText(ch).width + 1; }
         y += 140;
       }
       return c.toDataURL('image/png');
@@ -3004,7 +3004,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 90000 }).catch(() => {});
       if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
       const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
-      ok('try handwritten offer: the same photo is read again as handwriting', /example\.com/.test(review) && /folder/.test(review), `${review} ${await readStage(p)}`);
+      ok('try handwritten offer: the same photo is read again as handwriting', /555/.test(review) && /blue/.test(review), `${review} ${await readStage(p)}`);
     }
     await ctx.close();
   });

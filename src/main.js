@@ -821,10 +821,25 @@ function setHandwritten(on) {
 // A shaky or failed card read may be handwriting read by the card reader (raven575's phone test, 2026-12-04: a
 // handwritten note read with Handwritten off). The app offers to read the same photo again as handwriting.
 const TRY_HANDWRITTEN_MESSAGE = 'Hard to read. If this is handwritten, read it again as handwriting.';
-function offerHandwritten() {
+function offerHandwritten(photo = null) {
     cardView.showToast(TRY_HANDWRITTEN_MESSAGE, {
         label: 'Try Handwritten',
-        onClick: () => { setHandwritten(true); backToPhoto(); runOcr(); }
+        onClick: () => {
+            setHandwritten(true);
+            // Offered beside "One more photo?": that prompt has already set this photo aside, so it is put back on the
+            // crop step and read from there (its shaky reading is dropped).
+            if (photo && !$('ocrMorePhotoModal').classList.contains('hidden')) {
+                $('ocrMorePhotoModal').classList.add('hidden');
+                forgetReadings();
+                $('reviewImage').addEventListener('load', () => setTimeout(() => { if (!$('runOcrBtn').disabled) runOcr(); }, 0), { once: true });
+                camera.capturedImageDataUrl = photo;
+                camera.lastSource = morePhotoSource;
+                camera.publishCapture(photo, 'TRY_HANDWRITTEN');
+                return;
+            }
+            backToPhoto();
+            runOcr();
+        }
     });
 }
 async function runOcr(how) {
@@ -876,6 +891,7 @@ async function runOcr(how) {
         if (missing.length && readings.length < MAX_PHOTOS) {
             ocrVault.put(READINGS[readings.length - 1], { lines: read, qr, at: Date.now() });
             askForAnotherPhoto(missing, readings.length + 1);
+            if (lowConfidence && !handwritten && readings.length === 1) offerHandwritten(photo);
             return;
         }
         openReviewFrom(readings, photo, qr);
