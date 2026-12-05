@@ -2447,7 +2447,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const st = await import(`${R}/modules/mod01-shell/settings.js`);
   const ui = await import(`${R}/modules/mod01-shell/ui.js`);
   localStorage.clear();
-  ok('settings: one key, defaults right hand, colour-blind off, dark theme, Inter, normal text size', st.SETTINGS_KEY === 'vcge_settings' && JSON.stringify(st.DEFAULTS) === '{"hand":0,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}' && st.fontFor(0) === 'Inter' && st.scaleFor(0) === 1);
+  ok('settings: one key, defaults right hand, colour-blind off, dark theme, Inter, normal text size', st.SETTINGS_KEY === 'vcge_settings' && JSON.stringify(st.DEFAULTS) === '{"hand":0,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}' && st.fontFor(0) === 'Inter' && st.scaleFor(0) === 1);
   ok('settings: the wipe after the lock is 7, 10 or 15 minutes, codes 0, 1, 2; 7 is the default and an unknown code is 7', st.WIPE_TIMES.map(t => `${t.code}:${t.minutes}`).join() === '0:7,1:10,2:15'
     && st.wipeMinutesFor(0) === 7 && st.wipeMinutesFor(1) === 10 && st.wipeMinutesFor(2) === 15 && st.wipeMinutesFor(9) === 7);
   {
@@ -2459,10 +2459,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings: nine text sizes, Smallest to Largest, smallest first, each with its own fixed code (the first four keep theirs); an unknown code is Normal', st.TEXT_SIZES.map(t => t.name).join() === 'Smallest,Small,Normal,Large,Larger,Big,Bigger,Huge,Largest'
     && st.TEXT_SIZES.every((t, i) => i === 0 || t.scale > st.TEXT_SIZES[i - 1].scale) && new Set(st.TEXT_SIZES.map(t => t.code)).size === 9 && st.scaleFor(0) === 1 && st.scaleFor(3) === 0.875 && st.scaleFor(2) === 1.25 && st.scaleFor(8) === 1.75 && st.scaleFor(9) === 1);
   ok('settings: every Settings font has its own fixed code, Inter 0, no code shared', ui.UI_FONTS.every(n => Number.isInteger(st.FONT_CODES[n])) && new Set(Object.values(st.FONT_CODES)).size === ui.UI_FONTS.length && Object.keys(st.FONT_CODES).length === ui.UI_FONTS.length);
-  ok('settings: a line of name=number pairs reads back', JSON.stringify(st.parseSettings('hand=1;cb=1;theme=1;font=3;size=2;wipe=1')) === '{"hand":1,"cb":1,"theme":1,"font":3,"size":2,"wipe":1,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
-  ok('settings: an entry saved before the text size and wipe time existed reads as Normal and 7 minutes', JSON.stringify(st.parseSettings('hand=1;cb=0;theme=0;font=2')) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: a line of name=number pairs reads back', JSON.stringify(st.parseSettings('hand=1;cb=1;theme=1;font=3;size=2;wipe=1')) === '{"hand":1,"cb":1,"theme":1,"font":3,"size":2,"wipe":1,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
+  ok('settings: an entry saved before the text size and wipe time existed reads as Normal and 7 minutes', JSON.stringify(st.parseSettings('hand=1;cb=0;theme=0;font=2')) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   ok('settings: missing or unreadable means the defaults', JSON.stringify(st.parseSettings(null)) === JSON.stringify(st.DEFAULTS) && JSON.stringify(st.parseSettings('garbage')) === JSON.stringify(st.DEFAULTS) && JSON.stringify(st.parseSettings('')) === JSON.stringify(st.DEFAULTS));
-  ok('settings: an unknown name, an out-of-range or non-numeric value falls back to its default, the rest is kept', JSON.stringify(st.parseSettings('hand=1;name=Maria;cb=9;theme=x;font=99;size=9')) === '{"hand":1,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: an unknown name, an out-of-range or non-numeric value falls back to its default, the rest is kept', JSON.stringify(st.parseSettings('hand=1;name=Maria;cb=9;theme=x;font=99;size=9')) === '{"hand":1,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   ok('settings: serialises every name in a fixed order and clamps', st.serializeSettings({ font: 2, hand: 1, size: 3 }) === 'hand=1;cb=0;theme=0;font=2;size=3;wipe=0' && st.serializeSettings({ cb: 6 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0');
   ok('settings: Plain look is look=1, written only while on (an entry nobody switched reads as before); look=2 is out of range',
     st.serializeSettings({ look: 1 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0;look=1' && st.serializeSettings({ look: 0 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0'
@@ -2491,11 +2491,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings: save writes the one key and nothing else', localStorage.getItem('vcge_settings') === 'hand=1;cb=0;theme=0;font=2;size=0;wipe=0' && store.size === 1);
   ok('settings (step 7): Easy touch is easy=1, written only once it is on', st.parseSettings('easy=1').easy === 1 && st.parseSettings('').easy === 0
     && !st.serializeSettings(st.parseSettings('')).includes('easy') && /(^|;)easy=1(;|$)/.test(st.serializeSettings({ ...st.parseSettings(''), easy: 1 })));
-  ok('settings: load reads it back', JSON.stringify(st.loadSettings()) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: load reads it back', JSON.stringify(st.loadSettings()) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   st.clearSettings();
   ok('settings: clear removes it', store.size === 0 && JSON.stringify(st.loadSettings()) === JSON.stringify(st.DEFAULTS));
   localStorage.setItem('vcge_theme_preference', 'light');
-  ok('settings: the old theme key is carried over once and removed', JSON.stringify(st.loadSettings()) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}' && localStorage.getItem('vcge_theme_preference') === null && store.size === 0);
+  ok('settings: the old theme key is carried over once and removed', JSON.stringify(st.loadSettings()) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}' && localStorage.getItem('vcge_theme_preference') === null && store.size === 0);
   const code = fs.readFileSync(`${R}/modules/mod01-shell/settings.js`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   ok('settings: subscribes to SETTINGS_WIPE_REQUESTED, imports only the bus, ui.js, themes.js, edition.js, pictureSelect.js and i18n.js, no network, cookies or markup', /subscribe\(Events\.SETTINGS_WIPE_REQUESTED/.test(code)
     && (code.match(/^import .* from '([^']+)'/gm) || []).every(l => l.includes('share/eventBus.js') || l.includes("'./ui.js'") || l.includes("'./themes.js'") || l.includes("'./edition.js'") || l.includes("'./pictureSelect.js'") || l.includes("'./i18n.js'")) && !/fetch\(|document\.cookie|sessionStorage|indexedDB|innerHTML|publish\(/.test(code));
@@ -2554,7 +2554,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings 0.8: the six styles keep fixed codes (Herd 0, Material 1, iOS 2, Windows 3, GNOME 4, KDE 5); an unknown code is Herd',
     st.STYLES.map(t => `${t.code}:${t.id}`).join() === '0:herd,1:material,2:ios,3:windows,4:gnome,5:kde' && st.styleFor(9).id === 'herd' && st.parseSettings('style=6').style === 0);
   ok('settings 0.8: an entry from 0.7 (no mode, style or tex) reads as the fixed theme, Herd style and the texture on',
-    JSON.stringify(st.parseSettings('hand=0;cb=0;theme=1;font=0;size=0;wipe=0')) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}'
+    JSON.stringify(st.parseSettings('hand=0;cb=0;theme=1;font=0;size=0;wipe=0')) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}'
     && st.effectiveTheme(st.parseSettings('theme=1'), true) === 1 && st.effectiveTheme(st.parseSettings('theme=0'), false) === 0);
   ok('settings 0.8: Appearance System shows the family\'s light or dark code by the device; a one-version theme stays itself',
     st.effectiveTheme({ theme: 1, mode: 1 }, true) === 0 && st.effectiveTheme({ theme: 0, mode: 1 }, false) === 1
@@ -3162,11 +3162,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const i18n = await import(`${R}/modules/mod01-shell/i18n.js`);
   const es = (await import(`${R}/modules/mod01-shell/lang/es.js`));
   const pack = es.default, st = await import(`${R}/modules/mod01-shell/settings.js`);
-  ok('i18n: fixed language codes, 0 device (the default), 1 English, 2 Español, each in its own name', i18n.LANGUAGES.map(l => `${l.code}:${l.id}:${l.name}`).join() === '0:device:Device language,1:en:English,2:es:Español' && i18n.DEFAULT_LANG === 0 && st.DEFAULTS.lang === 0);
+  ok('i18n: fixed language codes, 0 device (the default), 1 English, 2 Español, 3 Português (Brasil), each in its own name', i18n.LANGUAGES.map(l => `${l.code}:${l.id}:${l.name}`).join() === '0:device:Device language,1:en:English,2:es:Español,3:pt:Português (Brasil)' && i18n.DEFAULT_LANG === 0 && st.DEFAULTS.lang === 0);
   ok('i18n: Device follows the first device language vCGE has a pack for, English when none; explicit picks win',
     i18n.resolveLanguage(0, ['es-MX', 'en-US']) === 'es' && i18n.resolveLanguage(0, ['en-GB', 'es']) === 'en' && i18n.resolveLanguage(0, ['ja-JP']) === 'en' && i18n.resolveLanguage(0, []) === 'en'
     && i18n.resolveLanguage(1, ['es-ES']) === 'en' && i18n.resolveLanguage(2, ['en-US']) === 'es' && i18n.resolveLanguage(99, ['es']) === 'es');
-  ok('i18n: lang is saved only once it differs from Device, and an out-of-range code reads as Device', st.serializeSettings(st.DEFAULTS).includes('lang') === false && st.serializeSettings({ ...st.DEFAULTS, lang: 2 }).endsWith(';lang=2') && st.parseSettings('lang=2').lang === 2 && st.parseSettings('lang=9').lang === 0);
+  ok('i18n: lang is saved only once it differs from Device, and an out-of-range code reads as Device', st.serializeSettings(st.DEFAULTS).includes('lang') === false && st.serializeSettings({ ...st.DEFAULTS, lang: 2 }).endsWith(';lang=2') && st.parseSettings('lang=2').lang === 2 && st.parseSettings('lang=3').lang === 3 && st.parseSettings('lang=9').lang === 0);
   ok('i18n: a known line translates with its spaces folded; an unknown line stays English (null); no pack means none', i18n.translateLine(pack, '  Settings \n') === 'Ajustes' && i18n.translateLine(pack, 'Some line nobody wrote') === null && i18n.translateLine(null, 'Settings') === null && i18n.t('Settings') === 'Settings');
   ok('i18n: patterns cover steps, themes, swatches and picture drop-downs, and say no when a part is unknown',
     i18n.translateLine(pack, 'Step 2 of 6') === 'Paso 2 de 6' && i18n.translateLine(pack, 'Step 4 of 5 · Card') === 'Paso 4 de 5 · Tarjeta'
@@ -3176,6 +3176,18 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('i18n es: pilot names stay English with the animal in Spanish beside them (raven575, 2026-11-20)',
     i18n.translateLine(pack, '🐢 Shutout the Box Turtle') === '🐢 Shutout (la Tortuga de caja)' && i18n.translateLine(pack, 'Cornerstone the Elephant') === 'Cornerstone (la Elefanta)'
     && Object.keys(es.NAMES).length === 10 && Object.keys(es.NAMES).every(n => i18n.translateLine(pack, `${n} ${es.NAMES[n].en}`).startsWith(`${n} (`)));
+  ok('i18n es round 2 (raven575 phone test, 2026-11-20): screen titles, dock buttons, camera, read-line chips, toasts and the Vault have Spanish',
+    ['Hello there', 'Scan a card', 'Check the text', 'Contact details', 'Make the card', 'Share or save', 'Scan another', 'Hold still, then tap the shutter', 'Card found',
+      'Check this line.', '⌨️ Type it', '📸 Take it again', 'Form filled. Please check the details.', 'City / State / ZIP', 'Work phone', 'Mobile phone', 'Ignore']
+      .every(l => i18n.translateLine(pack, l) !== null)
+    && i18n.translateLine(pack, 'Card colour: Spruce stock') === 'Color de la tarjeta: Cartulina Pícea' && i18n.translateLine(pack, 'Work email') === 'Correo del trabajo'
+    && i18n.translateLine(pack, 'This would be photo 2 of 3.') === 'Esta sería la foto 2 de 3.' && i18n.translateLine(pack, 'Wrong PIN. 1 try left.') === 'PIN incorrecto. Queda 1 intento.'
+    && /^Tenemos casi toda la tarjeta, pero no el nombre\./.test(i18n.translateLine(pack, 'We got most of this card, but not the name. Can you take one more photo? Try a different angle or more light.')));
+  ok('i18n es: pilot chips and the country list translate only in their own places (a contact named Chad elsewhere is untouched)',
+    pack.contexts.length === 2 && pack.contexts[0].strings.Shutout === 'Shutout (la Tortuga de caja)' && pack.contexts[0].strings.Cornerstone === 'Cornerstone (la Elefanta)'
+    && pack.contexts[1].strings['United States'] === 'Estados Unidos' && pack.contexts[1].strings.Germany === 'Alemania'
+    && i18n.translateLine(pack, 'Chad') === null && i18n.translateLine(pack, 'Shutout') === null);
+  ok('i18n es: Go is IR, short enough for the round Go button', pack.strings.GO === 'IR' && pack.strings.Go === 'Ir');
   const keys = Object.keys(pack.strings), vals = Object.values(pack.strings);
   ok('i18n es: every key is one folded line and every value a non-empty string', keys.every(k => k === i18n.normalize(k) && k.length) && vals.every(v => typeof v === 'string' && v.trim().length), keys.find(k => k !== i18n.normalize(k)));
   ok('i18n es: the tagline is never translated (Locked) and the pack never says "local contact management"', !keys.includes('Operation: Never Lose Contact') && !vals.some(v => /Operation: Never Lose Contact|local contact management/i.test(v)) && i18n.translateLine(pack, 'Operation: Never Lose Contact') === null);
@@ -3189,6 +3201,51 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const brand = new Set(['Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'A', 'Cornerstone']);
   const missing = lines.filter(l => !brand.has(l) && i18n.translateLine(pack, l) === null);
   ok('i18n es: every line in the Settings sheet has its Spanish', lines.length > 40 && missing.length === 0, JSON.stringify(missing));
+  // Whole-page coverage (raven575 2026-12-01: keep every language current): every line the page shows has the pack's
+  // words, except what stays as written on purpose (brand, font, theme-style and pilot names, numbers, file names,
+  // contact data such as name prefixes, countries and states, which the pack covers in its own contexts)
+  const keepAsIs = new Set(['vCard Generator Engine (vCGE)', 'vCard Generator Engine', 'vCGE', 'Herd of Helpers', 'Team vCGE', 'Operation: Never Lose Contact', 'VC', 'A',
+    'Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'Inter', 'Sans (Inter)', 'Serif (Playfair)', 'Mono (Fira Code)', 'Atkinson Hyperlegible', 'Lexend', 'Tinos', 'Comic Neue', 'Macondo', 'OpenDyslexic',
+    'English', 'Español', 'Português (Brasil)', 'Contact.vcf', 'Contact QR.png', 'name@example.com', 'Mr., Dr., ...', 'Jr., PhD, ...',
+    'LinkedIn', 'X / Twitter', 'Facebook', 'Instagram', 'GitHub', 'YouTube', 'TikTok', 'Reddit', ...Object.keys(es.NAMES)]);
+  const contactLists = /<(select|datalist)\b[^>]*\bid="(country|stateSelect|namePrefixOptions|nameSuffixOptions|unitTypeOptions|websiteType\d+)"[\s\S]*?<\/\1>/g;
+  // Cut every stretch from `open` to the end of `close` (our own index.html, read as text; nothing here is shown)
+  const cut = (h, open, close) => { let out = '', at = 0, i; while ((i = h.indexOf(open, at)) !== -1) { const j = h.indexOf(close, i); out += h.slice(at, i); at = j === -1 ? h.length : j + close.length; } return out + h.slice(at); };
+  const pageRaw = [['<!--', '-->'], ['<svg', '</svg>'], ['<script', '</script>'], ['<style', '</style>']].reduce((h, [o, c]) => cut(h, o, c), html).replace(contactLists, '');
+  // Drop each translate="no" element whole (nested tags counted, so a long English-only block goes with its children)
+  const dropNoTranslate = (h) => { const m = h.match(/<([a-z]+)\b[^>]*\btranslate="no"[^>]*>/); if (!m) return h;
+    const tag = new RegExp(`<(/?)${m[1]}\\b[^>]*>`, 'g'); tag.lastIndex = m.index + m[0].length; let depth = 1, t;
+    while (depth && (t = tag.exec(h))) depth += t[1] ? -1 : 1;
+    return dropNoTranslate(h.slice(0, m.index) + h.slice(t ? tag.lastIndex : h.length)); };
+  const page = dropNoTranslate(pageRaw);
+  const pageLines = [...new Set([...[...page.matchAll(/>([^<>]*[A-Za-z][^<>]*)</g)].map(m => m[1]), ...[...page.matchAll(/\b(?:aria-label|title|placeholder|alt)="([^"]*[A-Za-z][^"]*)"/g)].map(m => m[1])]
+    .map(l => i18n.normalize(l.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+      .replace(/&(amp|apos|quot|nbsp|copy|times);/g, (_, e) => ({ amp: '&', apos: "'", quot: '"', nbsp: ' ', copy: '©', times: '×' })[e])))
+    .filter(l => l && !keepAsIs.has(l) && !/^[\d.,:x ]+(min|x)?$/.test(l) && l !== '✕' && !/^vCGE \d/.test(l) && !/^©/.test(l)))];
+  const missingOnPage = (p) => pageLines.filter(l => i18n.translateLine(p, l) === null);
+  const pageMissing = missingOnPage(pack);
+  ok('i18n es: every line on the page has its Spanish, or is on the keep-as-written list', pageLines.length > 300 && pageMissing.length === 0, JSON.stringify(pageMissing.slice(0, 40)) + ` (${pageMissing.length} of ${pageLines.length})`);
+  // pt-BR, wave 1's second pack (raven575 2026-12-01)
+  const ptMod = await import(`${R}/modules/mod01-shell/lang/pt.js`), pt = ptMod.default;
+  const esKeys = Object.keys(pack.strings), ptKeys = new Set(Object.keys(pt.strings));
+  ok('i18n pt: a device set to Portuguese (Brazil or Portugal) opens in pt; explicit picks still win',
+    i18n.resolveLanguage(0, ['pt-BR', 'en-US']) === 'pt' && i18n.resolveLanguage(0, ['pt-PT']) === 'pt' && i18n.resolveLanguage(3, ['es-MX']) === 'pt' && i18n.resolveLanguage(2, ['pt-BR']) === 'es' && pt.htmlLang === 'pt-BR');
+  ok('i18n pt: the pack has every line the Spanish pack has, and no extra ones', esKeys.every(k => ptKeys.has(k)) && ptKeys.size === esKeys.length, JSON.stringify(esKeys.filter(k => !ptKeys.has(k)).slice(0, 10)));
+  ok('i18n pt: every line on the page has its Portuguese, or is on the keep-as-written list', missingOnPage(pt).length === 0, JSON.stringify(missingOnPage(pt).slice(0, 40)));
+  ok('i18n pt: a few lines read right (steps, PIN tries, themes, swatches, cm, line kinds)',
+    i18n.translateLine(pt, 'Settings') === 'Configurações' && i18n.translateLine(pt, 'Step 2 of 6') === 'Etapa 2 de 6' && i18n.translateLine(pt, 'Wrong PIN. 1 try left.') === 'PIN errado. Resta 1 tentativa.'
+    && i18n.translateLine(pt, 'Pumpkin theme, Oct (Seasonal)') === 'Tema Abóbora, out (Da estação)' && i18n.translateLine(pt, 'Card colour: Spruce stock') === 'Cor do cartão: Cartolina Abeto'
+    && i18n.translateLine(pt, '3.5 cm wide') === '3,5 cm de largura' && i18n.translateLine(pt, 'Work email') === 'E-mail do trabalho' && i18n.translateLine(pt, 'Tel: 555 0100') === null && pt.strings.GO === 'IR');
+  ok('i18n pt: pilot names stay English with the animal in Portuguese beside them (raven575, 2026-11-20)',
+    i18n.translateLine(pt, '🐢 Shutout the Box Turtle') === '🐢 Shutout (a Tartaruga-de-caixa)' && i18n.translateLine(pt, 'Cornerstone the Elephant') === 'Cornerstone (a Elefanta)'
+    && Object.keys(ptMod.NAMES).join() === Object.keys(es.NAMES).join() && Object.keys(ptMod.NAMES).every(n => i18n.translateLine(pt, `${n} ${ptMod.NAMES[n].en}`) === `${n} (${ptMod.NAMES[n].pt})`));
+  ok('i18n pt: pilot chips and the country list translate only in their own places (a contact named Chad elsewhere is untouched)',
+    pt.contexts.length === 2 && pt.contexts[0].strings.Shutout === 'Shutout (a Tartaruga-de-caixa)' && pt.contexts[1].strings['United States'] === 'Estados Unidos' && pt.contexts[1].strings.Germany === 'Alemanha'
+    && pt.contexts[1].strings['Hong Kong'] === 'Hong Kong' && !Object.values(pt.contexts[1].strings).some(v => /RAE| - /.test(v)) && i18n.translateLine(pt, 'Chad') === null);
+  const ptVals = Object.values(pt.strings);
+  ok('i18n pt: every value is a non-empty string; the tagline is never translated and the pack never says "local contact management"',
+    ptVals.every(v => typeof v === 'string' && v.trim().length) && !ptKeys.has('Operation: Never Lose Contact') && !ptVals.some(v => /Operation: Never Lose Contact|local contact management|gerenciamento local de contatos/i.test(v)) && i18n.translateLine(pt, 'Operation: Never Lose Contact') === null);
+  ok('i18n pt: the pack is pure data (no imports, network, storage or markup)', !/^import |fetch\(|localStorage|innerHTML|XMLHttpRequest/m.test(fs.readFileSync(`${R}/modules/mod01-shell/lang/pt.js`, 'utf8')));
   ok('i18n es: the welcome and Settings disclaimers name the screen language among the saved settings', html.includes('splash, tour seen, language)') && html.includes('the opening splash, screen language, and whether'));
 }
 
@@ -3308,6 +3365,69 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('square cards: the card finder allows a 1 : 1 card (Creative, HQ-0427)', ASPECT_RANGE[0] === 1 && !!sqQuad && Math.abs(sqQuad[0].x - 350) < 15 && Math.abs(sqQuad[2].y - 750) < 15, JSON.stringify(sqQuad));
 }
 
+// Card reading in Spanish (languages plan step 3, raven575 2026-12-01): Settings > Card reading picks the models,
+// MOD04 loads them from the bundle, and field mapping knows Spanish label words, names and job titles
+{
+  const fs = await import('node:fs');
+  const i18n = await import(`${R}/modules/mod01-shell/i18n.js`);
+  const st = await import(`${R}/modules/mod01-shell/settings.js`);
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const { ContactFormMapper } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  ok('reading: fixed codes 0 same as screens (the default), 1 English, 2 English + Español, 3 English + Português', i18n.READING.map(r => `${r.code}:${r.id}`).join() === '0:screens,1:eng,2:eng+spa,3:eng+por' && st.DEFAULTS.read === 0);
+  ok('reading: Same as screens reads Spanish with Spanish screens and Portuguese with Portuguese ones; an explicit pick wins over the screens',
+    i18n.readingModels(0, 'es') === 'eng+spa' && i18n.readingModels(0, 'en') === 'eng' && i18n.readingModels(0, 'pt') === 'eng+por' && i18n.readingModels(3, 'es') === 'eng+por' && i18n.readingModels(1, 'es') === 'eng' && i18n.readingModels(2, 'en') === 'eng+spa' && i18n.readingModels(9, 'es') === 'eng+spa');
+  ok('reading: read is saved only once it differs from the default, and an out-of-range code reads as the default',
+    !st.serializeSettings(st.DEFAULTS).includes('read') && st.serializeSettings({ ...st.DEFAULTS, read: 2 }).endsWith(';read=2') && st.parseSettings('read=2').read === 2 && st.parseSettings('read=7').read === 0);
+  const page = (read) => ({ documentElement: { dataset: read === undefined ? {} : { read } } });
+  ok('reading: MOD04 starts only the bundled models the page asks for, the card\'s language first and English always in (last)',
+    ocr.readingModelsFromPage(page('eng+spa')) === 'spa+eng' && ocr.readingModelsFromPage(page('spa')) === 'spa+eng' && ocr.readingModelsFromPage(page()) === 'eng'
+    && ocr.readingModelsFromPage(page('eng+xyz')) === 'eng' && ocr.readingModelsFromPage(null) === 'eng' && ocr.readingModelsFromPage(page('eng+por')) === 'por+eng' && ocr.READING_MODELS.join() === 'eng,spa,por');
+  const worker = fs.readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
+  ok('reading: the reader starts with the page\'s models and restarts when Card reading changes', /Tesseract\.createWorker\(models, 1,/.test(worker) && /tesseractModels !== models\) \{ const old = tesseractWorker; tesseractWorker = null; retire\(old\); \}/.test(worker));
+  {
+    // Changing Card reading between scans starts a reader with the new models, and never cancels the scan starting now
+    const bus = await import(`${R}/share/eventBus.js`);
+    bus.globalEventBus.publish(bus.Events.VAULT_WIPED, { reason: 'test' });
+    await new Promise(r => setTimeout(r, 0));
+    const asked = [];
+    const hadDoc = 'document' in globalThis, oldDoc = globalThis.document;
+    globalThis.document = { ...(oldDoc || {}), documentElement: { dataset: { read: 'eng' } } };
+    globalThis.Tesseract = { createWorker: (l) => { asked.push(l); return Promise.resolve({ setParameters: async () => {}, recognize: async () => ({ data: { text: 'Ana Ruiz\nana@vcge.app', confidence: 88, words: Array.from({ length: 6 }, () => ({ text: 'word', confidence: 90 })) } }), terminate() {} }); } };
+    const one = await ocr.executeOCRScan('data:image/png;base64,x');
+    globalThis.document.documentElement.dataset.read = 'eng+spa';
+    const two = await ocr.executeOCRScan('data:image/png;base64,x').catch(e => e);
+    const three = await ocr.executeOCRScan('data:image/png;base64,x').catch(e => e);
+    if (hadDoc) globalThis.document = oldDoc; else delete globalThis.document;
+    bus.globalEventBus.publish(bus.Events.VAULT_WIPED, { reason: 'test' });
+    ok('reading: switching to English + Español between scans starts one new reader with spa+eng and the scan still reads',
+      one.text.startsWith('Ana Ruiz') && two && two.text && two.text.startsWith('Ana Ruiz') && three.text.startsWith('Ana Ruiz') && asked.join() === 'eng,spa+eng', JSON.stringify({ asked, two: two && (two.text || two.message) }));
+  }
+  ok('reading: every model MOD04 can ask for is bundled (same origin, no download)', ocr.READING_MODELS.every(m => fs.existsSync(`${R}/vendor/tesseract/lang/${m}.traineddata.gz`)));
+  const fm = new ContactFormMapper();
+  const card = 'Lucía Fernández\nDirectora Comercial\nGrupo Ejemplo\nTel. 55 1234 5678\nCel: 55 8765 4321\nCorreo: lucia@ejemplo.com.mx\nSitio web: www.ejemplo.com.mx';
+  const roles = fm.classifyLines(card).map(l => l.role).join();
+  ok('reading es: Tel., Cel:, Correo: and Sitio web: set the line kinds; an accented name and a Spanish job title are found',
+    roles === 'name,jobTitle,ignore,phoneWork,phoneMobile,email,website', roles);
+  const f = fm.buildFields(fm.classifyLines(card)).fields;
+  ok('reading es: the name keeps its accents and the email and web address fill in', f.firstName === 'Lucía' && f.lastName === 'Fernández' && f.jobTitle === 'Directora Comercial' && f.emails[0].value === 'lucia@ejemplo.com.mx', JSON.stringify(f));
+  const atFix = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.emails.map(e => e.value).join();
+  ok('reading: after an email label, an @ read as O or Q is put back; a line without the label is left alone',
+    atFix('Correo: ana Qvcge.app') === 'ana@vcge.app' && atFix('E-mail: ana Oexample.com') === 'ana@example.com' && atFix('Visit Overstock.com') === '', JSON.stringify([atFix('Correo: ana Qvcge.app'), atFix('Visit Overstock.com')]));
+  const br = 'João Silva\nDiretor Comercial\nWhatsApp: (11) 98765-4321\nTel.: (11) 3456-7890\nE-mail: joao@vcge.app\nSite: www.herdofhelpers.com\nRua das Flores, 45 - Sala 12';
+  const bf = fm.buildFields(fm.classifyLines(br)).fields;
+  ok('reading pt: WhatsApp is the mobile, Tel. the work line, Site the web address, a Portuguese title keeps its spelling and a Rua line is the street',
+    bf.firstName === 'João' && bf.jobTitle === 'Diretor Comercial' && JSON.stringify(bf.phones) === '[{"type":"mobile","value":"(11) 98765-4321"},{"type":"work","value":"(11) 3456-7890"}]'
+    && bf.emails[0].value === 'joao@vcge.app' && bf.websites[0].value === 'www.herdofhelpers.com' && bf.street === 'Rua das Flores, 45 - Sala 12', JSON.stringify(bf));
+  const num = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.phones.map(p => p.value).join();
+  ok('reading: a Brazilian (11) or Mexican 2-4-4 number is never given a +1; US numbers still are',
+    num('Tel. (21) 3456-7890') === '(21) 3456-7890' && num('Tel.: 11) 3550-0107') === '(11) 3550-0107' && num('Tel. 55 1234 5678') === '55 1234 5678' && num('T 616.555.0140') === '+1 (616) 555-0140', JSON.stringify([num('Tel. (21) 3456-7890'), num('Tel. 55 1234 5678')]));
+  const sp = fm.buildFields(fm.classifyLines('Lucía Fernández\nDirectora\nCalle Peñascos 120, Piso 1')).fields;
+  ok('reading es: a street with its word first (Calle Peñascos 120) is the street', sp.street === 'Calle Peñascos 120, Piso 1', JSON.stringify(sp));
+  const lone = fm.classifyLines('Ana Ruiz\nMÓVIL\n555 222 3333').map(l => l.role).join();
+  ok('reading es: a label alone on its line (MÓVIL) types the number under it (the label line is dropped)', lone === 'name,phoneMobile', lone);
+  const esPack = (await import(`${R}/modules/mod01-shell/lang/es.js`)).default, ptPack = (await import(`${R}/modules/mod01-shell/lang/pt.js`)).default;
+  ok('reading: the Card reading setting has its Spanish and Portuguese', ['Card reading', 'Same as screens', 'English + Español', 'English + Português', 'Card reading languages'].every(l => i18n.translateLine(esPack, l) !== null && i18n.translateLine(ptPack, l) !== null));
+}
 // Handwritten mode reads with the AccuScan handwriting model (raven575's pick, 2026-12-03 21:17 UTC, after the bake-off)
 {
   const hw = await import(`${R}/modules/mod04-ocr/handwritingLines.js`);

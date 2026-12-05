@@ -243,7 +243,7 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   const parts = [...bundled.matchAll(/^\| \[([^\]]+)\]/gm)].map(m => m[1]);
   const inApp = (/<details id="settingsLicences"[\s\S]*?<\/details>/.exec(read('index.html')) || [''])[0];
   // The npm data package for the reading model is named by its file in the app
-  const shown = (name) => inApp.includes(name === '@tesseract.js-data/eng' ? 'eng.traineddata' : name);
+  const shown = (name) => inApp.includes(/^@tesseract\.js-data\/(\w+)$/.test(name) ? `${name.split('/')[1]}.traineddata` : name);
   ok('Licences: Settings names every bundled part from THIRD_PARTY_NOTICES.md', parts.length >= 19 && parts.every(shown), JSON.stringify(parts.filter(p => !shown(p))));
   ok('Licences: the in-app list stays in English, names the MIT licence, AndroidX and the QR Code trademark, and its heading says so in Spanish',
     /<div class="vcge-privacy-body" lang="en" translate="no">/.test(inApp) && /under the MIT licence/.test(inApp) && /AndroidX/.test(inApp)
@@ -258,7 +258,7 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
     /LICENSE-\.\*\\\.txt/.test(vite) && /dist\/src\/vendor\/fonts/.test(vite) && vite.includes("['THIRD_PARTY_NOTICES.md', 'LICENSE.md']"));
   const prov = existsSync(ROOT + 'PROVENANCE.md') ? read('PROVENANCE.md') : '';
   const vendorDirs = readdirSync(ROOT + 'src/vendor');
-  ok('Provenance: PROVENANCE.md names every src/vendor folder, the one trained model and the v0 import',
+  ok('Provenance: PROVENANCE.md names every src/vendor folder, the trained models and the v0 import',
     vendorDirs.length >= 6 && vendorDirs.every(d => prov.includes(`src/vendor/${d}/`)) && /eng\.traineddata/.test(prov) && /archive\/v0-gemini-import/.test(prov),
     JSON.stringify(vendorDirs.filter(d => !prov.includes(`src/vendor/${d}/`))));
 }

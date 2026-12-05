@@ -441,6 +441,9 @@ export class ContactFormMapper {
         if (!digits) return rawNumber;
 
         if (formatType === 'US') {
+            // Not a US or Canadian number, so never given a +1: a two-digit area code in brackets ("(11) 98765-4321",
+            // Brazil) or the 2-4-4 grouping ("55 1234 5678", Mexico). It stays as written (languages plan, 2026-12-01).
+            if (/^\s*\(\d{2}\)/.test(rawNumber) || /^\s*\d{2}[\s.\-]\d{4}[\s.\-]\d{4}\s*$/.test(rawNumber)) return rawNumber.trim();
             // An extension ("x12", "ext. 12") stays as written after the number.
             const ext = (rawNumber.match(/\s*(?:x|ext\.?|#)\s*\d{1,6}\s*$/i) || [''])[0];
             if (ext) digits = rawNumber.slice(0, rawNumber.length - ext.length).replace(/\D/g, '');
@@ -490,7 +493,15 @@ const TITLE_TERMS = [
     'representative', 'rep', 'agent', 'broker', 'realtor', 'attorney', 'lawyer', 'counsel', 'paralegal', 'accountant', 'cpa', 'auditor',
     'physician', 'doctor', 'dr\\.?', 'nurse', 'rn', 'dds', 'dentist', 'pharmacist', 'therapist', 'professor', 'teacher', 'instructor',
     'sales', 'marketing', 'account executive', 'recruiter', 'editor', 'writer', 'producer', 'photographer', 'artist', 'chef', 'pastor',
-    'intern', 'assistant', 'clerk', 'estimator', 'inspector', 'foreman', 'contractor', 'electrician', 'plumber', 'mechanic'
+    'intern', 'assistant', 'clerk', 'estimator', 'inspector', 'foreman', 'contractor', 'electrician', 'plumber', 'mechanic',
+    // Spanish (languages plan step 3, raven575 2026-12-01)
+    'directora', 'gerente', 'president[ae]', 'fundador(?:a)?', 'cofundador(?:a)?', 'soci[oa]', 'propietari[oa]', 'due[ñn][oa]',
+    'abogad[oa]', 'contador(?:a)?', 'ingenier[oa]', 'arquitect[oa]', 'dise[ñn]ador(?:a)?', 'asesor(?:a)?', 'consultor(?:a)?',
+    'ejecutiv[oa]', 'coordinador(?:a)?', 'administrador(?:a)?', 'jef[ea]', 'analista', 'representante', 'vendedor(?:a)?',
+    'licenciad[oa]', 'doctora', 'm[ée]dic[oa]', 'comercial', 'ventas',
+    // Portuguese (languages plan step 5)
+    'diretor(?:a)?', 'gerente', 's[óo]ci[oa]', 'propriet[áa]ri[oa]', 'advogad[oa]', 'engenheir[oa]', 'arquitet[oa]', 'coordenador(?:a)?',
+    'assessor(?:a)?', 'vendas', 'm[ée]dic[oa]'
 ];
 const TITLE_WORDS = new RegExp('\\b(?:' + TITLE_TERMS.join('|') + ')\\b', 'i');
 const TITLE_WORDS_ALL = new RegExp(TITLE_WORDS.source, 'gi');
@@ -586,7 +597,7 @@ const SLOGAN_START = new RegExp(`^(?:${YOUR_SLIP}|our|we|where|making|helping|se
 export function repairYour(text) {
     return text.replace(new RegExp(`^(["']?)${YOUR_SLIP}\\b`, 'i'), (m, q) => `${q}${/^["']?[a-z]/.test(m) ? 'your' : 'Your'}`);
 }   // "The ..." can be a company name
-const STREET_WORDS = /\b(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|ct|court|way|pl|place|pkwy|parkway|hwy|highway|cir|circle|ter|terrace|trl|trail|sq|square|pike|row|loop|plaza|ste|suite|unit|floor|fl|bldg|building)\b\.?/i;
+const STREET_WORDS = /\b(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|ct|court|way|pl|place|pkwy|parkway|hwy|highway|cir|circle|ter|terrace|trl|trail|sq|square|pike|row|loop|plaza|ste|suite|unit|floor|fl|bldg|building|calle|avenida|avda|av|paseo|carrera|cra|colonia|piso|oficina|bulevar|calzada|blvr|rua|travessa|alameda|pra[çc]a|rodovia|estrada|andar|sala|conjunto)\b\.?/i;
 const PO_BOX = /^(?:p\.?\s?o\.?\s?box|post office box)\s*\d+/i;
 
 // US states and Canadian provinces come from the shared region lists (share/contactOptions.js).
@@ -632,11 +643,13 @@ function provenByShape(line) {
 }
 
 // A label word alone on its line ("MAIN", "Mobile:", "E-mail") and the label it stands for (see classifyLines).
-const LONE_LABEL = /^(?:main|office|work|direct|tel|telephone|phone|ph|mobile|mob|cell|cellular|fax|home|e-?mail|web|website|url)\s*[:.]?$/i;
+// Spanish label words too (languages plan step 3, raven575 2026-12-01): Tel./Teléfono, Cel./Celular/Móvil, Oficina,
+// Fijo, Directo, Casa/Particular, Correo, Sitio web/Página web. Harmless on English cards, where they never appear.
+const LONE_LABEL = /^(?:main|office|work|direct|tel|telephone|phone|ph|mobile|mob|cell|cellular|fax|home|e-?mail|web|website|url|tel[eé]fono|telefone|cel|celular|m[oó]vil|whatsapp|oficina|fijo|fixo|directo|comercial|casa|particular|residencial|correo(?: electr[oó]nico)?|sitio(?: web)?|site|p[aá]gina(?: web)?)\s*[:.]?$/i;
 function loneLabelKind(text) {
-    const w = String(text).toLowerCase().replace(/[^a-z]/g, '');
-    return /^(?:mobile|mob|cell|cellular)$/.test(w) ? 'mobile' : w === 'fax' ? 'fax' : w === 'home' ? 'home'
-        : /^e?mail$/.test(w) ? 'email' : /^(?:web|website|url)$/.test(w) ? 'web' : 'work';
+    const w = String(text).normalize('NFD').toLowerCase().replace(/[^a-z]/g, '');
+    return /^(?:mobile|mob|cell|cellular|cel|celular|movil|whatsapp)$/.test(w) ? 'mobile' : w === 'fax' ? 'fax' : /^(?:home|casa|particular|residencial)$/.test(w) ? 'home'
+        : /^(?:e?mail|correo|correoelectronico)$/.test(w) ? 'email' : /^(?:web|website|url|sitio|sitioweb|site|pagina|paginaweb)$/.test(w) ? 'web' : 'work';
 }
 
 /** OCR reads the I (or l) inside an address as "\" or "|": "BrightPath\T.com" -> "BrightPathIT.com". Only between letters or digits. */
@@ -750,7 +763,8 @@ function fixTitleSpelling(text) {
     };
     return text.replace(/[A-Za-z]{4,}/g, (read) => {
         const lower = read.toLowerCase();
-        if (TITLE_SPELLING.has(lower) || TITLE_CORE.has(lower)) return read;
+        // A title word as written in another language is right as it is ("Diretor" is not a slip of "Director")
+        if (TITLE_SPELLING.has(lower) || TITLE_CORE.has(lower) || TITLE_WORDS.test(read)) return read;
         const words = lower.length === 4 ? [...TITLE_CORE].filter(word => word.length === 5) : [...TITLE_SPELLING];
         const found = words.filter(word => fits(lower, word));
         if (found.length !== 1) return read;
@@ -969,15 +983,20 @@ function editDistance(a, b) {
 
 // Line labels printed in front of contact details ("E jdoe@...", "Tel: ...", "M 555...", "W example.com").
 const LABELS = [
-    ['email', /^(?:e-?mail|email|e)\s*[:.\-]?\s+(?=\S*[@©®])/i],
-    ['web', /^(?:web(?:site)?|url|w|www)\s*[:.\-]?\s+(?=\S+\.\S)/i],
-    ['mobile', /^(?:mobile|mob|cell(?:ular)?|m|c)\s*[:.\-]?\s*(?=[+(\d])/i],
+    ['email', /^(?:e-?mail|email|correo(?:\s+electr[oó]nico)?|e)\s*[:.\-]?\s+(?=\S*[@©®])/i],
+    ['web', /^(?:web(?:site)?|url|sitio(?:\s+web)?|site|p[aá]gina(?:\s+web)?|w|www)\s*[:.\-]?\s+(?=\S+\.\S)/i],
+    ['mobile', /^(?:mobile|mob|cell(?:ular)?|cel(?:ular)?|m[oó]vil|whats[ -]?app|m|c)\s*[:.\-]?\s*(?=[+(\d])/i],
     ['fax', /^(?:fax|f)\s*[:.\-]?\s*(?=[+(\d])/i],
-    ['home', /^(?:home|res(?:idence)?|h)\s*[:.\-]?\s*(?=[+(\d])/i],
-    ['work', /^(?:tel(?:ephone)?|phone|ph|office|off|direct|main|work|t|p|o|d)\s*[:.\-]?\s*(?=[+(\d])/i]
+    ['home', /^(?:home|res(?:idence|idencial)?|casa|particular|h)\s*[:.\-]?\s*(?=[+(\d])/i],
+    ['work', /^(?:tel[eé]fono|telefone|fixo|comercial|tel(?:ephone)?|phone|ph|office|off|oficina|fijo|directo|direct|main|work|t|p|o|d)\s*[:.\-]?\s*(?=[+(\d])/i]
 ];
 
+// After an email label, the reader sometimes reads the @ as a capital O or Q with a space before it ("Correo: ana
+// Qvcge.app", Spanish bench 2026-12-01). Only on a line that starts with an email label word, so "Visit Overstock.com"
+// is never touched.
+const AT_AS_LETTER = /^((?:e-?mail|correo(?:\s+electr[oó]nico)?)\s*[:.\-]?\s+[A-Za-z0-9._%+-]+)\s+[OQ]([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})$/i;
 function splitLabel(text) {
+    text = text.replace(AT_AS_LETTER, '$1@$2');
     for (const [label, re] of LABELS) {
         const m = text.match(re);
         if (m) return { label, body: text.slice(m[0].length).trim() };
@@ -1050,27 +1069,39 @@ export function runOnEmailAsk(token, siteHost) {
 /** All US-style phone numbers in a line, each with a label written just before it ("T 616...  M 616..."). */
 function findPhones(text) {
     const out = [];
-    const re = /(?:\b(tel|phone|ph|office|direct|main|work|mobile|mob|cell|fax|home|t|p|o|d|m|c|f|h)\s*[:.\-]?\s*)?(\+?1[\s.\-]*)?(\(?\d{3}\)?[\s.,\-]*\d{3}[\s.,\-]*\d{4})(\s*(?:x|ext\.?|#)\s*\d{1,6})?/gi;
+    const re = /(?:\b(tel[eé]fono|telefone|tel|phone|ph|office|oficina|fijo|fixo|comercial|directo|direct|main|work|mobile|mob|cell|celular|cel|m[oó]vil|whats[ -]?app|fax|home|casa|particular|residencial|t|p|o|d|m|c|f|h)\s*[:.\-]?\s*)?(\+?1[\s.\-]*)?(\(?\d{3}\)?[\s.,\-]*\d{3}[\s.,\-]*\d{4})(\s*(?:x|ext\.?|#)\s*\d{1,6})?/gi;
     let m;
     while ((m = re.exec(text))) {
         const digits = (m[2] || '').replace(/\D/g, '') + m[3].replace(/\D/g, '');
         if (digits.length !== 10 && !(digits.length === 11 && digits[0] === '1')) continue;
         const word = (m[1] || '').toLowerCase();
-        const label = /^(?:mobile|mob|cell|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
-            : /^(?:home|h)$/.test(word) ? 'home' : word ? 'work' : null;
+        const label = /^(?:mobile|mob|cell|celular|cel|m[oó]vil|whats[ -]?app|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
+            : /^(?:home|casa|particular|residencial|h)$/.test(word) ? 'home' : word ? 'work' : null;
         // A comma is the reader's slip for a dot ("616.555,1234"), or for a dash when the number has no dots.
         const number = m[3].includes(',') ? m[3].replace(/,/g, m[3].includes('.') ? '.' : '-') : m[3];
         out.push({ number: ((m[2] || '') + number + (m[4] || '')).trim(), label });
     }
     // Numbers outside the US and Canada, written with their country code: "+44 20 7946 0958", "+49 30 1234567".
-    const intl = /(?:\b(tel|phone|ph|office|direct|main|work|mobile|mob|cell|fax|home|t|p|o|d|m|c|f|h)\s*[:.\-]?\s*)?(\+(?!1(?![0-9]))\d{1,3}(?:[\s.\-]*\(?\d{1,5}\)?){1,5})/gi;
+    const intl = /(?:\b(tel[eé]fono|telefone|tel|phone|ph|office|oficina|fijo|fixo|comercial|directo|direct|main|work|mobile|mob|cell|celular|cel|m[oó]vil|whats[ -]?app|fax|home|casa|particular|residencial|t|p|o|d|m|c|f|h)\s*[:.\-]?\s*)?(\+(?!1(?![0-9]))\d{1,3}(?:[\s.\-]*\(?\d{1,5}\)?){1,5})/gi;
     while ((m = intl.exec(text))) {
         const digits = m[2].replace(/\D/g, '');
         if (digits.length < 8 || digits.length > 15 || out.some(p => p.number.replace(/\D/g, '') === digits)) continue;
         const word = (m[1] || '').toLowerCase();
-        const label = /^(?:mobile|mob|cell|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
-            : /^(?:home|h)$/.test(word) ? 'home' : word ? 'work' : null;
+        const label = /^(?:mobile|mob|cell|celular|cel|m[oó]vil|whats[ -]?app|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
+            : /^(?:home|casa|particular|residencial|h)$/.test(word) ? 'home' : word ? 'work' : null;
         out.push({ number: m[2].trim(), label });
+    }
+    // Numbers with a two-digit area code in brackets (Brazil, written without +55): "(11) 98765-4321", "(21) 3456-7890".
+    // The reader sometimes drops the opening bracket ("11) 3550-0107", Portuguese bench 2026-12-01): it is put back.
+    const area2 = /(?:\b(tel[eé]fono|telefone|tel|phone|fixo|comercial|celular|cel|m[oó]vil|whats[ -]?app|fax|residencial|casa|t|m|c|f)\s*[:.\-]?\s*)?((?:\(|(?<![\d(]))\d{2}\)\s*9?\d{4}[\s.\-]?\d{4})(?!\d)/gi;
+    while ((m = area2.exec(text))) {
+        const digits = m[2].replace(/\D/g, '');
+        const at = out.findIndex(p => digits.endsWith(p.number.replace(/\D/g, '').slice(-8)));
+        const word = (m[1] || '').toLowerCase();
+        const label = /^(?:celular|cel|m[oó]vil|whats[ -]?app|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
+            : /^(?:residencial|casa)$/.test(word) ? 'home' : word ? 'work' : null;
+        const found = { number: m[2].trim().replace(/^(?=\d)/, '('), label };
+        if (at >= 0) out[at] = { ...found, label: label || out[at].label }; else out.push(found);
     }
     return out;
 }
@@ -1130,8 +1161,11 @@ function isUnitLine(text) {
 }
 
 /** A street starts with a house number and has a street word (Road, Ave, Suite...), or is a PO Box. */
+// Spanish and Portuguese streets put the street word first and the number after: "Calle Peñascos 120",
+// "Av. Reforma 222, Piso 3", "Rua das Flores, 45" (languages plan, raven575 2026-12-01).
+const STREET_WORD_FIRST = /^(?:calle|avenida|avda|av|paseo|carrera|cra|bulevar|calzada|rua|travessa|alameda|pra[çc]a|rodovia|estrada)\.?\s+\p{L}[^@]*\d/iu;
 function looksLikeStreet(text, nextToCityLine) {
-    if (PO_BOX.test(text)) return true;
+    if (PO_BOX.test(text) || STREET_WORD_FIRST.test(text)) return true;
     // House number, then the street name (which may itself be numbered: "1201 3rd Avenue").
     if (!/^\d{1,6}[A-Za-z]?\s+(?:\d{1,3}(?:st|nd|rd|th)\s+)?[A-Za-z]/i.test(text) || /@/.test(text)) return false;
     return STREET_WORDS.test(text) || (nextToCityLine && text.split(' ').length >= 2 && !/\d{3}[\s.\-]\d{3}/.test(text));
@@ -1183,8 +1217,9 @@ function isNameShaped(text) {
     const words = splitNameAffixes(text).core.split(' ');
     const named = words.filter((w, i) => !(i > 0 && i < words.length - 1 && PARTICLES.has(w)));
     if (named.length < 2 || named.length > 3 || words.length > 5) return false;
-    const capitals = named.every(w => /^[A-Z][A-Z.'\-]+$/.test(w) || /^[A-Z]\.?$/.test(w)) && named.some(w => w.replace(/[^A-Z]/g, '').length > 1);
-    return capitals || named.every(w => /^[A-Z][a-zA-Z.'\-]*$/.test(w) && /[a-z]/.test(w) || /^[A-Z]\.?$/.test(w));
+    // Any alphabet's capitals and small letters, so "Lucía Fernández" and "JOSÉ NÚÑEZ" are names too
+    const capitals = named.every(w => /^\p{Lu}[\p{Lu}.'\-]+$/u.test(w) || /^\p{Lu}\.?$/u.test(w)) && named.some(w => w.replace(/\P{Lu}/gu, '').length > 1);
+    return capitals || named.every(w => /^\p{Lu}[\p{L}.'\-]*$/u.test(w) && /\p{Ll}/u.test(w) || /^\p{Lu}\.?$/u.test(w));
 }
 
 /** "@studiocraft" alone on a line (no dots: "@acme.com" is an email whose name the reader lost). */
