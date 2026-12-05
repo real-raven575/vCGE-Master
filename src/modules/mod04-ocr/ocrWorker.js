@@ -80,6 +80,14 @@ export const OCR_CHECK_MIN_WORDS = 10;
 // it is right, so a reading with at least this many readable words is kept and every line goes to the review marked for
 // checking, instead of being turned down. Lab: 54 handwriting samples 63.5% -> 74.4% of characters, 15 -> 0 turned down.
 export const HANDWRITING_MIN_WORDS = 1;
+// The handwriting reader's photo is read turned a quarter each way when its reading is weak: under 2 lines, or under
+// this average sureness per character read (0-100). A turned reading is kept only when it says at least
+// HANDWRITING_TURN_GAIN times as much (handwritingScore). Lab, 2026-12-05: phone photos of notes, upright and sideways.
+export const HANDWRITING_TURN_BELOW = 60;
+export const HANDWRITING_TURN_GAIN = 1.5;
+// A turned reading's lines must average this many characters: a strip of writing read the wrong way round comes out
+// as many scraps of two or three characters (real handwriting lines, 2026-12-05).
+export const HANDWRITING_TURN_MIN_LINE = 5;
 // A photo that fails the check above but scores at most this on blurScore is sharp: its lettering, not the focus, beat
 // the reader (raven575, 2026-10-22: a sharp card in a handwriting-style font was called "too blurry"). Prepared photos
 // score about 0.28-0.35 sharp, 0.43-0.55 with 1 px of blur and 0.75 or more with 3 px.
@@ -905,8 +913,12 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     // Handwritten mode reads with the AccuScan handwriting reader first (raven575's pick, 2026-12-03 21:17 UTC). If it
     // cannot start, finds no writing or reads nothing, the usual reader reads the photo in Handwritten mode as before.
     if (handwriting) {
-        const hw = await readHandwriting(processedImage, { startTimeoutMs: initTimeoutMs, readTimeoutMs, onStarting: (f) => onStatus('starting', f), onReading: () => onStatus('reading') })
-            .catch((error) => { console.warn(`[${MODULE_ID}] Handwriting reader: ${error.message}; reading with the usual reader`); return null; });
+        const hw = await readHandwritingTurns(processedImage, { startTimeoutMs: initTimeoutMs, readTimeoutMs, onStarting: (f) => onStatus('starting', f), onReading: () => onStatus('reading') }, started)
+            .catch((error) => {
+                if (error instanceof OcrCancelledError) throw error;
+                console.warn(`[${MODULE_ID}] Handwriting reader: ${error.message}; reading with the usual reader`);
+                return null;
+            });
         if (generation !== started) throw new OcrCancelledError();
         if (hw) return handwritingResult(hw);
     }
@@ -1013,6 +1025,54 @@ export function handwritingResult({ lines, boxes }) {
         lowConfidence: true,
         reader: 'handwriting'
     };
+}
+
+/** How much a handwriting reading says: the letters and digits read, each line weighted by how sure the reader was. */
+export function handwritingScore(hw) {
+    if (!hw) return 0;
+    return hw.lines.reduce((sum, l) => sum + (String(l.text).match(/[A-Za-z0-9]/g) || []).length * (l.confidence || 0) / 100, 0);
+}
+
+/** The average number of characters in a reading's lines. */
+function averageLineLength(hw) {
+    return hw.lines.reduce((n, l) => n + l.text.length, 0) / Math.max(1, hw.lines.length);
+}
+
+/** Whether a handwriting reading is weak enough to try the photo turned a quarter: nothing read, one line, or unsure. */
+export function shouldTryHandwritingTurns(hw) {
+    if (!hw || hw.lines.length < 2) return true;
+    return handwritingScore(hw) / hw.lines.reduce((n, l) => n + l.text.length, 0) < HANDWRITING_TURN_BELOW / 100;
+}
+
+/**
+ * The handwriting reader on the photo, then (when that reading is weak, shouldTryHandwritingTurns) on the photo turned
+ * a quarter each way, keeping the reading that says the most (handwritingScore), at least HANDWRITING_TURN_GAIN times
+ * the upright one, with lines of HANDWRITING_TURN_MIN_LINE characters on average, stopping at the first strong one. Boxes from a turned photo are put back on the upright one. A note photographed sideways read as
+ * nothing (raven575's phone test, 2026-12-04). Rejects only when the upright read fails; a turned read that fails is skipped.
+ */
+async function readHandwritingTurns(processedImage, options, started) {
+    let best = await readHandwriting(processedImage, options);
+    if (!shouldTryHandwritingTurns(best)) return best;
+    let bestScore = handwritingScore(best);
+    const upright = bestScore;
+    for (const quarter of [1, 3]) {
+        if (generation !== started) throw new OcrCancelledError();
+        try {
+            const turned = await turnImage(processedImage, quarter);
+            const hw = await readHandwriting(turned.image, options);
+            const score = handwritingScore(hw);
+            console.log(`[${MODULE_ID}] Handwriting turned ${quarter * 90}°: score ${score.toFixed(1)} (upright ${upright.toFixed(1)})`);
+            if (hw && score > bestScore && score >= upright * HANDWRITING_TURN_GAIN && averageLineLength(hw) >= HANDWRITING_TURN_MIN_LINE) {
+                bestScore = score;
+                best = { lines: hw.lines, boxes: hw.boxes.map(b => ({ ...b, bbox: unturnBox(b.bbox, quarter, turned.width, turned.height) })) };
+                // A strong reading this way round needs no read the other way (a read is seconds on a phone).
+                if (!shouldTryHandwritingTurns(best)) break;
+            }
+        } catch (error) {
+            console.warn(`[${MODULE_ID}] Reading the handwriting turned ${quarter * 90}° stopped, kept the best so far: ${error.message}`);
+        }
+    }
+    return best;
 }
 
 /**

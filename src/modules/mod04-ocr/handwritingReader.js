@@ -14,7 +14,7 @@
  * purge like the Tesseract reader, so nothing from a photo outlives them.
  */
 import { grayFromDataUrl } from './iconDetector.js';
-import { findHandwritingLines, padBox, prepareLine, isReadableLine } from './handwritingLines.js';
+import { cleanPage, findHandwritingLines, padBox, prepareLine, isReadableLine } from './handwritingLines.js';
 
 const MODULE_ID = 'vCGE-MOD04';
 const workerUrl = () => new URL('src/modules/mod04-ocr/handwritingWorker.js', document.baseURI).href;
@@ -79,8 +79,10 @@ function readLines(w, lines, timeoutMs) {
  * Rejects when the reader cannot start or read in time; the caller then falls back to the Tesseract reader.
  */
 export async function readHandwriting(processedImage, { startTimeoutMs, readTimeoutMs, onStarting = () => {}, onReading = () => {} }) {
-    const { gray, width, height } = await grayFromDataUrl(processedImage);
-    const found = findHandwritingLines(gray, width, height).map(box => padBox(box, width, height));
+    const { gray: photo, width, height } = await grayFromDataUrl(processedImage);
+    // Ruled lines, margins and page edges are painted out first, in the copy the lines are read from too
+    const { gray, ink } = cleanPage(photo, width, height);
+    const found = findHandwritingLines(gray, width, height, ink).map(box => padBox(box, width, height));
     const prepared = found.map(box => ({ box, input: prepareLine(gray, width, height, box) })).filter(p => p.input);
     if (!prepared.length) return null;
     if (!ready) onStarting(0);

@@ -818,6 +818,15 @@ function setHandwritten(on) {
     handwritten = !!on;
     $('handwrittenBtn').setAttribute('aria-pressed', String(handwritten));
 }
+// A shaky or failed card read may be handwriting read by the card reader (raven575's phone test, 2026-12-04: a
+// handwritten note read with Handwritten off). The app offers to read the same photo again as handwriting.
+const TRY_HANDWRITTEN_MESSAGE = 'Hard to read. If this is handwritten, read it again as handwriting.';
+function offerHandwritten() {
+    cardView.showToast(TRY_HANDWRITTEN_MESSAGE, {
+        label: 'Try Handwritten',
+        onClick: () => { setHandwritten(true); backToPhoto(); runOcr(); }
+    });
+}
 async function runOcr(how) {
     if (!$('reviewImage').getAttribute('src')) return;
     if (how !== AUTO_TURN) turnsTried = 0;
@@ -853,7 +862,7 @@ async function runOcr(how) {
             openReviewFrom([...heldReadings(), []], photo, qr);
             return;
         }
-        const { text, lines, boxes } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus, handwriting: handwritten });
+        const { text, lines, boxes, lowConfidence } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus, handwriting: handwritten });
         offerLogoGuess(photo, boxes);
         // Finished early: the wash fills up (and the owl closes its eyes) before the review step opens.
         readIndicator.stop(); readIndicator.set(1); readIndicator.finish();
@@ -870,6 +879,7 @@ async function runOcr(how) {
             return;
         }
         openReviewFrom(readings, photo, qr);
+        if (lowConfidence && !handwritten && readings.length === 1) offerHandwritten();
     } catch (e) {
         if (e && e.code === 'OCR_CANCELLED') {
             // Cancel: back to the photo on the Capture card, ready for OK again or a new one. A wipe already cleared everything.
@@ -889,6 +899,7 @@ async function runOcr(how) {
             if (turnsTried === 2) { turnsTried = 3; await turnPhoto(1, 1); }   // both turns failed: the photo goes back the way it was
             backToPhoto();
             showRetakePrompt(true, !!e.sharp);
+            if (!handwritten) offerHandwritten();
         } else if (e && e.code === 'OCR_TIMEOUT') {
             // The reader was restarted; the photo stays for Try Again.
             readIndicator.stop(); readIndicator.set(1);
