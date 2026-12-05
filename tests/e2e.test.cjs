@@ -2970,6 +2970,32 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   });
 
   // Crooked photo: drag the corners onto the card, extract, fix a line, change a picker, fill the form
+  // Handwritten mode reads with the AccuScan handwriting model (raven575's pick, 2026-12-03 21:17 UTC): a made-up handwritten
+  // note in a slanted pen-like style, read line by line by the bundled model (under the app's own CSP, no internet), every line to check
+  await rerunIfPageCrashed('handwritten note', async () => {
+    const ctx = await newContext();
+    const p = await ctx.newPage();
+    const egress = [];
+    p.on('request', r => { const u = new URL(r.url()); if (!/^(data|blob):$/.test(u.protocol) && u.origin !== new URL(ORIGIN).origin) egress.push(u.origin); });
+    await p.goto(ORIGIN); await p.waitForTimeout(300);
+    const dataUrl = await p.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 1050; c.height = 600;
+      const x = c.getContext('2d'); x.fillStyle = '#fbfaf5'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#1d2a6b';
+      const lines = [['italic 64px serif', 'Juniper Vale'], ['italic 52px serif', 'call 555 0119'], ['italic 52px serif', 'Tuesday at noon']];
+      let y = 150; for (const [f, t] of lines) { x.font = f; x.fillText(t, 90, y); y += 150; }
+      return c.toDataURL('image/png');
+    });
+    await p.setInputFiles('#imageUpload', { name: 'note.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') }); await p.waitForTimeout(300);
+    await p.click('#handwrittenBtn');
+    await p.click('#runOcrBtn');
+    // A note has no email, so the app may first ask for one more photo; Fix it by hand opens the review of this one
+    await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 90000 }).catch(() => {});
+    if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
+    const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
+    ok('handwritten note: the handwriting model reads it line by line', /Juniper/.test(review) && /Tuesday/.test(review), `${review} ${await readStage(p)}`);
+    ok('handwritten note: nothing was fetched from outside the app while the handwriting model loaded and read', egress.length === 0, egress.join());
+    await ctx.close();
+  });
   await rerunIfPageCrashed('crooked photo', async () => {
     const ctx5 = await newContext();
     const p5 = await ctx5.newPage();

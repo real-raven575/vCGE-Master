@@ -2,11 +2,13 @@ package app.vcge.vcge
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
 import android.os.Environment
 import android.print.PrintAttributes
 import android.print.PrintManager
@@ -230,9 +232,34 @@ class MainActivity : TauriActivity() {
       return file to FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
     }
 
-    // Email with the .vcf attached: a new message in a mail app (the selector keeps it to apps that answer "mailto:"),
-    // with the subject, the readable details and the file. Some phones find no app for that pair (a Samsung with Gmail
-    // and Outlook, Play test 2026-11-23), so the share menu opens instead, as Share... does. False when nothing takes it.
+    // The apps that answer a link (mailto: or smsto:) and also take a .vcf through Send, each as its Send screen. Asking by
+    // name, one app at a time, is what opens the app itself: Android 14 and later block the old "Send, but only to mail
+    // apps" selector to apps whose Send screen is not the mail screen (Play 0.8.1 phone test, 2026-12-01: Attach vCard
+    // opened the share menu). The <queries> in the manifest let vCGE see these apps (Android 11 and later).
+    @Suppress("DEPRECATION")
+    private fun fileApps(link: Uri, send: Intent): List<ComponentName> {
+      val linkApps = packageManager.queryIntentActivities(Intent(Intent.ACTION_SENDTO, link), 0)
+        .map { it.activityInfo.packageName }.toSet()
+      return packageManager.queryIntentActivities(send, 0)
+        .map { it.activityInfo }
+        .filter { it.exported && it.packageName in linkApps }
+        .distinctBy { it.packageName }
+        .map { ComponentName(it.packageName, it.name) }
+    }
+
+    // One app: it opens straight away. Several (Gmail and Outlook, say): a pick list of only those apps, never the whole
+    // share menu. None: false.
+    private fun openIn(apps: List<ComponentName>, send: Intent, title: String): Boolean {
+      if (apps.isEmpty()) return false
+      val first = Intent(send).setComponent(apps[0])
+      if (apps.size == 1) return launch(first)
+      val rest = apps.drop(1).map<ComponentName, Parcelable> { Intent(send).setComponent(it) }.toTypedArray()
+      return launch(Intent.createChooser(first, title).putExtra(Intent.EXTRA_INITIAL_INTENTS, rest))
+    }
+
+    // Email with the .vcf attached: a new message in the mail app, with the subject, the readable details and the file.
+    // With more than one mail app the person picks among mail apps only. Only when no mail app takes a .vcf does the
+    // share menu open, saying so. False when nothing takes it.
     @JavascriptInterface
     fun emailFile(vcard: String, fileName: String, subject: String, body: String): Boolean {
       return try {
@@ -244,16 +271,17 @@ class MainActivity : TauriActivity() {
           .putExtra(Intent.EXTRA_TEXT, body)
           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(file.name, uri)
-        val mailOnly = Intent(send).apply { selector = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")) }
-        launch(mailOnly) || launch(Intent.createChooser(send, subject))
+        openIn(fileApps(Uri.parse("mailto:"), send), send, "Email with")
+          || launch(Intent.createChooser(send, "No email app takes the card. Send it with"))
       } catch (e: Exception) {
         clearShareFiles()
         false
       }
     }
 
-    // Text message with the .vcf attached (sent as a picture message): the phone's default messaging app, or the share
-    // menu when the phone names none. False when no app takes it.
+    // Text message with the .vcf attached (sent as a picture message): the phone's default messaging app; else the
+    // messaging apps that take a .vcf (picked from a list of only those when there are several); only when none takes
+    // it, the share menu, saying so. False when no app takes it.
     @JavascriptInterface
     fun smsFile(vcard: String, fileName: String, body: String): Boolean {
       return try {
@@ -265,8 +293,11 @@ class MainActivity : TauriActivity() {
           .putExtra(Intent.EXTRA_TEXT, body)
           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri(file.name, uri)
+        val apps = fileApps(Uri.parse("smsto:"), send)
         val messages = Telephony.Sms.getDefaultSmsPackage(this@MainActivity)
-        if (messages != null) launch(send.setPackage(messages)) else launch(Intent.createChooser(send, "Text message"))
+        val defaultApp = apps.filter { it.packageName == messages }
+        openIn(defaultApp.ifEmpty { apps }, send, "Text with")
+          || launch(Intent.createChooser(send, "No messaging app takes the card. Send it with"))
       } catch (e: Exception) {
         clearShareFiles()
         false

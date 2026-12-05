@@ -40,6 +40,7 @@
     "@tesseract.js-data/spa": "1.0.0",
     "jsqr": "1.4.0",
     "lucide-static": "1.48.0",
+    "onnxruntime-web": "1.31.1",
     "playwright": "1.56.1",
     "qrcode-generator": "1.4.4",
     "simple-icons": "16.33.0",
