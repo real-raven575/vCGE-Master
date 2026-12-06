@@ -1,0 +1,11 @@
+# Keeps the pinned GitHub Actions (full commit SHAs in .github/workflows) up to date.
+# GitHub Actions only: no npm and never Cargo (the Tauri/glib desktop dependencies are locked).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: ci

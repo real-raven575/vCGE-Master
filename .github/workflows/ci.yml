@@ -4,8 +4,11 @@
 name: CI
 
 on:
+  # Branch pushes run through their pull request (every branch gets a draft PR); listing claude/** here too started a
+  # second full copy of CI for each push (26 jobs against the free plan's 20 at a time, so jobs queued 3-8 min).
+  # A branch with no PR yet can still be run by hand (workflow_dispatch).
   push:
-    branches: ['main', 'claude/**']
+    branches: ['main']
   pull_request:
   workflow_dispatch:
 
@@ -67,10 +70,14 @@ jobs:
       matrix:
         include:
           - { name: Firefox, browser: firefox, install: firefox }
-          - { name: WebKit, browser: webkit, install: webkit }
+          # The two slowest engines run their source pass and Vite-build pass as side-by-side jobs (same tests, in
+          # parallel): iPhone took ~47 min doing them one after the other (run 47586174684, 2026-12-06).
+          - { name: WebKit (source), browser: webkit, install: webkit, pass: source }
+          - { name: WebKit (Vite build), browser: webkit, install: webkit, pass: build }
           - { name: Google Chrome, browser: chrome, install: chrome }
           - { name: Microsoft Edge, browser: msedge, install: msedge }
-          - { name: iPhone, browser: webkit, install: webkit, device: iPhone 15 }
+          - { name: iPhone (source), browser: webkit, install: webkit, device: iPhone 15, pass: source }
+          - { name: iPhone (Vite build), browser: webkit, install: webkit, device: iPhone 15, pass: build }
           - { name: Android phone, browser: chromium, install: chromium, device: Galaxy S24 }
           - { name: Plain edition, browser: chromium, install: chromium, edition: plain }
     env:
@@ -95,10 +102,13 @@ jobs:
         timeout-minutes: 50
 
 
+      # Legs without a pass run both; split legs run one each. Every leg's tests still run.
       - name: Browser e2e (source)
+        if: matrix.pass != 'build'
         run: npm run test:e2e
 
       - name: Browser e2e (Vite build)
+        if: matrix.pass != 'source'
         run: |
           npm run build
           SERVE_DIR=dist npm run test:e2e

@@ -1189,9 +1189,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     pL.on('request', r => asked.push(r.url()));
     await pL.goto(ORIGIN); await pL.waitForTimeout(400);
     const tl = id => pL.$eval('#' + id, el => el.textContent.trim());
-    ok('language: English by default (device in English), html lang en, the picker lists Device language, English, Español',
+    ok('language: English by default (device in English), html lang en, the picker lists Device language, English, Español, Português (Brasil)',
       (await pL.evaluate(() => document.documentElement.lang)) === 'en' && (await tl('settingsTitle')) === 'Settings'
-      && (await pL.$$eval('#langSelect option', os => os.map(o => o.textContent).join())) === 'Device language,English,Español');
+      && (await pL.$$eval('#langSelect option', os => os.map(o => o.textContent).join())) === 'Device language,English,Español,Português (Brasil)');
     await pL.click('#navSettings'); await pL.waitForTimeout(200);
     await pL.selectOption('#langSelect', '2');
     await pL.waitForFunction(() => document.documentElement.lang === 'es', null, { timeout: 5000 }).catch(() => {});
@@ -1202,6 +1202,14 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('language: Español swaps the words at once (Settings, Welcome, labels, On / Off), html lang es, saved as lang=2',
       es.lang === 'es' && es.title === 'Ajustes' && es.welcome === 'Escanea una tarjeta. Guarda el contacto.' && es.close === 'Cerrar' && /^(Sí|No)$/.test(es.onoff || '')
       && /(^|;)lang=2(;|$)/.test(es.saved || '') && es.opt === 'Del dispositivo', JSON.stringify(es));
+    // Card reading (raven575 2026-12-01): Same as screens reads Spanish with Spanish screens; an explicit English pick wins
+    const rd = await pL.evaluate(() => ({ read: document.documentElement.dataset.read, opts: [...document.querySelectorAll('#readSelect option')].map(o => o.value).join() }));
+    await pL.selectOption('#readSelect', '1');
+    const rdEn = await pL.evaluate(() => ({ read: document.documentElement.dataset.read, saved: localStorage.getItem('vcge_settings') }));
+    await pL.selectOption('#readSelect', '0');
+    ok('reading: Spanish screens read English + Español; picking English reads English only and is saved as read=1',
+      rd.read === 'eng+spa' && rd.opts === '0,1,2,3' && rdEn.read === 'eng' && /(^|;)read=1(;|$)/.test(rdEn.saved || '')
+      && (await pL.evaluate(() => document.documentElement.dataset.read)) === 'eng+spa', JSON.stringify({ rd, rdEn }));
     ok('language: the tagline stays "Operation: Never Lose Contact" in Spanish (Locked; plain has no tagline)', EDITION_PLAIN ? es.tagline === null || es.tagline === 'Operation: Never Lose Contact' : es.tagline === 'Operation: Never Lose Contact', es.tagline);
     await pL.click('#texToggle'); await pL.waitForTimeout(100);
     ok('language: a word a module changes later is translated too (the switch reads No once turned off)', (await pL.$eval('#texToggle', sw => sw.previousElementSibling.textContent)) === 'No');
@@ -1224,6 +1232,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await pL.click('#navSettings'); await pL.waitForTimeout(200);
     await pL.selectOption('#langSelect', '1');
     await pL.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout: 5000 }).catch(() => {});
+    ok('reading: back on English screens, Same as screens reads English only', (await pL.evaluate(() => document.documentElement.dataset.read)) === 'eng');
     ok('language: English puts every line back as it was', (await tl('settingsTitle')) === 'Settings' && (await tl('welcomeTitle')) === 'Scan a card. Keep the contact.'
       && (await pL.$eval('#settingsSheet [data-sheet-close]', b => b.getAttribute('aria-label'))) === 'Close' && /(^|;)lang=1(;|$)/.test(await pL.evaluate(() => localStorage.getItem('vcge_settings'))));
     ok('language: the Spanish pack and everything else came from vCGE itself (same origin)', asked.length > 0 && asked.every(u => u.startsWith(ORIGIN) || u.startsWith('data:') || u.startsWith('blob:')), JSON.stringify(asked.filter(u => !u.startsWith(ORIGIN))));
@@ -1235,6 +1244,20 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('language: a device set to Spanish opens in Spanish by itself, and nothing is written for it', (await pD.evaluate(() => document.documentElement.lang)) === 'es'
       && (await pD.$eval('#settingsTitle', el => el.textContent.trim())) === 'Ajustes' && !/lang=/.test((await pD.evaluate(() => localStorage.getItem('vcge_settings'))) || ''));
     await ctxD.close();
+    // Português (Brasil), wave 1's second pack (raven575 2026-12-01): a Brazilian device opens in it; the country list
+    // shows Portuguese names while each option's value (what goes into the contact) stays English
+    const ctxP = await newContext({ locale: 'pt-BR' });
+    const pP = await ctxP.newPage();
+    await pP.goto(ORIGIN); await pP.waitForTimeout(400);
+    await pP.waitForFunction(() => document.documentElement.lang === 'pt-BR', null, { timeout: 5000 }).catch(() => {});
+    const ptv = await pP.evaluate(() => ({ lang: document.documentElement.lang, title: document.getElementById('settingsTitle').textContent.trim(),
+      welcome: document.getElementById('welcomeTitle').textContent.trim(), tagline: document.getElementById('welcomeTagline')?.textContent.trim() ?? null,
+      country: document.querySelector('#country option:checked')?.textContent, cval: document.getElementById('country').value, saved: localStorage.getItem('vcge_settings'), read: document.documentElement.dataset.read }));
+    ok('language: a device set to Brazilian Portuguese opens in Português by itself (html lang pt-BR, reading English + Portuguese), nothing written for it',
+      ptv.lang === 'pt-BR' && ptv.read === 'eng+por' && ptv.title === 'Configurações' && ptv.welcome === 'Escaneie um cartão. Guarde o contato.' && !/lang=/.test(ptv.saved || ''), JSON.stringify(ptv));
+    ok('language: Português keeps the tagline (Locked) and the country value in English', (EDITION_PLAIN ? ptv.tagline === null || ptv.tagline === 'Operation: Never Lose Contact' : ptv.tagline === 'Operation: Never Lose Contact')
+      && ptv.country === 'Estados Unidos' && ptv.cval === 'United States', JSON.stringify(ptv));
+    await ctxP.close();
   }
 
   // Quick unlock: 4-digit session PIN after a lock (idle, screen off, Lock button); the card is held in memory only,
@@ -2947,6 +2970,67 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   });
 
   // Crooked photo: drag the corners onto the card, extract, fix a line, change a picker, fill the form
+  // Handwritten mode reads with the AccuScan handwriting model (raven575's pick, 2026-12-03 21:17 UTC): a made-up handwritten
+  // note in a slanted pen-like style, read line by line by the bundled model (under the app's own CSP, no internet), every line to check
+  await rerunIfPageCrashed('handwritten note', async () => {
+    const ctx = await newContext();
+    const p = await ctx.newPage();
+    const egress = [];
+    p.on('request', r => { const u = new URL(r.url()); if (!/^(data|blob):$/.test(u.protocol) && u.origin !== new URL(ORIGIN).origin) egress.push(u.origin); });
+    await p.goto(ORIGIN); await p.waitForTimeout(300);
+    const dataUrl = await p.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 1050; c.height = 600;
+      const x = c.getContext('2d'); x.fillStyle = '#fbfaf5'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#1d2a6b';
+      const lines = [['italic 64px serif', 'Juniper Vale'], ['italic 52px serif', 'call 555 0119'], ['italic 52px serif', 'Tuesday at noon']];
+      let y = 150; for (const [f, t] of lines) { x.font = f; x.fillText(t, 90, y); y += 150; }
+      return c.toDataURL('image/png');
+    });
+    await p.setInputFiles('#imageUpload', { name: 'note.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') }); await p.waitForTimeout(300);
+    await p.click('#handwrittenBtn');
+    await p.click('#runOcrBtn');
+    // A note has no email, so the app may first ask for one more photo; Fix it by hand opens the review of this one
+    await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 90000 }).catch(() => {});
+    if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
+    const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
+    ok('handwritten note: the handwriting model reads it line by line', /Juniper/.test(review) && /Tuesday/.test(review), `${review} ${await readStage(p)}`);
+    ok('handwritten note: nothing was fetched from outside the app while the handwriting model loaded and read', egress.length === 0, egress.join());
+    await ctx.close();
+  });
+  await rerunIfPageCrashed('try handwritten offer', async () => {
+    // A note in heavily jittered handwriting-style letters, read with Handwritten off: the card reader gives up or is unsure
+    // (it differs by browser; unsure with a missing email opens "One more photo?" too), the app offers Try Handwritten, and pressing it reads the same photo with the handwriting reader (raven575's phone test, 2026-12-04).
+    const ctx = await newContext();
+    const p = await ctx.newPage();
+    await p.goto(ORIGIN); await p.waitForTimeout(300);
+    const dataUrl = await p.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 1200; c.height = 800;
+      const x = c.getContext('2d'); x.fillStyle = '#fbfaf5'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#1d2a6b';
+      let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const lines = ['Juniper Vale meets', 'call 555 0119 today', 'Tuesday at noon by the river', 'bring the blue folder'];
+      let y = 110; x.font = 'italic 50px serif';
+      for (const t of lines) {
+        let cx = 80;
+        for (const ch of t) { x.save(); x.translate(cx, y + (rnd() - 0.5) * 34); x.rotate((rnd() - 0.5) * 34 / 40); x.fillText(ch, 0, 0); x.restore(); cx += x.measureText(ch).width + 1; }
+        y += 140;
+      }
+      return c.toDataURL('image/png');
+    });
+    await p.setInputFiles('#imageUpload', { name: 'note.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') }); await p.waitForTimeout(300);
+    ok('try handwritten offer: Handwritten starts off', (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) !== 'true');
+    await p.click('#runOcrBtn');
+    await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn', 'toastAction'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 120000 }).catch(() => {});
+    const offer = await p.isVisible('#toastAction') ? await p.textContent('#toastAction') : '';
+    ok('try handwritten offer: a shaky card read offers Try Handwritten', offer === 'Try Handwritten', `${offer} ${await readStage(p)}`);
+    if (offer === 'Try Handwritten') {
+      await p.click('#toastAction');
+      ok('try handwritten offer: pressing it turns Handwritten on', (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'true');
+      await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 90000 }).catch(() => {});
+      if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
+      const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
+      ok('try handwritten offer: the same photo is read again as handwriting', /555/.test(review) && /blue/.test(review), `${review} ${await readStage(p)}`);
+    }
+    await ctx.close();
+  });
   await rerunIfPageCrashed('crooked photo', async () => {
     const ctx5 = await newContext();
     const p5 = await ctx5.newPage();

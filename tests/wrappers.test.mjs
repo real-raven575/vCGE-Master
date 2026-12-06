@@ -60,10 +60,29 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
       && /VERSION_CODES\.Q/.test(activity) && /IS_PENDING, 0/.test(activity) && !/WRITE_EXTERNAL_STORAGE/.test(main));
   ok('Android: Print opens Android\'s print screen for the page on the UI thread, named by the page',
     /fun print\(jobName: String\): Boolean/.test(activity) && /runOnUiThread/.test(activity) && /PrintManager/.test(activity) && /createPrintDocumentAdapter\(name\)/.test(activity));
-  ok('Android: Email with the .vcf tries mail apps first and falls back to the share menu when no mail app takes the pair (Play 562 phone test)',
+  // Play 0.8.1 phone test (raven575, 2026-12-01): Attach vCard under Email and Text opened the share menu, not the app
+  ok('Android: Email with the .vcf opens a mail app by name (no selector, which Android 14+ refuses), else a list of only mail apps',
     /fun emailFile\(vcard: String, fileName: String, subject: String, body: String\): Boolean/.test(activity)
-      && /Intent\(send\)\.apply \{ selector = Intent\(Intent\.ACTION_SENDTO,\s*Uri\.parse\("mailto:"\)\) \}/.test(activity)
-      && /launch\(mailOnly\)\s*\|\|\s*launch\(Intent\.createChooser\(send,\s*subject\)\)/.test(activity));
+      && !/selector\s*=/.test(activity)
+      && /openIn\(fileApps\(Uri\.parse\("mailto:"\), send\), send, "Email with"\)/.test(activity));
+  ok('Android: Text with the .vcf opens the default messaging app by name, else a list of only messaging apps',
+    /fun smsFile\(vcard: String, fileName: String, body: String\): Boolean/.test(activity)
+      && /fileApps\(Uri\.parse\("smsto:"\), send\)/.test(activity) && /getDefaultSmsPackage/.test(activity)
+      && /openIn\(defaultApp\.ifEmpty \{ apps \}, send, "Text with"\)/.test(activity));
+  ok('Android: attach targets are apps that answer the link AND take a .vcf through Send, one Send screen per app',
+    /queryIntentActivities\(Intent\(Intent\.ACTION_SENDTO, link\), 0\)/.test(activity) && /queryIntentActivities\(send, 0\)/.test(activity)
+      && /it\.exported && it\.packageName in linkApps/.test(activity) && /distinctBy \{ it\.packageName \}/.test(activity));
+  ok('Android: one app opens straight away; several get a pick list of only those apps (EXTRA_INITIAL_INTENTS)',
+    /if \(apps\.size == 1\) return launch\(first\)/.test(activity) && /EXTRA_INITIAL_INTENTS, rest/.test(activity));
+  ok('Android: the full share menu opens for Attach only when no app of that kind takes a .vcf, and its title says so',
+    /launch\(Intent\.createChooser\(send, "No email app takes the card\. Send it with"\)\)/.test(activity)
+      && /launch\(Intent\.createChooser\(send, "No messaging app takes the card\. Send it with"\)\)/.test(activity));
+  const queries = (main.match(/<queries>[\s\S]*?<\/queries>/) || [''])[0];
+  ok('Android: <queries> lets vCGE see mail apps, messaging apps and apps that take a .vcf (Android 11+ hides them otherwise)',
+    /SENDTO" \/>\s*<data android:scheme="mailto"/.test(queries) && /SENDTO" \/>\s*<data android:scheme="smsto"/.test(queries)
+      && /action\.SEND" \/>\s*<data android:mimeType="text\/x-vcard"/.test(queries));
+  ok('Android: <queries> adds no permission (the release manifest still asks only for CAMERA)',
+    !/uses-permission/.test(queries) && !/QUERY_ALL_PACKAGES/.test(main));
   // raven575's Android run (2026-11-16): a PIN was set but no fingerprint option showed (the WebView has no WebAuthn)
   ok('Android: fingerprint unlock signs with a session key in the Android Keystore that needs a strong biometric each time',
     /fun fingerprintSetUp\(\): String/.test(activity) && /"AndroidKeyStore"/.test(activity) && /setUserAuthenticationRequired\(true\)/.test(activity)
@@ -220,6 +239,25 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   ok('CI: the install script never skips or filters tests', !/test:e2e|--grep|SKIP|skip/i.test(sh.replace(/^#.*$/gm, '')));
 }
 
+// --- CI: faster, steadier checks at $0 (raven575 tap 02:22 UTC 2026-12-06, "Yes, fixes 1 to 4") ---
+{
+  const ci = read('.github/workflows/ci.yml');
+  const legs = [...ci.matchAll(/^\s+- \{ name: ([^,]+), browser: (\w+),[^\n]*?(?:pass: (\w+))? \}$/gm)].map(m => ({ name: m[1], browser: m[2], pass: m[3] }));
+  const split = (n) => legs.filter(l => l.name.startsWith(n + ' (')).map(l => l.pass).sort().join(',');
+  ok('CI: pushes run CI only on main (branches run once, through their pull request); PRs and the Run button still run it',
+    /push:\n\s+branches: \['main'\]\n\s+pull_request:\n\s+workflow_dispatch:/.test(ci) && !/claude\/\*\*/.test(ci.replace(/^\s*#.*$/gm, '')));
+  ok('CI: WebKit and iPhone each run both passes, as two side-by-side jobs', split('WebKit') === 'build,source' && split('iPhone') === 'build,source', JSON.stringify(legs));
+  ok('CI: every other browser leg still runs both passes, and each pass step only skips on the other split leg',
+    legs.filter(l => !l.pass).length >= 5 && /if: matrix\.pass != 'build'\n\s+run: npm run test:e2e/.test(ci) && /if: matrix\.pass != 'source'\n\s+run: \|\n\s+npm run build\n\s+SERVE_DIR=dist npm run test:e2e/.test(ci));
+  const rr = read('.github/workflows/rerun-once.yml');
+  ok('CI: a failed CI run gets its failed jobs re-run once, never twice, and the robot runs no branch code',
+    /workflows: \[CI\]/.test(rr) && /conclusion == 'failure' && github\.event\.workflow_run\.run_attempt == 1/.test(rr)
+      && /rerun-failed-jobs/.test(rr) && !/actions\/checkout|npm |--grep|skip/i.test(rr.replace(/^\s*#.*$/gm, '')) && /permissions:\n\s+actions: write\n\n/.test(rr));
+  const dep = read('.github/dependabot.yml');
+  ok('CI: Dependabot updates GitHub Actions only, never Cargo or npm (DESKTOP DEPENDENCIES LOCK)',
+    [...dep.matchAll(/package-ecosystem: (\S+)/g)].map(m => m[1]).join() === 'github-actions');
+}
+
 // --- App stores: listing text (store/listing.json) and the privacy policy (PRIVACY.md) ---
 {
   const listing = JSON.parse(read('store/listing.json'));
@@ -264,7 +302,7 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   const parts = [...bundled.matchAll(/^\| \[([^\]]+)\]/gm)].map(m => m[1]);
   const inApp = (/<details id="settingsLicences"[\s\S]*?<\/details>/.exec(read('index.html')) || [''])[0];
   // The npm data package for the reading model is named by its file in the app
-  const shown = (name) => inApp.includes(name === '@tesseract.js-data/eng' ? 'eng.traineddata' : name);
+  const shown = (name) => inApp.includes(/^@tesseract\.js-data\/(\w+)$/.test(name) ? `${name.split('/')[1]}.traineddata` : name);
   ok('Licences: Settings names every bundled part from THIRD_PARTY_NOTICES.md', parts.length >= 19 && parts.every(shown), JSON.stringify(parts.filter(p => !shown(p))));
   ok('Licences: the in-app list stays in English, names the MIT licence, AndroidX and the QR Code trademark, and its heading says so in Spanish',
     /<div class="vcge-privacy-body" lang="en" translate="no">/.test(inApp) && /under the MIT licence/.test(inApp) && /AndroidX/.test(inApp)
@@ -279,7 +317,7 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
     /LICENSE-\.\*\\\.txt/.test(vite) && /dist\/src\/vendor\/fonts/.test(vite) && vite.includes("['THIRD_PARTY_NOTICES.md', 'LICENSE.md']"));
   const prov = existsSync(ROOT + 'PROVENANCE.md') ? read('PROVENANCE.md') : '';
   const vendorDirs = readdirSync(ROOT + 'src/vendor');
-  ok('Provenance: PROVENANCE.md names every src/vendor folder, the one trained model and the v0 import',
+  ok('Provenance: PROVENANCE.md names every src/vendor folder, the trained models and the v0 import',
     vendorDirs.length >= 6 && vendorDirs.every(d => prov.includes(`src/vendor/${d}/`)) && /eng\.traineddata/.test(prov) && /archive\/v0-gemini-import/.test(prov),
     JSON.stringify(vendorDirs.filter(d => !prov.includes(`src/vendor/${d}/`))));
 }

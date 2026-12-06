@@ -701,8 +701,13 @@
                      shows in its own name; card reading stays on the English reader in every language. -->
                 <div class="r5-group">
                     <div class="r5-sw-row r5-font-row">
-                        <label class="r5-lbl" for="langSelect"><b id="langLabel">Language</b><small id="langHint">Changes the words on vCGE's screens. Card reading stays in English.</small></label>
+                        <label class="r5-lbl" for="langSelect"><b id="langLabel">Language</b><small id="langHint">Changes the words on vCGE's screens.</small></label>
                         <select id="langSelect" class="r5-select" aria-label="Screen language" aria-describedby="langHint"></select>
+                    </div>
+                    <!-- Card reading (raven575 2026-12-01, languages plan step 3): read in vcge_settings; the models are bundled -->
+                    <div class="r5-sw-row r5-font-row">
+                        <label class="r5-lbl" for="readSelect"><b id="readLabel">Card reading</b><small id="readHint">The languages vCGE reads on cards. English is always on. Each one is read on this device.</small></label>
+                        <select id="readSelect" class="r5-select" aria-label="Card reading languages" aria-describedby="readHint"></select>
                     </div>
                 </div>
                 <div class="r5-group">
@@ -833,6 +838,10 @@
                     <ul>
                         <li><b>Tesseract.js 5.1.1</b> and <b>tesseract.js-core 5.1.1</b>: Apache-2.0, Tesseract.js contributors, Tesseract OCR / Google.</li>
                         <li><b>English reading model</b> (eng.traineddata, tessdata best): Apache-2.0, Google / Tesseract OCR contributors.</li>
+                        <li><b>Spanish reading model</b> (spa.traineddata, tessdata best): Apache-2.0, Google / Tesseract OCR contributors.</li>
+                        <li><b>Portuguese reading model</b> (por.traineddata, tessdata best): Apache-2.0, Google / Tesseract OCR contributors.</li>
+                        <li><b>ONNX Runtime Web 1.31.1</b> (runs the handwriting reader): MIT, &copy; Microsoft Corporation.</li>
+                        <li><b>AccuScan</b> handwriting model (Handwritten mode): MIT, &copy; 2026 Shashank Yadav. Trained on the GNHK dataset (CC BY 4.0, GoodNotes).</li>
                         <li><b>jsQR 1.4.0</b>: Apache-2.0, jsQR contributors (Cosmo Wolfe).</li>
                         <li><b>qrcode-generator 1.4.4</b>: MIT, &copy; 2009 Kazuhiko Arase.</li>
                         <li><b>zipcodes 8.0.0</b> (US ZIP code to town table): BSD, &copy; 2007 Dav Glass.</li>

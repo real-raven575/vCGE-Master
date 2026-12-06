@@ -2452,7 +2452,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const st = await import(`${R}/modules/mod01-shell/settings.js`);
   const ui = await import(`${R}/modules/mod01-shell/ui.js`);
   localStorage.clear();
-  ok('settings: one key, defaults right hand, colour-blind off, dark theme, Inter, normal text size', st.SETTINGS_KEY === 'vcge_settings' && JSON.stringify(st.DEFAULTS) === '{"hand":0,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}' && st.fontFor(0) === 'Inter' && st.scaleFor(0) === 1);
+  ok('settings: one key, defaults right hand, colour-blind off, dark theme, Inter, normal text size', st.SETTINGS_KEY === 'vcge_settings' && JSON.stringify(st.DEFAULTS) === '{"hand":0,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}' && st.fontFor(0) === 'Inter' && st.scaleFor(0) === 1);
   ok('settings: the wipe after the lock is 7, 10 or 15 minutes, codes 0, 1, 2; 7 is the default and an unknown code is 7', st.WIPE_TIMES.map(t => `${t.code}:${t.minutes}`).join() === '0:7,1:10,2:15'
     && st.wipeMinutesFor(0) === 7 && st.wipeMinutesFor(1) === 10 && st.wipeMinutesFor(2) === 15 && st.wipeMinutesFor(9) === 7);
   {
@@ -2464,10 +2464,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings: nine text sizes, Smallest to Largest, smallest first, each with its own fixed code (the first four keep theirs); an unknown code is Normal', st.TEXT_SIZES.map(t => t.name).join() === 'Smallest,Small,Normal,Large,Larger,Big,Bigger,Huge,Largest'
     && st.TEXT_SIZES.every((t, i) => i === 0 || t.scale > st.TEXT_SIZES[i - 1].scale) && new Set(st.TEXT_SIZES.map(t => t.code)).size === 9 && st.scaleFor(0) === 1 && st.scaleFor(3) === 0.875 && st.scaleFor(2) === 1.25 && st.scaleFor(8) === 1.75 && st.scaleFor(9) === 1);
   ok('settings: every Settings font has its own fixed code, Inter 0, no code shared', ui.UI_FONTS.every(n => Number.isInteger(st.FONT_CODES[n])) && new Set(Object.values(st.FONT_CODES)).size === ui.UI_FONTS.length && Object.keys(st.FONT_CODES).length === ui.UI_FONTS.length);
-  ok('settings: a line of name=number pairs reads back', JSON.stringify(st.parseSettings('hand=1;cb=1;theme=1;font=3;size=2;wipe=1')) === '{"hand":1,"cb":1,"theme":1,"font":3,"size":2,"wipe":1,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
-  ok('settings: an entry saved before the text size and wipe time existed reads as Normal and 7 minutes', JSON.stringify(st.parseSettings('hand=1;cb=0;theme=0;font=2')) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: a line of name=number pairs reads back', JSON.stringify(st.parseSettings('hand=1;cb=1;theme=1;font=3;size=2;wipe=1')) === '{"hand":1,"cb":1,"theme":1,"font":3,"size":2,"wipe":1,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
+  ok('settings: an entry saved before the text size and wipe time existed reads as Normal and 7 minutes', JSON.stringify(st.parseSettings('hand=1;cb=0;theme=0;font=2')) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   ok('settings: missing or unreadable means the defaults', JSON.stringify(st.parseSettings(null)) === JSON.stringify(st.DEFAULTS) && JSON.stringify(st.parseSettings('garbage')) === JSON.stringify(st.DEFAULTS) && JSON.stringify(st.parseSettings('')) === JSON.stringify(st.DEFAULTS));
-  ok('settings: an unknown name, an out-of-range or non-numeric value falls back to its default, the rest is kept', JSON.stringify(st.parseSettings('hand=1;name=Maria;cb=9;theme=x;font=99;size=9')) === '{"hand":1,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: an unknown name, an out-of-range or non-numeric value falls back to its default, the rest is kept', JSON.stringify(st.parseSettings('hand=1;name=Maria;cb=9;theme=x;font=99;size=9')) === '{"hand":1,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   ok('settings: serialises every name in a fixed order and clamps', st.serializeSettings({ font: 2, hand: 1, size: 3 }) === 'hand=1;cb=0;theme=0;font=2;size=3;wipe=0' && st.serializeSettings({ cb: 6 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0');
   ok('settings: Plain look is look=1, written only while on (an entry nobody switched reads as before); look=2 is out of range',
     st.serializeSettings({ look: 1 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0;look=1' && st.serializeSettings({ look: 0 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0'
@@ -2496,11 +2496,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings: save writes the one key and nothing else', localStorage.getItem('vcge_settings') === 'hand=1;cb=0;theme=0;font=2;size=0;wipe=0' && store.size === 1);
   ok('settings (step 7): Easy touch is easy=1, written only once it is on', st.parseSettings('easy=1').easy === 1 && st.parseSettings('').easy === 0
     && !st.serializeSettings(st.parseSettings('')).includes('easy') && /(^|;)easy=1(;|$)/.test(st.serializeSettings({ ...st.parseSettings(''), easy: 1 })));
-  ok('settings: load reads it back', JSON.stringify(st.loadSettings()) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: load reads it back', JSON.stringify(st.loadSettings()) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   st.clearSettings();
   ok('settings: clear removes it', store.size === 0 && JSON.stringify(st.loadSettings()) === JSON.stringify(st.DEFAULTS));
   localStorage.setItem('vcge_theme_preference', 'light');
-  ok('settings: the old theme key is carried over once and removed', JSON.stringify(st.loadSettings()) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}' && localStorage.getItem('vcge_theme_preference') === null && store.size === 0);
+  ok('settings: the old theme key is carried over once and removed', JSON.stringify(st.loadSettings()) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}' && localStorage.getItem('vcge_theme_preference') === null && store.size === 0);
   const code = fs.readFileSync(`${R}/modules/mod01-shell/settings.js`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   ok('settings: subscribes to SETTINGS_WIPE_REQUESTED, imports only the bus, ui.js, themes.js, edition.js, pictureSelect.js and i18n.js, no network, cookies or markup', /subscribe\(Events\.SETTINGS_WIPE_REQUESTED/.test(code)
     && (code.match(/^import .* from '([^']+)'/gm) || []).every(l => l.includes('share/eventBus.js') || l.includes("'./ui.js'") || l.includes("'./themes.js'") || l.includes("'./edition.js'") || l.includes("'./pictureSelect.js'") || l.includes("'./i18n.js'")) && !/fetch\(|document\.cookie|sessionStorage|indexedDB|innerHTML|publish\(/.test(code));
@@ -2559,7 +2559,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings 0.8: the six styles keep fixed codes (Herd 0, Material 1, iOS 2, Windows 3, GNOME 4, KDE 5); an unknown code is Herd',
     st.STYLES.map(t => `${t.code}:${t.id}`).join() === '0:herd,1:material,2:ios,3:windows,4:gnome,5:kde' && st.styleFor(9).id === 'herd' && st.parseSettings('style=6').style === 0);
   ok('settings 0.8: an entry from 0.7 (no mode, style or tex) reads as the fixed theme, Herd style and the texture on',
-    JSON.stringify(st.parseSettings('hand=0;cb=0;theme=1;font=0;size=0;wipe=0')) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}'
+    JSON.stringify(st.parseSettings('hand=0;cb=0;theme=1;font=0;size=0;wipe=0')) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}'
     && st.effectiveTheme(st.parseSettings('theme=1'), true) === 1 && st.effectiveTheme(st.parseSettings('theme=0'), false) === 0);
   ok('settings 0.8: Appearance System shows the family\'s light or dark code by the device; a one-version theme stays itself',
     st.effectiveTheme({ theme: 1, mode: 1 }, true) === 0 && st.effectiveTheme({ theme: 0, mode: 1 }, false) === 1
@@ -3179,11 +3179,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const i18n = await import(`${R}/modules/mod01-shell/i18n.js`);
   const es = (await import(`${R}/modules/mod01-shell/lang/es.js`));
   const pack = es.default, st = await import(`${R}/modules/mod01-shell/settings.js`);
-  ok('i18n: fixed language codes, 0 device (the default), 1 English, 2 Español, each in its own name', i18n.LANGUAGES.map(l => `${l.code}:${l.id}:${l.name}`).join() === '0:device:Device language,1:en:English,2:es:Español' && i18n.DEFAULT_LANG === 0 && st.DEFAULTS.lang === 0);
+  ok('i18n: fixed language codes, 0 device (the default), 1 English, 2 Español, 3 Português (Brasil), each in its own name', i18n.LANGUAGES.map(l => `${l.code}:${l.id}:${l.name}`).join() === '0:device:Device language,1:en:English,2:es:Español,3:pt:Português (Brasil)' && i18n.DEFAULT_LANG === 0 && st.DEFAULTS.lang === 0);
   ok('i18n: Device follows the first device language vCGE has a pack for, English when none; explicit picks win',
     i18n.resolveLanguage(0, ['es-MX', 'en-US']) === 'es' && i18n.resolveLanguage(0, ['en-GB', 'es']) === 'en' && i18n.resolveLanguage(0, ['ja-JP']) === 'en' && i18n.resolveLanguage(0, []) === 'en'
     && i18n.resolveLanguage(1, ['es-ES']) === 'en' && i18n.resolveLanguage(2, ['en-US']) === 'es' && i18n.resolveLanguage(99, ['es']) === 'es');
-  ok('i18n: lang is saved only once it differs from Device, and an out-of-range code reads as Device', st.serializeSettings(st.DEFAULTS).includes('lang') === false && st.serializeSettings({ ...st.DEFAULTS, lang: 2 }).endsWith(';lang=2') && st.parseSettings('lang=2').lang === 2 && st.parseSettings('lang=9').lang === 0);
+  ok('i18n: lang is saved only once it differs from Device, and an out-of-range code reads as Device', st.serializeSettings(st.DEFAULTS).includes('lang') === false && st.serializeSettings({ ...st.DEFAULTS, lang: 2 }).endsWith(';lang=2') && st.parseSettings('lang=2').lang === 2 && st.parseSettings('lang=3').lang === 3 && st.parseSettings('lang=9').lang === 0);
   ok('i18n: a known line translates with its spaces folded; an unknown line stays English (null); no pack means none', i18n.translateLine(pack, '  Settings \n') === 'Ajustes' && i18n.translateLine(pack, 'Some line nobody wrote') === null && i18n.translateLine(null, 'Settings') === null && i18n.t('Settings') === 'Settings');
   ok('i18n: patterns cover steps, themes, swatches and picture drop-downs, and say no when a part is unknown',
     i18n.translateLine(pack, 'Step 2 of 6') === 'Paso 2 de 6' && i18n.translateLine(pack, 'Step 4 of 5 · Card') === 'Paso 4 de 5 · Tarjeta'
@@ -3193,6 +3193,18 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('i18n es: pilot names stay English with the animal in Spanish beside them (raven575, 2026-11-20)',
     i18n.translateLine(pack, '🐢 Shutout the Box Turtle') === '🐢 Shutout (la Tortuga de caja)' && i18n.translateLine(pack, 'Cornerstone the Elephant') === 'Cornerstone (la Elefanta)'
     && Object.keys(es.NAMES).length === 10 && Object.keys(es.NAMES).every(n => i18n.translateLine(pack, `${n} ${es.NAMES[n].en}`).startsWith(`${n} (`)));
+  ok('i18n es round 2 (raven575 phone test, 2026-11-20): screen titles, dock buttons, camera, read-line chips, toasts and the Vault have Spanish',
+    ['Hello there', 'Scan a card', 'Check the text', 'Contact details', 'Make the card', 'Share or save', 'Scan another', 'Hold still, then tap the shutter', 'Card found',
+      'Check this line.', '⌨️ Type it', '📸 Take it again', 'Form filled. Please check the details.', 'City / State / ZIP', 'Work phone', 'Mobile phone', 'Ignore']
+      .every(l => i18n.translateLine(pack, l) !== null)
+    && i18n.translateLine(pack, 'Card colour: Spruce stock') === 'Color de la tarjeta: Cartulina Pícea' && i18n.translateLine(pack, 'Work email') === 'Correo del trabajo'
+    && i18n.translateLine(pack, 'This would be photo 2 of 3.') === 'Esta sería la foto 2 de 3.' && i18n.translateLine(pack, 'Wrong PIN. 1 try left.') === 'PIN incorrecto. Queda 1 intento.'
+    && /^Tenemos casi toda la tarjeta, pero no el nombre\./.test(i18n.translateLine(pack, 'We got most of this card, but not the name. Can you take one more photo? Try a different angle or more light.')));
+  ok('i18n es: pilot chips and the country list translate only in their own places (a contact named Chad elsewhere is untouched)',
+    pack.contexts.length === 2 && pack.contexts[0].strings.Shutout === 'Shutout (la Tortuga de caja)' && pack.contexts[0].strings.Cornerstone === 'Cornerstone (la Elefanta)'
+    && pack.contexts[1].strings['United States'] === 'Estados Unidos' && pack.contexts[1].strings.Germany === 'Alemania'
+    && i18n.translateLine(pack, 'Chad') === null && i18n.translateLine(pack, 'Shutout') === null);
+  ok('i18n es: Go is IR, short enough for the round Go button', pack.strings.GO === 'IR' && pack.strings.Go === 'Ir');
   const keys = Object.keys(pack.strings), vals = Object.values(pack.strings);
   ok('i18n es: every key is one folded line and every value a non-empty string', keys.every(k => k === i18n.normalize(k) && k.length) && vals.every(v => typeof v === 'string' && v.trim().length), keys.find(k => k !== i18n.normalize(k)));
   ok('i18n es: the tagline is never translated (Locked) and the pack never says "local contact management"', !keys.includes('Operation: Never Lose Contact') && !vals.some(v => /Operation: Never Lose Contact|local contact management/i.test(v)) && i18n.translateLine(pack, 'Operation: Never Lose Contact') === null);
@@ -3206,6 +3218,51 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const brand = new Set(['Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'A', 'Cornerstone']);
   const missing = lines.filter(l => !brand.has(l) && i18n.translateLine(pack, l) === null);
   ok('i18n es: every line in the Settings sheet has its Spanish', lines.length > 40 && missing.length === 0, JSON.stringify(missing));
+  // Whole-page coverage (raven575 2026-12-01: keep every language current): every line the page shows has the pack's
+  // words, except what stays as written on purpose (brand, font, theme-style and pilot names, numbers, file names,
+  // contact data such as name prefixes, countries and states, which the pack covers in its own contexts)
+  const keepAsIs = new Set(['vCard Generator Engine (vCGE)', 'vCard Generator Engine', 'vCGE', 'Herd of Helpers', 'Team vCGE', 'Operation: Never Lose Contact', 'VC', 'A',
+    'Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'Inter', 'Sans (Inter)', 'Serif (Playfair)', 'Mono (Fira Code)', 'Atkinson Hyperlegible', 'Lexend', 'Tinos', 'Comic Neue', 'Macondo', 'OpenDyslexic',
+    'English', 'Español', 'Português (Brasil)', 'Contact.vcf', 'Contact QR.png', 'name@example.com', 'Mr., Dr., ...', 'Jr., PhD, ...',
+    'LinkedIn', 'X / Twitter', 'Facebook', 'Instagram', 'GitHub', 'YouTube', 'TikTok', 'Reddit', ...Object.keys(es.NAMES)]);
+  const contactLists = /<(select|datalist)\b[^>]*\bid="(country|stateSelect|namePrefixOptions|nameSuffixOptions|unitTypeOptions|websiteType\d+)"[\s\S]*?<\/\1>/g;
+  // Cut every stretch from `open` to the end of `close` (our own index.html, read as text; nothing here is shown)
+  const cut = (h, open, close) => { let out = '', at = 0, i; while ((i = h.indexOf(open, at)) !== -1) { const j = h.indexOf(close, i); out += h.slice(at, i); at = j === -1 ? h.length : j + close.length; } return out + h.slice(at); };
+  const pageRaw = [['<!--', '-->'], ['<svg', '</svg>'], ['<script', '</script>'], ['<style', '</style>']].reduce((h, [o, c]) => cut(h, o, c), html).replace(contactLists, '');
+  // Drop each translate="no" element whole (nested tags counted, so a long English-only block goes with its children)
+  const dropNoTranslate = (h) => { const m = h.match(/<([a-z]+)\b[^>]*\btranslate="no"[^>]*>/); if (!m) return h;
+    const tag = new RegExp(`<(/?)${m[1]}\\b[^>]*>`, 'g'); tag.lastIndex = m.index + m[0].length; let depth = 1, t;
+    while (depth && (t = tag.exec(h))) depth += t[1] ? -1 : 1;
+    return dropNoTranslate(h.slice(0, m.index) + h.slice(t ? tag.lastIndex : h.length)); };
+  const page = dropNoTranslate(pageRaw);
+  const pageLines = [...new Set([...[...page.matchAll(/>([^<>]*[A-Za-z][^<>]*)</g)].map(m => m[1]), ...[...page.matchAll(/\b(?:aria-label|title|placeholder|alt)="([^"]*[A-Za-z][^"]*)"/g)].map(m => m[1])]
+    .map(l => i18n.normalize(l.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+      .replace(/&(amp|apos|quot|nbsp|copy|times);/g, (_, e) => ({ amp: '&', apos: "'", quot: '"', nbsp: ' ', copy: '©', times: '×' })[e])))
+    .filter(l => l && !keepAsIs.has(l) && !/^[\d.,:x ]+(min|x)?$/.test(l) && l !== '✕' && !/^vCGE \d/.test(l) && !/^©/.test(l)))];
+  const missingOnPage = (p) => pageLines.filter(l => i18n.translateLine(p, l) === null);
+  const pageMissing = missingOnPage(pack);
+  ok('i18n es: every line on the page has its Spanish, or is on the keep-as-written list', pageLines.length > 300 && pageMissing.length === 0, JSON.stringify(pageMissing.slice(0, 40)) + ` (${pageMissing.length} of ${pageLines.length})`);
+  // pt-BR, wave 1's second pack (raven575 2026-12-01)
+  const ptMod = await import(`${R}/modules/mod01-shell/lang/pt.js`), pt = ptMod.default;
+  const esKeys = Object.keys(pack.strings), ptKeys = new Set(Object.keys(pt.strings));
+  ok('i18n pt: a device set to Portuguese (Brazil or Portugal) opens in pt; explicit picks still win',
+    i18n.resolveLanguage(0, ['pt-BR', 'en-US']) === 'pt' && i18n.resolveLanguage(0, ['pt-PT']) === 'pt' && i18n.resolveLanguage(3, ['es-MX']) === 'pt' && i18n.resolveLanguage(2, ['pt-BR']) === 'es' && pt.htmlLang === 'pt-BR');
+  ok('i18n pt: the pack has every line the Spanish pack has, and no extra ones', esKeys.every(k => ptKeys.has(k)) && ptKeys.size === esKeys.length, JSON.stringify(esKeys.filter(k => !ptKeys.has(k)).slice(0, 10)));
+  ok('i18n pt: every line on the page has its Portuguese, or is on the keep-as-written list', missingOnPage(pt).length === 0, JSON.stringify(missingOnPage(pt).slice(0, 40)));
+  ok('i18n pt: a few lines read right (steps, PIN tries, themes, swatches, cm, line kinds)',
+    i18n.translateLine(pt, 'Settings') === 'Configurações' && i18n.translateLine(pt, 'Step 2 of 6') === 'Etapa 2 de 6' && i18n.translateLine(pt, 'Wrong PIN. 1 try left.') === 'PIN errado. Resta 1 tentativa.'
+    && i18n.translateLine(pt, 'Pumpkin theme, Oct (Seasonal)') === 'Tema Abóbora, out (Da estação)' && i18n.translateLine(pt, 'Card colour: Spruce stock') === 'Cor do cartão: Cartolina Abeto'
+    && i18n.translateLine(pt, '3.5 cm wide') === '3,5 cm de largura' && i18n.translateLine(pt, 'Work email') === 'E-mail do trabalho' && i18n.translateLine(pt, 'Tel: 555 0100') === null && pt.strings.GO === 'IR');
+  ok('i18n pt: pilot names stay English with the animal in Portuguese beside them (raven575, 2026-11-20)',
+    i18n.translateLine(pt, '🐢 Shutout the Box Turtle') === '🐢 Shutout (a Tartaruga-de-caixa)' && i18n.translateLine(pt, 'Cornerstone the Elephant') === 'Cornerstone (a Elefanta)'
+    && Object.keys(ptMod.NAMES).join() === Object.keys(es.NAMES).join() && Object.keys(ptMod.NAMES).every(n => i18n.translateLine(pt, `${n} ${ptMod.NAMES[n].en}`) === `${n} (${ptMod.NAMES[n].pt})`));
+  ok('i18n pt: pilot chips and the country list translate only in their own places (a contact named Chad elsewhere is untouched)',
+    pt.contexts.length === 2 && pt.contexts[0].strings.Shutout === 'Shutout (a Tartaruga-de-caixa)' && pt.contexts[1].strings['United States'] === 'Estados Unidos' && pt.contexts[1].strings.Germany === 'Alemanha'
+    && pt.contexts[1].strings['Hong Kong'] === 'Hong Kong' && !Object.values(pt.contexts[1].strings).some(v => /RAE| - /.test(v)) && i18n.translateLine(pt, 'Chad') === null);
+  const ptVals = Object.values(pt.strings);
+  ok('i18n pt: every value is a non-empty string; the tagline is never translated and the pack never says "local contact management"',
+    ptVals.every(v => typeof v === 'string' && v.trim().length) && !ptKeys.has('Operation: Never Lose Contact') && !ptVals.some(v => /Operation: Never Lose Contact|local contact management|gerenciamento local de contatos/i.test(v)) && i18n.translateLine(pt, 'Operation: Never Lose Contact') === null);
+  ok('i18n pt: the pack is pure data (no imports, network, storage or markup)', !/^import |fetch\(|localStorage|innerHTML|XMLHttpRequest/m.test(fs.readFileSync(`${R}/modules/mod01-shell/lang/pt.js`, 'utf8')));
   ok('i18n es: the welcome and Settings disclaimers name the screen language among the saved settings', html.includes('splash, tour seen, language)') && html.includes('the opening splash, screen language, and whether'));
 }
 
@@ -3374,6 +3431,196 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('check it: keeps nothing, sends nothing, writes no markup from read text', !/localStorage|sessionStorage|indexedDB|document\.cookie|globalEventBus|innerHTML|fetch\(|XMLHttpRequest/.test(cicode));
   const main = fs.readFileSync(`${R}/main.js`, 'utf8');
   ok('check it: Quick Scan always opens Check it, and Save goes out only through MOD08 newContact', /\(quickMode \|\| \(goMode && easyMode\(\)\)\) && quickHandOff\(\)/.test(main) && /const lines = ocrReview\.lines;[\s\S]{0,120}closeReviewDialog\(\);\s*openCheckIt\(lines\)/.test(main) && /function checkItSave\(\)[\s\S]{0,400}egressController\.newContact\(\)/.test(main));
+}
+
+// Card reading in Spanish (languages plan step 3, raven575 2026-12-01): Settings > Card reading picks the models,
+// MOD04 loads them from the bundle, and field mapping knows Spanish label words, names and job titles
+{
+  const fs = await import('node:fs');
+  const i18n = await import(`${R}/modules/mod01-shell/i18n.js`);
+  const st = await import(`${R}/modules/mod01-shell/settings.js`);
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const { ContactFormMapper } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  ok('reading: fixed codes 0 same as screens (the default), 1 English, 2 English + Español, 3 English + Português', i18n.READING.map(r => `${r.code}:${r.id}`).join() === '0:screens,1:eng,2:eng+spa,3:eng+por' && st.DEFAULTS.read === 0);
+  ok('reading: Same as screens reads Spanish with Spanish screens and Portuguese with Portuguese ones; an explicit pick wins over the screens',
+    i18n.readingModels(0, 'es') === 'eng+spa' && i18n.readingModels(0, 'en') === 'eng' && i18n.readingModels(0, 'pt') === 'eng+por' && i18n.readingModels(3, 'es') === 'eng+por' && i18n.readingModels(1, 'es') === 'eng' && i18n.readingModels(2, 'en') === 'eng+spa' && i18n.readingModels(9, 'es') === 'eng+spa');
+  ok('reading: read is saved only once it differs from the default, and an out-of-range code reads as the default',
+    !st.serializeSettings(st.DEFAULTS).includes('read') && st.serializeSettings({ ...st.DEFAULTS, read: 2 }).endsWith(';read=2') && st.parseSettings('read=2').read === 2 && st.parseSettings('read=7').read === 0);
+  const page = (read) => ({ documentElement: { dataset: read === undefined ? {} : { read } } });
+  ok('reading: MOD04 starts only the bundled models the page asks for, the card\'s language first and English always in (last)',
+    ocr.readingModelsFromPage(page('eng+spa')) === 'spa+eng' && ocr.readingModelsFromPage(page('spa')) === 'spa+eng' && ocr.readingModelsFromPage(page()) === 'eng'
+    && ocr.readingModelsFromPage(page('eng+xyz')) === 'eng' && ocr.readingModelsFromPage(null) === 'eng' && ocr.readingModelsFromPage(page('eng+por')) === 'por+eng' && ocr.READING_MODELS.join() === 'eng,spa,por');
+  const worker = fs.readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
+  ok('reading: the reader starts with the page\'s models and restarts when Card reading changes', /Tesseract\.createWorker\(models, 1,/.test(worker) && /tesseractModels !== models\) \{ const old = tesseractWorker; tesseractWorker = null; retire\(old\); \}/.test(worker));
+  {
+    // Changing Card reading between scans starts a reader with the new models, and never cancels the scan starting now
+    const bus = await import(`${R}/share/eventBus.js`);
+    bus.globalEventBus.publish(bus.Events.VAULT_WIPED, { reason: 'test' });
+    await new Promise(r => setTimeout(r, 0));
+    const asked = [];
+    const hadDoc = 'document' in globalThis, oldDoc = globalThis.document;
+    globalThis.document = { ...(oldDoc || {}), documentElement: { dataset: { read: 'eng' } } };
+    globalThis.Tesseract = { createWorker: (l) => { asked.push(l); return Promise.resolve({ setParameters: async () => {}, recognize: async () => ({ data: { text: 'Ana Ruiz\nana@vcge.app', confidence: 88, words: Array.from({ length: 6 }, () => ({ text: 'word', confidence: 90 })) } }), terminate() {} }); } };
+    const one = await ocr.executeOCRScan('data:image/png;base64,x');
+    globalThis.document.documentElement.dataset.read = 'eng+spa';
+    const two = await ocr.executeOCRScan('data:image/png;base64,x').catch(e => e);
+    const three = await ocr.executeOCRScan('data:image/png;base64,x').catch(e => e);
+    if (hadDoc) globalThis.document = oldDoc; else delete globalThis.document;
+    bus.globalEventBus.publish(bus.Events.VAULT_WIPED, { reason: 'test' });
+    ok('reading: switching to English + Español between scans starts one new reader with spa+eng and the scan still reads',
+      one.text.startsWith('Ana Ruiz') && two && two.text && two.text.startsWith('Ana Ruiz') && three.text.startsWith('Ana Ruiz') && asked.join() === 'eng,spa+eng', JSON.stringify({ asked, two: two && (two.text || two.message) }));
+  }
+  ok('reading: every model MOD04 can ask for is bundled (same origin, no download)', ocr.READING_MODELS.every(m => fs.existsSync(`${R}/vendor/tesseract/lang/${m}.traineddata.gz`)));
+  const fm = new ContactFormMapper();
+  const card = 'Lucía Fernández\nDirectora Comercial\nGrupo Ejemplo\nTel. 55 1234 5678\nCel: 55 8765 4321\nCorreo: lucia@ejemplo.com.mx\nSitio web: www.ejemplo.com.mx';
+  const roles = fm.classifyLines(card).map(l => l.role).join();
+  ok('reading es: Tel., Cel:, Correo: and Sitio web: set the line kinds; an accented name and a Spanish job title are found',
+    roles === 'name,jobTitle,ignore,phoneWork,phoneMobile,email,website', roles);
+  const f = fm.buildFields(fm.classifyLines(card)).fields;
+  ok('reading es: the name keeps its accents and the email and web address fill in', f.firstName === 'Lucía' && f.lastName === 'Fernández' && f.jobTitle === 'Directora Comercial' && f.emails[0].value === 'lucia@ejemplo.com.mx', JSON.stringify(f));
+  const atFix = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.emails.map(e => e.value).join();
+  ok('reading: after an email label, an @ read as O or Q is put back; a line without the label is left alone',
+    atFix('Correo: ana Qvcge.app') === 'ana@vcge.app' && atFix('E-mail: ana Oexample.com') === 'ana@example.com' && atFix('Visit Overstock.com') === '', JSON.stringify([atFix('Correo: ana Qvcge.app'), atFix('Visit Overstock.com')]));
+  const br = 'João Silva\nDiretor Comercial\nWhatsApp: (11) 98765-4321\nTel.: (11) 3456-7890\nE-mail: joao@vcge.app\nSite: www.herdofhelpers.com\nRua das Flores, 45 - Sala 12';
+  const bf = fm.buildFields(fm.classifyLines(br)).fields;
+  ok('reading pt: WhatsApp is the mobile, Tel. the work line, Site the web address, a Portuguese title keeps its spelling and a Rua line is the street',
+    bf.firstName === 'João' && bf.jobTitle === 'Diretor Comercial' && JSON.stringify(bf.phones) === '[{"type":"mobile","value":"(11) 98765-4321"},{"type":"work","value":"(11) 3456-7890"}]'
+    && bf.emails[0].value === 'joao@vcge.app' && bf.websites[0].value === 'www.herdofhelpers.com' && bf.street === 'Rua das Flores, 45 - Sala 12', JSON.stringify(bf));
+  const num = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.phones.map(p => p.value).join();
+  ok('reading: a Brazilian (11) or Mexican 2-4-4 number is never given a +1; US numbers still are',
+    num('Tel. (21) 3456-7890') === '(21) 3456-7890' && num('Tel.: 11) 3550-0107') === '(11) 3550-0107' && num('Tel. 55 1234 5678') === '55 1234 5678' && num('T 616.555.0140') === '+1 (616) 555-0140', JSON.stringify([num('Tel. (21) 3456-7890'), num('Tel. 55 1234 5678')]));
+  const sp = fm.buildFields(fm.classifyLines('Lucía Fernández\nDirectora\nCalle Peñascos 120, Piso 1')).fields;
+  ok('reading es: a street with its word first (Calle Peñascos 120) is the street', sp.street === 'Calle Peñascos 120, Piso 1', JSON.stringify(sp));
+  const lone = fm.classifyLines('Ana Ruiz\nMÓVIL\n555 222 3333').map(l => l.role).join();
+  ok('reading es: a label alone on its line (MÓVIL) types the number under it (the label line is dropped)', lone === 'name,phoneMobile', lone);
+  const esPack = (await import(`${R}/modules/mod01-shell/lang/es.js`)).default, ptPack = (await import(`${R}/modules/mod01-shell/lang/pt.js`)).default;
+  ok('reading: the Card reading setting has its Spanish and Portuguese', ['Card reading', 'Same as screens', 'English + Español', 'English + Português', 'Card reading languages'].every(l => i18n.translateLine(esPack, l) !== null && i18n.translateLine(ptPack, l) !== null));
+}
+// Handwritten mode reads with the AccuScan handwriting model (raven575's pick, 2026-12-03 21:17 UTC, after the bake-off)
+{
+  const hw = await import(`${R}/modules/mod04-ocr/handwritingLines.js`);
+  const fs = await import('node:fs');
+  const nodeCrypto = await import('node:crypto');
+  // A made-up page: paper 235, ink 20. Two lines of "letters" (blocks with gaps), a dot above the first line, a second
+  // column far to the right on line two, and a speck that must not count as a line.
+  const W = 600, H = 220, page = new Uint8Array(W * H).fill(235);
+  const fill = (x0, y0, x1, y1, v = 20) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) page[y * W + x] = v; };
+  for (let x = 40; x < 300; x += 22) fill(x, 40, x + 14, 80);       // line 1
+  fill(62, 28, 68, 33);                                                // the dot of an i, just above line 1
+  for (let x = 40; x < 200; x += 22) fill(x, 130, x + 14, 170);      // line 2, left
+  for (let x = 420; x < 560; x += 22) fill(x, 132, x + 14, 168);     // line 2, a second column far to the right
+  fill(580, 10, 582, 12);                                              // a speck
+  const boxes = hw.findHandwritingLines(page, W, H);
+  ok('handwriting lines: two lines, the second split into two columns, in reading order', boxes.length === 3
+    && boxes[0].y0 <= 28 && boxes[0].y1 >= 80 && boxes[0].x0 === 40
+    && boxes[1].y0 === 130 && boxes[1].x1 === 208 && boxes[2].x0 === 420, JSON.stringify(boxes));
+  ok('handwriting lines: an i\'s dot joins its line and a speck is dropped', boxes[0].y0 === 28 && boxes.every(b => !(b.x0 >= 570 && b.y1 <= 20)), JSON.stringify(boxes));
+  ok('handwriting lines: a blank page has none', hw.findHandwritingLines(new Uint8Array(W * H).fill(235), W, H).length === 0);
+  const inverted = page.map(v => 255 - v);
+  ok('handwriting lines: light writing on a dark page is found the same way', JSON.stringify(hw.findHandwritingLines(inverted, W, H)) === JSON.stringify(boxes));
+  ok('handwriting lines: Otsu splits paper from ink', (() => { const t = hw.otsuThreshold(page); return t >= 20 && t < 235; })());
+
+  const line = hw.prepareLine(page, W, H, hw.padBox(boxes[0], W, H));
+  const inkCount = line ? Array.from(line.data).filter(v => v > 0.5).length : 0;
+  ok('handwriting line shape: 64 px high, width a multiple of 4, paper -1 and ink +1', !!line && line.width % 4 === 0 && line.data.length === 64 * line.width
+    && Math.min(...line.data) >= -1 && Math.max(...line.data) <= 1 && line.data[0] === -1 && inkCount > 0, line && JSON.stringify({ w: line.width, inkCount }));
+  ok('handwriting line shape: about as wide as the ink, scaled to 64 high', !!line && Math.abs(line.width - Math.round((260 + 8) * 64 / (52 + 9))) <= 8, line && line.width);
+  const flipped = hw.prepareLine(inverted, W, H, hw.padBox(boxes[0], W, H));
+  ok('handwriting line shape: light-on-dark gives the same line', !!flipped && flipped.width === line.width && flipped.data.every((v, i) => Math.abs(v - line.data[i]) < 1e-6));
+  ok('handwriting line shape: a line with no contrast is skipped', hw.prepareLine(new Uint8Array(W * H).fill(200).map((v, i) => v + (i % 7)), W, H, { x0: 0, y0: 0, x1: 100, y1: 50 }) === null);
+
+  // CTC with the model's 96 classes: frames "A A blank B blank B blank" read "ABB" (class = character code - 31).
+  const C = 96, frames = [34, 34, 0, 35, 0, 35, 0];
+  const lp = new Float32Array(frames.length * C).fill(Math.log(1e-4));
+  frames.forEach((c, t) => { lp[t * C + c] = Math.log(0.9); });
+  const read = hw.ctcDecode(lp, frames.length, C);
+  ok('handwriting reader: repeats merge, blanks split, ASCII from the space up', read.text === 'ABB' && read.confidence === 90, JSON.stringify(read));
+  ok('handwriting reader: an all-blank line reads as nothing', hw.ctcDecode(new Float32Array(4 * C).map((_, i) => (i % C === 0 ? 0 : -9)), 4, C).text === '');
+  ok('handwriting reader: lines without a letter or digit, or a single character, are not shown', !hw.isReadableLine('I') && !hw.isReadableLine('-.') && hw.isReadableLine('Zoe') && hw.isReadableLine('67'));
+
+  // The model is pinned in the worker, and the worker locks its network before it loads the engine.
+  const workerCode = fs.readFileSync(`${R}/modules/mod04-ocr/handwritingWorker.js`, 'utf8');
+  const model = fs.readFileSync(`${R}/vendor/accuscan/model.onnx`);
+  ok('handwriting model pin: the worker pins the bundled model\'s sha256', (workerCode.match(/MODEL_SHA256 = '([0-9a-f]{64})'/) || [])[1] === nodeCrypto.createHash('sha256').update(model).digest('hex'));
+  ok('handwriting worker: the network lock comes before the engine is imported, and only same-origin files load',
+    workerCode.indexOf('self.fetch = function') > 0 && workerCode.indexOf('self.fetch = function') < workerCode.indexOf('await import(') && /isSameOrigin\(vendor\(''\)\)/.test(workerCode) && workerCode.includes("numThreads = 1"));
+  ok('handwriting files: model, engine and their licences are bundled', ['accuscan/model.onnx', 'accuscan/LICENSE', 'onnxruntime/ort.wasm.min.mjs', 'onnxruntime/ort-wasm-simd-threaded.mjs', 'onnxruntime/ort-wasm-simd-threaded.wasm', 'onnxruntime/LICENSE', 'onnxruntime/ThirdPartyNotices.txt'].every(f => fs.existsSync(`${R}/vendor/${f}`)));
+  const vendorScript = fs.readFileSync(new URL('../scripts/vendor.mjs', import.meta.url), 'utf8');
+  const viteConfig = fs.readFileSync(new URL('../vite.config.mjs', import.meta.url), 'utf8');
+  ok('handwriting files: npm run vendor keeps the AccuScan folder, and the build copies the worker and its helpers', /const KEEP = \['accuscan'\]/.test(vendorScript) && viteConfig.includes("['handwritingWorker.js', 'handwritingLines.js']"));
+
+  // The handwriting reader's lines as a scan result: every line to check, no icons, and it says which reader read it.
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const result = ocr.handwritingResult({ lines: [{ text: 'call Juniper', confidence: 80 }, { text: '555 0119', confidence: 60 }], boxes: [] });
+  ok('handwriting result: every line marked to check, confidence averaged, reader named', result.lowConfidence === true && result.reader === 'handwriting' && result.confidence === 70
+    && result.text === 'call Juniper\n555 0119' && result.lines.every(l => l.lowConfidence === true && l.icon === null && Array.isArray(l.alts)), JSON.stringify(result));
+}
+
+// Handwriting on real paper (raven575's phone tests, 2026-12-04; fix plan yes 2026-12-05 01:48 UTC): ruled and margin
+// lines come out before the lines of writing are found, the page is found inside a dark frame, lines whose tails touch
+// are cut apart, and a weak reading is tried turned a quarter.
+{
+  const hw = await import(`${R}/modules/mod04-ocr/handwritingLines.js`);
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const W = 800, H = 400;
+  const blank = (v = 235) => new Uint8Array(W * H).fill(v);
+  const fill = (pic, x0, y0, x1, y1, v = 20) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) pic[y * W + x] = v; };
+  const word = (pic, x0, x1, y0, y1) => { for (let x = x0; x < x1; x += 20) fill(pic, x, y0, x + 12, y1); };
+
+  // A legal pad: ruled lines every 60 px, tilted (1 px down every 120 px across), 2 px thick and dark enough to count as ink,
+  // a margin line down the page, and three lines of writing sitting on the ruled lines.
+  const pad = blank();
+  for (let r = 40; r < H; r += 60) for (let x = 0; x < W; x++) { const y = r + Math.floor(x / 120); if (y + 1 < H) { pad[y * W + x] = 90; pad[(y + 1) * W + x] = 90; } }
+  fill(pad, 100, 0, 102, H, 80);
+  word(pad, 130, 520, 72, 98); word(pad, 130, 420, 132, 158); word(pad, 130, 640, 192, 218);
+  const padLines = hw.findHandwritingLines(pad, W, H);
+  ok('lined paper: the ruled and margin lines are taken out and the three written lines found', padLines.length === 3
+    && padLines.every(b => b.x0 >= 120 && b.x1 <= 660 && b.y1 - b.y0 < 40), JSON.stringify(padLines));
+  const cleaned = hw.cleanPage(pad, W, H);
+  ok('lined paper: a ruled line between words is painted over with the paper, and the margin line is not ink', cleaned.gray[(160 + Math.floor(700 / 120)) * W + 700] > 200 && cleaned.ink[300 * W + 101] === 0,
+    `${cleaned.gray[(160 + Math.floor(700 / 120)) * W + 700]} ${cleaned.ink[300 * W + 101]}`);
+  const runs = hw.findRuledLines(hw.localInk(pad, W, H, hw.localMean(pad, W, H, 27)), W, H, { x0: 0, y0: 0, x1: W, y1: H });
+  ok('lined paper: a tilted ruled line is followed all the way across, the writing is not', runs[(40 + 6) * W + 790] === 1 && runs[85 * W + 135] === 0);
+
+  // A note photographed on a dark desk (or an iPad's frame): the page is found, and two lines of writing on it.
+  const desk = blank(30);
+  fill(desk, 150, 60, 650, 360, 235);
+  word(desk, 200, 560, 120, 150); word(desk, 200, 480, 200, 230);
+  const deskPage = hw.findPage(desk, W, H);
+  ok('dark frame: the page is found inside it', deskPage.found === true && Math.abs(deskPage.x0 - 150) <= 8 && Math.abs(deskPage.x1 - 650) <= 8 && Math.abs(deskPage.y0 - 60) <= 8, JSON.stringify(deskPage));
+  const deskLines = hw.findHandwritingLines(desk, W, H);
+  ok('dark frame: the two lines of writing are found, not the frame', deskLines.length === 2 && deskLines.every(b => b.x0 >= 190 && b.x1 <= 570), JSON.stringify(deskLines));
+
+  // Ink touching the page's edge (a corner of the frame inside a tilted page's box) is dropped; writing inside stays.
+  // A page lying inside the photo, 20 px in, with a corner of the frame in its box; and a page filling the photo, where
+  // writing that runs off the photo's edge stays.
+  const edge = new Uint8Array(W * H);
+  for (let y = 300; y < 380; y++) for (let x = 20; x < 400 - y; x++) edge[y * W + x] = 1;
+  for (let y = 300; y < 340; y++) edge[y * W + 700] = 1;
+  for (let x = 300; x < 340; x++) edge[150 * W + x] = 1;
+  const runOff = Uint8Array.from(edge);
+  hw.dropEdgeInk(edge, W, { x0: 20, y0: 20, x1: W - 20, y1: H - 20 });
+  ok('page edge: ink touching an edge of the page inside the photo is dropped, writing inside the page is kept', edge[379 * W + 20] === 0 && edge[320 * W + 50] === 0 && edge[150 * W + 320] === 1 && edge[320 * W + 700] === 1);
+  hw.dropEdgeInk(runOff, W, { x0: 20, y0: 0, x1: W, y1: H });
+  ok('page edge: a page edge at the photo\'s own edge is skipped (writing may run off it)', runOff[379 * W + 20] === 0 && runOff[150 * W + 320] === 1 && runOff[320 * W + 700] === 1);
+
+  // Two lines whose tails touch make one band that is cut apart at its faintest row; one tall line is not cut.
+  const tails = blank();
+  word(tails, 100, 600, 60, 100); word(tails, 100, 600, 108, 148); word(tails, 100, 600, 200, 240);
+  for (let x = 110; x < 600; x += 80) fill(tails, x, 100, x + 3, 108);
+  const tailLines = hw.findHandwritingLines(tails, W, H);
+  ok('touching lines: two lines joined by their tails are cut apart', tailLines.length === 3 && tailLines[0].y1 <= 104 && tailLines[1].y0 >= 100, JSON.stringify(tailLines));
+  const tall = blank();
+  word(tall, 100, 600, 60, 100); word(tall, 100, 600, 160, 216);
+  const tallLines = hw.findHandwritingLines(tall, W, H);
+  ok('touching lines: a taller line with no gap in it stays one line', tallLines.length === 2 && tallLines[1].y0 === 160 && tallLines[1].y1 === 216, JSON.stringify(tallLines));
+
+  // Quarter turns: a weak handwriting reading (nothing, one line, or unsure) is tried turned; a strong one is kept.
+  const strong = { lines: [{ text: 'Juniper Vale', confidence: 92 }, { text: '555 0119', confidence: 95 }], boxes: [] };
+  const unsure = { lines: [{ text: 'pe Ei', confidence: 40 }, { text: 'iatens', confidence: 45 }], boxes: [] };
+  ok('handwriting turns: the score counts letters and digits, weighted by sureness', Math.abs(ocr.handwritingScore(strong) - (11 * 0.92 + 7 * 0.95)) < 1e-9 && ocr.handwritingScore(null) === 0);
+  ok('handwriting turns: tried for nothing read, one line or an unsure reading, not for a strong one',
+    ocr.shouldTryHandwritingTurns(null) && ocr.shouldTryHandwritingTurns({ lines: [strong.lines[0]], boxes: [] }) && ocr.shouldTryHandwritingTurns(unsure) && !ocr.shouldTryHandwritingTurns(strong));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
