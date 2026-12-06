@@ -199,7 +199,7 @@ jobs:
           echo "tag=$(node -p "require('./package.json').version")-${P}${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload installers
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node.js 24)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0 (Node.js 24)
         with:
           name: vCGE-${{ steps.names.outputs.tag }}
           path: src-tauri/target/release/bundle/
@@ -298,7 +298,7 @@ jobs:
           if grep -q 'android.permission.INTERNET' "$RUNNER_TEMP/aab-manifest.pb"; then echo "bundle asks for INTERNET"; exit 1; fi
 
       - name: Upload sideload APK (unsigned)
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node.js 24)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0 (Node.js 24)
         with:
           name: vcge-sideload-unsigned
           path: sideload/
@@ -306,7 +306,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Play bundle (unsigned)
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node.js 24)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0 (Node.js 24)
         with:
           name: vcge-play-unsigned
           path: ${{ env.AAB }}
@@ -336,7 +336,7 @@ jobs:
         run: tail -100 "$RUNNER_TEMP/emulator.log" || true
 
       - name: Upload APK
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node.js 24)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0 (Node.js 24)
         with:
           name: vCGE-${{ env.APK_TAG }}
           path: apk/
@@ -345,7 +345,7 @@ jobs:
 
       - name: Upload Android screenshots
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node.js 24)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0 (Node.js 24)
         with:
           name: vcge-android-screens
           path: android-smoke/
@@ -396,13 +396,13 @@ jobs:
             --ks-pass env:PLAY_UPLOAD_KEYSTORE_PASSWORD --key-pass env:PLAY_UPLOAD_KEYSTORE_PASSWORD \
             --out "sideload/$(basename sideload-unsigned/*.apk)" sideload-unsigned/*.apk
           "$BT/apksigner" verify sideload/*.apk
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node.js 24)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0 (Node.js 24)
         with:
           name: vCGE-play-A${{ github.run_number }}
           path: aab/
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node.js 24)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v6.0.0 (Node.js 24)
         with:
           name: vCGE-sideload-S${{ github.run_number }}
           path: sideload/
