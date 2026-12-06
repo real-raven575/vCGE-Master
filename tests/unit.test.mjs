@@ -584,7 +584,9 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
 // OCR for the Monday testers (raven575's ask, 2026-11-21): faint lines and mapping slips from the lab's card bench. Fictional people.
 {
   const fl = await import(`${R}/modules/mod04-ocr/faintLines.js`);
-  const { ContactFormMapper, repairCapitalIT, repairWww } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const { ContactFormMapper, repairCapitalIT, repairWww, escapeRegExp } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  ok('escapeRegExp: every pattern character is taken literally, not only dots', ['a.b', 'St. (Main) [x]', 'a+b*c?^$|{2}\\'].every(t => new RegExp(`^${escapeRegExp(t)}$`).test(t))
+    && !new RegExp(`^${escapeRegExp('a.c')}$`).test('abc') && !new RegExp(escapeRegExp('(a|b)')).test('a'));
   // A 400 x 200 card at paper 230: a dark line read at y 40-60, a pale line (200) at y 100-120 nobody read, a dark
   // blade of grass from top to bottom at x 5-8, and a dark band (a coloured stripe) at y 160-200.
   const W = 400, H = 200, gray = new Uint8Array(W * H).fill(230);
@@ -2142,7 +2144,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     && deck.pickCard(names, centres, 300, 1400) === 'b' && deck.pickCard(names, centres, 2050, 2100) === 'c' && deck.pickCard(names, centres, 40.5, 0) === 'b');
   ok('deck: a scroll that ends on a card\'s centre (a card scrolled into view) keeps that card', deck.pickCard(names, centres, 2100, 700) === 'd' && deck.pickCard(names, centres, 1, 1400) === 'a');
   // Layers: the tour sits over the sheets but under the padlock, the lock screen and every pop-up
-  const z = (file, sel) => Number(new RegExp(sel.replace(/[.]/g, '\\.') + '\\s*\\{[^}]*z-index:\\s*(\\d+)').exec(fs.readFileSync(`${R}/modules/${file}`, 'utf8'))[1]);
+  const z = (file, sel) => Number(new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{[^}]*z-index:\\s*(\\d+)').exec(fs.readFileSync(`${R}/modules/${file}`, 'utf8'))[1]);
   const tourZ = z('mod01-shell/welcome.css', '.vcge-welcome'), sheetZ = z('mod01-shell/deck.css', '.vcge-sheet'), padlockZ = z('mod02-vault/vault.css', '.vault-handoff'), wipeZ = z('mod02-vault/vault.css', '.wipe-dialog');
   const indexHtml = fs.readFileSync(`${R}/../index.html`, 'utf8');
   const vaultCss = fs.readFileSync(`${R}/modules/mod02-vault/vault.css`, 'utf8');

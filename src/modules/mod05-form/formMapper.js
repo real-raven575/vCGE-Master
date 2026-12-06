@@ -603,10 +603,14 @@ const PO_BOX = /^(?:p\.?\s?o\.?\s?box|post office box)\s*\d+/i;
 // US states and Canadian provinces come from the shared region lists (share/contactOptions.js).
 const US_STATES = Object.fromEntries(REGIONS['United States'].regions.map(([code, name]) => [code, name.toLowerCase()]));
 const STATE_BY_NAME = Object.fromEntries(Object.entries(US_STATES).map(([code, name]) => [name, code]));
-const STATE_NAMES_RE = Object.values(US_STATES).sort((a, b) => b.length - a.length).map(n => n.replace(/\./g, '\\.')).join('|');
+/** Text made safe to sit inside a RegExp: every pattern character (not only dots) is escaped. */
+export function escapeRegExp(text) {
+    return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+const STATE_NAMES_RE = Object.values(US_STATES).sort((a, b) => b.length - a.length).map(escapeRegExp).join('|');
 const CA_PROVINCES = Object.fromEntries(REGIONS['Canada'].regions.map(([code, name]) => [code, name.toLowerCase()]));
 const PROVINCE_BY_NAME = Object.fromEntries(Object.entries(CA_PROVINCES).map(([code, name]) => [name, code]));
-const PROVINCE_NAMES_RE = Object.values(CA_PROVINCES).sort((a, b) => b.length - a.length).join('|');
+const PROVINCE_NAMES_RE = Object.values(CA_PROVINCES).sort((a, b) => b.length - a.length).map(escapeRegExp).join('|');
 // Personal mail providers: their domain says nothing about the company.
 const FREE_MAIL = /^(?:gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|aol|icloud|me|mac|protonmail|proton|gmx|mail|comcast|att|sbcglobal|verizon|charter|cox|zoho|yandex)$/i;
 

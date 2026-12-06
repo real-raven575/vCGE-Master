@@ -108,10 +108,12 @@ for (const [from, to] of FILES) {
     console.log(`${(fs.statSync(dest).size / 1024).toFixed(0).padStart(6)} KB  src/vendor/${to}`);
 }
 
+/** Drops every <!-- ... --> comment, repeating until none is left (one pass can join halves into a new one). */
+const stripComments = (s) => { let prev; do { prev = s; s = s.replace(/<!--[\s\S]*?-->/g, ''); } while (s !== prev); return s; };
 // One JSON file of icon SVGs (license comments stripped; the licences are copied next to it).
 const templates = {};
 for (const [cls, files] of Object.entries(ICON_TEMPLATES)) {
-    templates[cls] = files.map(f => fs.readFileSync(path.join(NM, f), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim());
+    templates[cls] = files.map(f => stripComments(fs.readFileSync(path.join(NM, f), 'utf8')).replace(/\s+/g, ' ').trim());
 }
 const iconsOut = path.join(OUT, 'icons');
 fs.mkdirSync(iconsOut, { recursive: true });
