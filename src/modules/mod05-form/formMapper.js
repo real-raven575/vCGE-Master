@@ -15,6 +15,7 @@
 import { NAME_PREFIXES, NAME_SUFFIXES, REGIONS, DEFAULT_COUNTRY, SOCIAL_HOSTS, splitStreetUnit, websiteTypeFor, socialProfileUrl } from '../../share/contactOptions.js';
 import { wordSwaps, guessesFor } from '../mod04-ocr/guesses.js';
 import { fixTown } from './zipTowns.js';
+import { isCommonFirstName } from './firstNames.js';
 
 export class ContactFormMapper {
     constructor() {
@@ -70,14 +71,28 @@ export class ContactFormMapper {
             .map(l => {
                 const read = applySecondGuesses(String(l.text || ''), l.alts);
                 // (the words the reader nearly read otherwise, for the review's guess buttons: MOD04 guesses.js)
-                return { text: read.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim(), icon: l.icon || null, unsure: Array.isArray(l.unsure) && l.unsure.length > 0, low: l.lowConfidence === true, swaps: wordSwaps(read, l.alts) };
+                return { text: read.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim(), icon: l.icon || null, unsure: Array.isArray(l.unsure) && l.unsure.length > 0, low: l.lowConfidence === true, swaps: wordSwaps(read, l.alts), size: typeof l.size === 'number' ? l.size : null };
             })
             .filter(l => l.text.length > 0)
-            .map(({ text, icon, unsure, low, swaps }) => {
+            .map(({ text, icon, unsure, low, swaps, size }) => {
                 const parsed = splitLabel(text);
-                return { text, icon, unsure, low, swaps, ...parsed, label: parsed.label || ICON_LABEL[icon] || null, role: null };
+                return { text, icon, unsure, low, swaps, size, ...parsed, label: parsed.label || ICON_LABEL[icon] || null, role: null };
             });
         const free = (line) => line.role === null;
+
+        // Label words printed on a line of their own ("MAIN", "MOBILE", "EMAIL" over or beside the details: raven575's
+        // Play 695 run, 2026-11-24, MAIN phone came out as Fax). The reader often reads the label column apart from the
+        // values, so the phone labels go, in card order, to the phone lines that have no written label of their own,
+        // and win over an icon. The label lines themselves are dropped.
+        const loneLabels = lines.filter(l => LONE_LABEL.test(l.text));
+        if (loneLabels.length) {
+            const phoneLabels = loneLabels.map(l => loneLabelKind(l.text)).filter(k => PHONE_ROLE[k]);
+            lines.forEach(l => {
+                if (LONE_LABEL.test(l.text) || splitLabel(l.text).label || !findPhones(l.text).length) return;
+                if (phoneLabels.length) l.label = phoneLabels.shift();
+            });
+            loneLabels.forEach(l => { l.role = 'ignore'; l.lone = true; });
+        }
 
         // Emails (labels E/Email, or anything with an @ or an OCR look-alike of it); the first one feeds the name check
         let email = '';
@@ -99,6 +114,20 @@ export class ContactFormMapper {
             // A handle on its own line ("@studiocraft"), no logo beside it, is still the card's social profile.
             else if (BARE_HANDLE.test(line.text)) line.role = 'website';
         }
+        // No email, but a "web address" that is the card's web address with a user name stuck on: its @ was read as a letter.
+        if (!email) {
+            const hosts = lines.filter(l => l.role === 'website').map(l => findWebsite(l.body, false).replace(/^www\./i, '').split('/')[0]).filter(Boolean);
+            for (const line of lines) {
+                if (line.role !== 'website') continue;
+                const token = findWebsite(line.body, false);
+                const ask = hosts.map(h => token !== h && runOnEmailAsk(token, h)).find(Boolean);
+                if (!ask) continue;
+                Object.assign(line, { role: 'email', text: ask.email, body: ask.email, label: null, atAsk: ask });
+                email = ask.email;
+                if (website === token) website = hosts.find(h => h !== token) || '';
+                break;
+            }
+        }
 
         // Phones: one labelled number gets its type as the role (shown in the review picker); unlabelled numbers and
         // lines with several numbers stay 'phone' and buildFields sorts them (work first, then mobile).
@@ -108,6 +137,15 @@ export class ContactFormMapper {
             if (!phones.length) return;
             const kind = phones.length === 1 ? phones[0].label || line.label : null;
             line.role = PHONE_ROLE[kind] || 'phone';
+        });
+        // A phone number with a digit too few or too many ("616-555-014") is kept as a phone and asked about, not lost
+        // to Ignore: written after a phone label, or in the 3-3-n shape of one (Team 9to5's phone checker, HQ-0427).
+        lines.forEach(line => {
+            if (!free(line)) return;
+            const ask = phoneDigitCountAsk(line.body, !!PHONE_ROLE[line.label]);
+            if (!ask) return;
+            line.role = PHONE_ROLE[line.label] || 'phoneWork';
+            line.check = ask;
         });
 
         // Address: City, ST ZIP (comma optional, state as code or full name, OCR slips repaired); street above it
@@ -161,6 +199,11 @@ export class ContactFormMapper {
             if (trimmed && (titleLike(line.text) || COMPANY_SUFFIX.test(line.text))) score -= 3;
             // Words dropped as debris make the line a weaker name; a trailing mark alone ("Jane Doe;") does not.
             if (trimmed && trimmed.split(' ').length < line.text.split(' ').length) score -= 0.5;
+            // How big it is printed (HQ-0427, the Herd's ideas for Glyph): a name is usually set larger than the lines
+            // around it. A clue, never a rule: the email username (+3) and the title and company words still decide.
+            score += nameSizeBonus(line.size);
+            // A common first name in front is one clue more (firstNames.js, HQ-0427); smaller than the email match.
+            if (words.length > 1 && isCommonFirstName(words[0])) score += FIRST_NAME_BONUS;
             candidates.push({ line, index, score, trimmed, ofDomain: !!domain && domainMatches(line.text, domain) });
         });
         // A name-shaped line that spells the web or email domain ("Brightpath Tech", brightpathtech.com) is the company
@@ -249,9 +292,12 @@ export class ContactFormMapper {
         if (place.line && place.country === DEFAULT_COUNTRY && !zipFitsState(place.zip, state)) {
             place.line.check = `${place.zip} is not a ${REGION_NAME[state] || state} ZIP code. Please check it.`;
         }
-        // A reading the reader was unsure of as a whole (MOD04 `lowConfidence`) has every line checked, phone numbers too.
+        // A reading the reader was unsure of as a whole (MOD04 `lowConfidence`) has its lines checked, phone numbers too,
+        // except a line the reader was sure of whose shape proves it (a whole phone number, an email or web address with a
+        // known ending, a City/State/ZIP that fits): raven575's Play 695 run, 2026-11-24, "the things that it got right,
+        // it wasn't sure that it got right", with nearly every line flagged.
         lines.forEach(l => {
-            if (!l.check && l.low) l.check = LOW_CONFIDENCE_NOTE;
+            if (!l.check && l.low && !(provenByShape(l) && !l.unsure)) l.check = LOW_CONFIDENCE_NOTE;
             if (!l.check && l.unsure && l.role && !PHONE_ROLES.has(l.role) && l.role !== 'phone') l.check = 'The reader was not sure of some letters here. Please check them.';
         });
 
@@ -263,11 +309,19 @@ export class ContactFormMapper {
         return lines.map(line => {
             const read = line.role === 'email' ? matchEmailToWebsite(reviewText(line), site, true) : reviewText(line);
             const text = IT_ROLES.has(line.role) ? repairCapitalIT(read) : read;
-            const guesses = line.check && line.unsure ? guessesFor(text, line.swaps) : [];
+            // The card checks itself (raven575, 2026-11-23): a letter that reads better as an i, or an email domain that
+            // differs from the web address, is asked about, with the other spelling as a one-tap guess. "Looks right" keeps it.
+            const ask = line.atAsk || line.check ? line.atAsk || null : line.role === 'email' || line.role === 'website' ? (lookalikeAsk(text) || commonDomainAsk(text) || (line.role === 'email' && domainMismatchAsk(text, site)))
+                : line.role === 'organization' ? companyMismatchAsk(text, site, (lines.find(l => l.role === 'email') || {}).text) : null;
+            if (ask) line.check = ask.check;
+            const read2 = ask ? ask.guesses : line.check && line.unsure ? guessesFor(text, line.swaps) : [];
+            // An unsure name line also offers the name its email spells ("jane.doe@" is "Jane Doe"; History, HQ-0427).
+            const fromMail = line.role === 'name' && (line.unsure || line.low) ? nameFromEmail(text, (lines.find(l => l.role === 'email') || {}).text) : null;
+            const guesses = fromMail ? [fromMail, ...read2.filter(g => g !== fromMail)].slice(0, 3) : read2;
             return { text, role: line.role || 'ignore', icon: line.icon, ...(line.check ? { check: line.check } : {}), ...(guesses.length ? { guesses } : {}) };
         // Scraps left on Ignore (3 letters or digits at most: "ne", "J y", "oF", "3") are wood grain, a logo's edge or
         // a split the joins above did not take; they are not listed (build 562 phone run: about 15 of them on a wood table).
-        }).filter(l => l.role !== 'ignore' || !isScrap(l.text));
+        }).filter((l, i) => l.role !== 'ignore' || !(isScrap(l.text) || lines[i].lone));
     }
 
     /**
@@ -387,6 +441,9 @@ export class ContactFormMapper {
         if (!digits) return rawNumber;
 
         if (formatType === 'US') {
+            // Not a US or Canadian number, so never given a +1: a two-digit area code in brackets ("(11) 98765-4321",
+            // Brazil) or the 2-4-4 grouping ("55 1234 5678", Mexico). It stays as written (languages plan, 2026-12-01).
+            if (/^\s*\(\d{2}\)/.test(rawNumber) || /^\s*\d{2}[\s.\-]\d{4}[\s.\-]\d{4}\s*$/.test(rawNumber)) return rawNumber.trim();
             // An extension ("x12", "ext. 12") stays as written after the number.
             const ext = (rawNumber.match(/\s*(?:x|ext\.?|#)\s*\d{1,6}\s*$/i) || [''])[0];
             if (ext) digits = rawNumber.slice(0, rawNumber.length - ext.length).replace(/\D/g, '');
@@ -436,7 +493,15 @@ const TITLE_TERMS = [
     'representative', 'rep', 'agent', 'broker', 'realtor', 'attorney', 'lawyer', 'counsel', 'paralegal', 'accountant', 'cpa', 'auditor',
     'physician', 'doctor', 'dr\\.?', 'nurse', 'rn', 'dds', 'dentist', 'pharmacist', 'therapist', 'professor', 'teacher', 'instructor',
     'sales', 'marketing', 'account executive', 'recruiter', 'editor', 'writer', 'producer', 'photographer', 'artist', 'chef', 'pastor',
-    'intern', 'assistant', 'clerk', 'estimator', 'inspector', 'foreman', 'contractor', 'electrician', 'plumber', 'mechanic'
+    'intern', 'assistant', 'clerk', 'estimator', 'inspector', 'foreman', 'contractor', 'electrician', 'plumber', 'mechanic',
+    // Spanish (languages plan step 3, raven575 2026-12-01)
+    'directora', 'gerente', 'president[ae]', 'fundador(?:a)?', 'cofundador(?:a)?', 'soci[oa]', 'propietari[oa]', 'due[ñn][oa]',
+    'abogad[oa]', 'contador(?:a)?', 'ingenier[oa]', 'arquitect[oa]', 'dise[ñn]ador(?:a)?', 'asesor(?:a)?', 'consultor(?:a)?',
+    'ejecutiv[oa]', 'coordinador(?:a)?', 'administrador(?:a)?', 'jef[ea]', 'analista', 'representante', 'vendedor(?:a)?',
+    'licenciad[oa]', 'doctora', 'm[ée]dic[oa]', 'comercial', 'ventas',
+    // Portuguese (languages plan step 5)
+    'diretor(?:a)?', 'gerente', 's[óo]ci[oa]', 'propriet[áa]ri[oa]', 'advogad[oa]', 'engenheir[oa]', 'arquitet[oa]', 'coordenador(?:a)?',
+    'assessor(?:a)?', 'vendas', 'm[ée]dic[oa]'
 ];
 const TITLE_WORDS = new RegExp('\\b(?:' + TITLE_TERMS.join('|') + ')\\b', 'i');
 const TITLE_WORDS_ALL = new RegExp(TITLE_WORDS.source, 'gi');
@@ -457,6 +522,7 @@ const titleLike = (text) => TITLE_WORDS.test(text) || TITLE_WORDS.test(fixTitleS
  * - a ZIP code split after the state ("Portage, MI 490" + "24" -> "Portage, MI 49024"), when the two parts make 5 digits;
  * - a street cut inside a word ("1200 Maplebrid" + "ge Road, Suite 405" -> "1200 Maplebridge Road, Suite 405"): a
  *   number and words ending in a small letter, then a line that starts with a few small letters and has a street word.
+ * - a town cut from its state and ZIP ("Springfield," + "IL 62701" -> "Springfield, IL 62701").
  * The second part's second guesses move with it; an icon seen beside a second part is dropped (it sat mid-line).
  */
 function rejoinSplitLines(raw) {
@@ -470,10 +536,15 @@ function rejoinSplitLines(raw) {
             const zipSplit = zip && /^\d{1,4}$/.test(after) && zip[1].length + after.length === 5;
             const streetSplit = /^(?:[A-Z] )?\d{1,6} [A-Za-z][A-Za-z .'-]*[a-z]$/.test(before) && !STREET_WORDS.test(before)
                 && /^[a-z]{1,4} \S/.test(after) && STREET_WORDS.test(after);
-            if (zipSplit || streetSplit) {
-                const shift = before.length - (text.length - text.trimStart().length);
+            // A town ending in a comma, then the state and ZIP on a line of their own ("Springfield," + "IL 62701": font
+            // bench 2026-11-24, two typewriter fonts).
+            const citySplit = /^[A-Za-z][A-Za-z .'-]{1,30},$/.test(before) && /^[A-Za-z]{2}\.?,?\s*[\dOo]{5}(?:-\d{4})?$/.test(after)
+                && !!findCityStateZip(`${before} ${after}`);
+            if (zipSplit || streetSplit || citySplit) {
+                const join = citySplit ? ' ' : '';
+                const shift = before.length + join.length - (text.length - text.trimStart().length);
                 out[out.length - 1] = {
-                    ...prev, text: before + after,
+                    ...prev, text: before + join + after,
                     alts: [...(prev.alts || []), ...(line.alts || []).map(a => ({ ...a, at: a.at + shift }))],
                     unsure: [...(Array.isArray(prev.unsure) ? prev.unsure : []), ...(Array.isArray(line.unsure) ? line.unsure : [])],
                     ...(prev.lowConfidence || line.lowConfidence ? { lowConfidence: true } : {})
@@ -487,6 +558,18 @@ function rejoinSplitLines(raw) {
 }
 
 /** 3 letters or digits at most: too little to be any field (see the end of classifyLines). */
+/** How much a common first name in front adds to a name line's score (the email username adds 3). */
+export const FIRST_NAME_BONUS = 0.5;
+
+/** A name candidate's bonus for its printed size (MOD04 lineSize: its height over a usual line's): +0.75 when set at
+ * least 1.25 times as tall, -0.25 when at most 0.8 times, else 0 (also when the size is unknown). */
+export function nameSizeBonus(size) {
+    if (typeof size !== 'number') return 0;
+    if (size >= 1.25) return 0.75;
+    if (size <= 0.8) return -0.25;
+    return 0;
+}
+
 function isScrap(text) {
     return (String(text || '').match(/[A-Za-z0-9]/g) || []).length <= 3;
 }
@@ -514,7 +597,7 @@ const SLOGAN_START = new RegExp(`^(?:${YOUR_SLIP}|our|we|where|making|helping|se
 export function repairYour(text) {
     return text.replace(new RegExp(`^(["']?)${YOUR_SLIP}\\b`, 'i'), (m, q) => `${q}${/^["']?[a-z]/.test(m) ? 'your' : 'Your'}`);
 }   // "The ..." can be a company name
-const STREET_WORDS = /\b(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|ct|court|way|pl|place|pkwy|parkway|hwy|highway|cir|circle|ter|terrace|trl|trail|sq|square|pike|row|loop|plaza|ste|suite|unit|floor|fl|bldg|building)\b\.?/i;
+const STREET_WORDS = /\b(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|ln|lane|ct|court|way|pl|place|pkwy|parkway|hwy|highway|cir|circle|ter|terrace|trl|trail|sq|square|pike|row|loop|plaza|ste|suite|unit|floor|fl|bldg|building|calle|avenida|avda|av|paseo|carrera|cra|colonia|piso|oficina|bulevar|calzada|blvr|rua|travessa|alameda|pra[çc]a|rodovia|estrada|andar|sala|conjunto)\b\.?/i;
 const PO_BOX = /^(?:p\.?\s?o\.?\s?box|post office box)\s*\d+/i;
 
 // US states and Canadian provinces come from the shared region lists (share/contactOptions.js).
@@ -531,6 +614,43 @@ const FREE_MAIL = /^(?:gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|aol
 const ICON_LABEL = { phone: 'work', mobile: 'mobile', fax: 'fax', home: 'home', email: 'email', web: 'web' };
 // Review-picker role for a phone line whose type is known.
 const PHONE_ROLE = { work: 'phoneWork', mobile: 'phoneMobile', home: 'phoneHome', fax: 'phoneFax' };
+
+/**
+ * The ask for a phone number with the wrong count of digits, or null. `labelled` is true after a phone label (Tel, Cell,
+ * a phone icon...), when any run of 7 to 13 digits counts; without one only the 3-3-n shape of a phone number does, so
+ * a ZIP+4 or a street number is never asked about. US and Canada numbers have 10 digits, or 11 starting with 1.
+ */
+export function phoneDigitCountAsk(body, labelled) {
+    const t = String(body || '').trim();
+    if (findPhones(t).length || /[A-Za-z]{2}/.test(t.replace(/\b(?:x|ext)\b/gi, ''))) return null;
+    const shaped = labelled ? /^\+?[\d\s().\-]{7,}$/.test(t) : /^\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{2,6}$/.test(t);
+    const digits = t.replace(/\D/g, '').length;
+    if (!shaped || digits < 7 || digits > 13) return null;
+    return `This phone number has ${digits} digits; a US number has 10. Please check it.`;
+}
+
+/** A line whose own shape shows it was read right: one whole phone number, an email or web address, or a fitting City/State/ZIP. */
+function provenByShape(line) {
+    const body = line.body || line.text;
+    if (PHONE_ROLES.has(line.role) || line.role === 'phone') {
+        // one number and no other digits on the line (a stray digit is a slip somewhere in it)
+        return findPhones(body).length === 1 && body.replace(/\D/g, '').length <= 11;
+    }
+    if (line.role === 'email') return !!findEmail(body);
+    if (line.role === 'website') return !!findWebsite(body, false);
+    if (line.role === 'cityStateZip') { const a = findAddressLine(line.text); return !!(a && a.country === DEFAULT_COUNTRY && zipFitsState(a.zip, a.state)); }
+    return false;
+}
+
+// A label word alone on its line ("MAIN", "Mobile:", "E-mail") and the label it stands for (see classifyLines).
+// Spanish label words too (languages plan step 3, raven575 2026-12-01): Tel./Teléfono, Cel./Celular/Móvil, Oficina,
+// Fijo, Directo, Casa/Particular, Correo, Sitio web/Página web. Harmless on English cards, where they never appear.
+const LONE_LABEL = /^(?:main|office|work|direct|tel|telephone|phone|ph|mobile|mob|cell|cellular|fax|home|e-?mail|web|website|url|tel[eé]fono|telefone|cel|celular|m[oó]vil|whatsapp|oficina|fijo|fixo|directo|comercial|casa|particular|residencial|correo(?: electr[oó]nico)?|sitio(?: web)?|site|p[aá]gina(?: web)?)\s*[:.]?$/i;
+function loneLabelKind(text) {
+    const w = String(text).normalize('NFD').toLowerCase().replace(/[^a-z]/g, '');
+    return /^(?:mobile|mob|cell|cellular|cel|celular|movil|whatsapp)$/.test(w) ? 'mobile' : w === 'fax' ? 'fax' : /^(?:home|casa|particular|residencial)$/.test(w) ? 'home'
+        : /^(?:e?mail|correo|correoelectronico)$/.test(w) ? 'email' : /^(?:web|website|url|sitio|sitioweb|site|pagina|paginaweb)$/.test(w) ? 'web' : 'work';
+}
 
 /** OCR reads the I (or l) inside an address as "\" or "|": "BrightPath\T.com" -> "BrightPathIT.com". Only between letters or digits. */
 function repairAddressText(text) {
@@ -643,7 +763,8 @@ function fixTitleSpelling(text) {
     };
     return text.replace(/[A-Za-z]{4,}/g, (read) => {
         const lower = read.toLowerCase();
-        if (TITLE_SPELLING.has(lower) || TITLE_CORE.has(lower)) return read;
+        // A title word as written in another language is right as it is ("Diretor" is not a slip of "Director")
+        if (TITLE_SPELLING.has(lower) || TITLE_CORE.has(lower) || TITLE_WORDS.test(read)) return read;
         const words = lower.length === 4 ? [...TITLE_CORE].filter(word => word.length === 5) : [...TITLE_SPELLING];
         const found = words.filter(word => fits(lower, word));
         if (found.length !== 1) return read;
@@ -708,6 +829,106 @@ function matchEmailToWebsite(email, website, capitals = false) {
     return email.slice(0, at + 1) + siteHost;
 }
 
+/** The host of an email ("sam@peaklogicit.com") or web address ("www.peaklogicit.com/about"), and where it starts. */
+function hostOf(text) {
+    const t = String(text || '');
+    const at = t.lastIndexOf('@');
+    const m = at >= 0 ? { index: at + 1, host: t.slice(at + 1) } : (() => { const w = t.match(/^(?:https?:\/\/)?(?:www\.)?/i); return { index: w[0].length, host: t.slice(w[0].length).split('/')[0] }; })();
+    return m.host.includes('.') ? m : null;
+}
+
+const VOWEL = /[aeiouy]/i;
+
+// Mail services people print on cards, and web endings the reader gets wrong (HQ-0427, Team eMail and TEAM 9to5).
+const COMMON_MAIL = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'comcast.net', 'att.net', 'msn.com', 'live.com', 'protonmail.com', 'sbcglobal.net', 'verizon.net'];
+// Real services one letter from a common one ("mail.com" by gmail.com, "ymail.com" by yahoo's gmail look-alike): never asked about.
+const OTHER_MAIL = ['mail.com', 'ymail.com', 'gmx.com', 'me.com', 'mac.com', 'aim.com', 'live.ca', 'att.com', 'msn.cn'];
+const ENDING_SLIPS = { corn: 'com', con: 'com', cam: 'com', c0m: 'com', comn: 'com', ner: 'net', nel: 'net', ort: 'org', orq: 'org' };
+
+/** Letters apart: one letter added, dropped, changed or two swapped (0, 1, or 2 for further). */
+function oneSlip(a, b) {
+    if (a === b) return 0;
+    if (Math.abs(a.length - b.length) > 1) return 2;
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    const restA = a.slice(i + 1), restB = b.slice(i + 1);
+    if (a.length === b.length) return restA === restB || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)) ? 1 : 2;
+    return (a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1)) ? 1 : 2;
+}
+
+/**
+ * A mail service or web ending one letter off a common one ("gmai1.com", "yahooo.com", "example.corn") is asked about,
+ * never changed (HQ-0427: Team eMail's repair list). The guess is the common spelling; "Looks right" keeps it as read.
+ */
+export function commonDomainAsk(text) {
+    const found = hostOf(text);
+    if (!found) return null;
+    const host = found.host.toLowerCase(), dot = host.lastIndexOf('.');
+    const ending = host.slice(dot + 1);
+    const swap = (to) => text.slice(0, found.index) + to + text.slice(found.index + found.host.length);
+    if (ENDING_SLIPS[ending]) {
+        const fixed = host.slice(0, dot + 1) + ENDING_SLIPS[ending];
+        return { check: `Did you mean .${ENDING_SLIPS[ending]}? "${host}" ends in .${ending}, which is most often a misread .${ENDING_SLIPS[ending]}.`, guesses: [swap(fixed)] };
+    }
+    if (!String(text).includes('@') || COMMON_MAIL.includes(host) || OTHER_MAIL.includes(host)) return null;
+    const near = COMMON_MAIL.find(m => oneSlip(host, m) === 1 && host.length >= 7);
+    return near ? { check: `Did you mean ${near}? "${host}" is one letter off. If it is meant as read, tick Looks right.`, guesses: [swap(near)] } : null;
+}
+
+/**
+ * An l (or a 1) the reader may have taken from an i: "peaklogiclt.com" reads as words with "peaklogicit" (a tester
+ * invite bounced on one, raven575 2026-11-23). Asked, never changed: an l between two consonants, the one before it not
+ * r, w or l ("worldwide", "carlsberg" stay quiet), or a 1 between two letters. The question names the other spelling,
+ * which is the guess button; "Looks right" keeps the letters as read.
+ */
+export function lookalikeAsk(text) {
+    const found = hostOf(text);
+    if (!found) return null;
+    const name = found.host.slice(0, found.host.lastIndexOf('.'));
+    const consonant = (c) => /[a-z]/i.test(c || '') && !VOWEL.test(c);
+    for (let k = 1; k < name.length - 1; k++) {
+        const [before, c, after] = [name[k - 1], name[k], name[k + 1]];
+        const lIsI = c === 'l' && consonant(before) && consonant(after) && !/[rwl]/i.test(before) && !/^td/i.test(name.slice(k + 1));   // "ltd" is Limited
+        const oneIsLetter = c === '1' && /[a-z]/i.test(before) && /[a-z]/i.test(after);
+        if (!lIsI && !oneIsLetter) continue;
+        const at = found.index + k;
+        const spell = (ch) => text.slice(0, at) + ch + text.slice(at + 1);
+        const asI = spell(before === before.toUpperCase() && after === after.toUpperCase() ? 'I' : 'i');
+        const host = hostOf(asI).host;
+        const asL = spell('l');
+        return oneIsLetter
+            ? { check: `Is the 1 here a letter? "${host}" or "${hostOf(asL).host}" reads more like words. If it is meant as read, tick Looks right.`, guesses: [asI, asL] }
+            : { check: `Did you mean an i here? "${host}" reads more like words. If it is meant as read, tick Looks right.`, guesses: [asI] };
+    }
+    return null;
+}
+
+/**
+ * An email domain that is not the card's web address (after matchEmailToWebsite has fixed near misses) is asked about:
+ * one of the two may be misread. Personal mail (gmail and the like) is left alone. The guess is the email at the web
+ * address's domain.
+ */
+export function domainMismatchAsk(email, website) {
+    const mail = hostOf(email), site = hostOf(website);
+    if (!mail || !site || !String(email).includes('@')) return null;
+    const mailHost = mail.host.toLowerCase(), siteHost = site.host.toLowerCase();
+    if (mailHost === siteHost || mailHost.endsWith('.' + siteHost) || siteHost.endsWith('.' + mailHost)) return null;
+    if (!companyDomain('', email).name) return null;
+    return { check: `The email ends in ${mail.host} but the web address is ${site.host}. Please check both.`, guesses: [email.slice(0, mail.index) + site.host] };
+}
+
+/**
+ * A company name a letter or two off its own web address or email domain ("PeakLogicLT" by peaklogicit.com) is asked
+ * about: one of them is misread. Further apart is taken to be a different name and left alone.
+ */
+export function companyMismatchAsk(company, website, email) {
+    const found = companyDomain(website, email && findEmail(email)), domain = found.name.toLowerCase();
+    const plain = String(company || '').toLowerCase().replace(/^the\s+/, '').replace(/[^a-z0-9]/g, '');
+    if (domain.length < 5 || !plain || plain.startsWith(domain) || domain.startsWith(plain)) return null;
+    const d = editDistance(plain, domain);
+    return d >= 1 && d <= 2 ? { check: `The company name is close to the card's ${found.from} (${domain}) but not the same. Please check both.`, guesses: [] } : null;
+}
+
 // The reader takes a capital I set as a plain bar for a small l: "TeamLogiclT" is "TeamLogicIT" (the lab's real card,
 // 2026-11-21, 5 photos of 7). A small l before a capital T, after a small letter, is written that way nowhere else.
 const IT_ROLES = new Set(['email', 'website', 'organization']);
@@ -734,6 +955,22 @@ function surnameFromEmail(name, local) {
     return [...words.slice(0, -1), spelled].join(' ');
 }
 
+/**
+ * The name an email's user name spells, when it is two words joined by a dot, dash or underscore ("jane.doe@",
+ * "j_doe@" is too short): "Jane Doe". Null when it is not that shape or already matches the name as read
+ * (HQ-0427, Team History: a guess on an unsure name line, never a change).
+ */
+export function nameFromEmail(name, email) {
+    const m = /([A-Za-z][A-Za-z'-]*[._-][A-Za-z][A-Za-z'-]*)@/.exec(String(email || ''));
+    if (!m) return null;
+    const parts = m[1].split(/[._]|-(?=[A-Za-z]{2})/).filter(Boolean);
+    if (parts.length !== 2 || parts.some(p => p.replace(/[^A-Za-z]/g, '').length < 2)) return null;
+    const cap = (w) => w[0].toUpperCase() + w.slice(1).toLowerCase();
+    const guess = parts.map(cap).join(' ');
+    const plain = (t) => String(t || '').toLowerCase().replace(/[^a-z]/g, '');
+    return plain(guess) === plain(name) ? null : guess;
+}
+
 function editDistance(a, b) {
     let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
     for (let i = 1; i <= a.length; i++) {
@@ -746,15 +983,20 @@ function editDistance(a, b) {
 
 // Line labels printed in front of contact details ("E jdoe@...", "Tel: ...", "M 555...", "W example.com").
 const LABELS = [
-    ['email', /^(?:e-?mail|email|e)\s*[:.\-]?\s+(?=\S*[@©®])/i],
-    ['web', /^(?:web(?:site)?|url|w|www)\s*[:.\-]?\s+(?=\S+\.\S)/i],
-    ['mobile', /^(?:mobile|mob|cell(?:ular)?|m|c)\s*[:.\-]?\s*(?=[+(\d])/i],
+    ['email', /^(?:e-?mail|email|correo(?:\s+electr[oó]nico)?|e)\s*[:.\-]?\s+(?=\S*[@©®])/i],
+    ['web', /^(?:web(?:site)?|url|sitio(?:\s+web)?|site|p[aá]gina(?:\s+web)?|w|www)\s*[:.\-]?\s+(?=\S+\.\S)/i],
+    ['mobile', /^(?:mobile|mob|cell(?:ular)?|cel(?:ular)?|m[oó]vil|whats[ -]?app|m|c)\s*[:.\-]?\s*(?=[+(\d])/i],
     ['fax', /^(?:fax|f)\s*[:.\-]?\s*(?=[+(\d])/i],
-    ['home', /^(?:home|res(?:idence)?|h)\s*[:.\-]?\s*(?=[+(\d])/i],
-    ['work', /^(?:tel(?:ephone)?|phone|ph|office|off|direct|main|work|t|p|o|d)\s*[:.\-]?\s*(?=[+(\d])/i]
+    ['home', /^(?:home|res(?:idence|idencial)?|casa|particular|h)\s*[:.\-]?\s*(?=[+(\d])/i],
+    ['work', /^(?:tel[eé]fono|telefone|fixo|comercial|tel(?:ephone)?|phone|ph|office|off|oficina|fijo|directo|direct|main|work|t|p|o|d)\s*[:.\-]?\s*(?=[+(\d])/i]
 ];
 
+// After an email label, the reader sometimes reads the @ as a capital O or Q with a space before it ("Correo: ana
+// Qvcge.app", Spanish bench 2026-12-01). Only on a line that starts with an email label word, so "Visit Overstock.com"
+// is never touched.
+const AT_AS_LETTER = /^((?:e-?mail|correo(?:\s+electr[oó]nico)?)\s*[:.\-]?\s+[A-Za-z0-9._%+-]+)\s+[OQ]([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})$/i;
 function splitLabel(text) {
+    text = text.replace(AT_AS_LETTER, '$1@$2');
     for (const [label, re] of LABELS) {
         const m = text.match(re);
         if (m) return { label, body: text.slice(m[0].length).trim() };
@@ -781,7 +1023,7 @@ function findEmail(text) {
 function findWebsite(text, labelled, joinPath = labelled) {
     const tokens = repairSlash(repairAddressText(text)).split(' ');
     for (let i = 0; i < tokens.length; i++) {
-        const token = tokens[i].replace(/^[^A-Za-z0-9]+/, '').replace(/[\\|,;)\]]+$/, '').replace(/\.$/, '');
+        const token = repairWww(tokens[i].replace(/^[^A-Za-z0-9]+/, '').replace(/[\\|,;)\]]+$/, '').replace(/\.$/, ''));
         if (token.includes('@') || token.length < 4) continue;
         if (!WEB_RE.test(token) && !(labelled && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/i.test(token))) continue;
         const next = tokens.slice(i + 1);
@@ -798,30 +1040,68 @@ function findWebsite(text, labelled, joinPath = labelled) {
 
 const PATH_TAIL = /^[A-Za-z0-9-]+[\\|!]*$/;
 
+/**
+ * "www." the reader cut short or misread ("w.", "ww.", "wow.", "vvw.") in front of a domain is "www." (font bench
+ * 2026-11-24: 15 of 25 email misses on phone-photo cards; the slip was then copied into the email's domain).
+ */
+export function repairWww(token) {
+    return String(token || '').replace(/^(?:w|ww|wow|vvw|vww|wvw|vvww)\.(?=[A-Za-z0-9-]+\.[A-Za-z]{2,})/i, 'www.');
+}
+
+/**
+ * An email whose @ the reader took for a letter ("danaabrightfernstudio.com", "melleryanorthwind...": font bench
+ * 2026-11-24, mono and display fonts) reads as a web address with extra letters in front of the card's own web address.
+ * Only on a card with no email: the user name is the letters in front less the slip ("a", "an", "e"), and the review box
+ * asks, with each way of splitting it as a one-tap guess.
+ */
+export function runOnEmailAsk(token, siteHost) {
+    const t = String(token || ''), host = String(siteHost || '').toLowerCase();
+    if (host.length < 5 || !t.toLowerCase().endsWith(host) || t.length - host.length < 3) return null;
+    const front = t.slice(0, t.length - host.length);
+    if (!/^[A-Za-z0-9._%+-]+$/.test(front)) return null;
+    const domain = t.slice(front.length);
+    const guesses = [...new Set(['an', 'a', 'e'].filter(s => front.toLowerCase().endsWith(s) && front.length - s.length >= 2)
+        .map(s => `${front.slice(0, -s.length)}@${domain}`))];
+    if (!guesses.length) return null;
+    return { email: guesses[0], check: `This looks like an email with its @ read as a letter: "${t}". Please check it.`, guesses };
+}
+
 /** All US-style phone numbers in a line, each with a label written just before it ("T 616...  M 616..."). */
 function findPhones(text) {
     const out = [];
-    const re = /(?:\b(tel|phone|ph|office|direct|main|work|mobile|mob|cell|fax|home|t|p|o|d|m|c|f|h)\s*[:.\-]?\s*)?(\+?1[\s.\-]*)?(\(?\d{3}\)?[\s.,\-]*\d{3}[\s.,\-]*\d{4})(\s*(?:x|ext\.?|#)\s*\d{1,6})?/gi;
+    const re = /(?:\b(tel[eé]fono|telefone|tel|phone|ph|office|oficina|fijo|fixo|comercial|directo|direct|main|work|mobile|mob|cell|celular|cel|m[oó]vil|whats[ -]?app|fax|home|casa|particular|residencial|t|p|o|d|m|c|f|h)\s*[:.\-]?\s*)?(\+?1[\s.\-]*)?(\(?\d{3}\)?[\s.,\-]*\d{3}[\s.,\-]*\d{4})(\s*(?:x|ext\.?|#)\s*\d{1,6})?/gi;
     let m;
     while ((m = re.exec(text))) {
         const digits = (m[2] || '').replace(/\D/g, '') + m[3].replace(/\D/g, '');
         if (digits.length !== 10 && !(digits.length === 11 && digits[0] === '1')) continue;
         const word = (m[1] || '').toLowerCase();
-        const label = /^(?:mobile|mob|cell|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
-            : /^(?:home|h)$/.test(word) ? 'home' : word ? 'work' : null;
+        const label = /^(?:mobile|mob|cell|celular|cel|m[oó]vil|whats[ -]?app|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
+            : /^(?:home|casa|particular|residencial|h)$/.test(word) ? 'home' : word ? 'work' : null;
         // A comma is the reader's slip for a dot ("616.555,1234"), or for a dash when the number has no dots.
         const number = m[3].includes(',') ? m[3].replace(/,/g, m[3].includes('.') ? '.' : '-') : m[3];
         out.push({ number: ((m[2] || '') + number + (m[4] || '')).trim(), label });
     }
     // Numbers outside the US and Canada, written with their country code: "+44 20 7946 0958", "+49 30 1234567".
-    const intl = /(?:\b(tel|phone|ph|office|direct|main|work|mobile|mob|cell|fax|home|t|p|o|d|m|c|f|h)\s*[:.\-]?\s*)?(\+(?!1(?![0-9]))\d{1,3}(?:[\s.\-]*\(?\d{1,5}\)?){1,5})/gi;
+    const intl = /(?:\b(tel[eé]fono|telefone|tel|phone|ph|office|oficina|fijo|fixo|comercial|directo|direct|main|work|mobile|mob|cell|celular|cel|m[oó]vil|whats[ -]?app|fax|home|casa|particular|residencial|t|p|o|d|m|c|f|h)\s*[:.\-]?\s*)?(\+(?!1(?![0-9]))\d{1,3}(?:[\s.\-]*\(?\d{1,5}\)?){1,5})/gi;
     while ((m = intl.exec(text))) {
         const digits = m[2].replace(/\D/g, '');
         if (digits.length < 8 || digits.length > 15 || out.some(p => p.number.replace(/\D/g, '') === digits)) continue;
         const word = (m[1] || '').toLowerCase();
-        const label = /^(?:mobile|mob|cell|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
-            : /^(?:home|h)$/.test(word) ? 'home' : word ? 'work' : null;
+        const label = /^(?:mobile|mob|cell|celular|cel|m[oó]vil|whats[ -]?app|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
+            : /^(?:home|casa|particular|residencial|h)$/.test(word) ? 'home' : word ? 'work' : null;
         out.push({ number: m[2].trim(), label });
+    }
+    // Numbers with a two-digit area code in brackets (Brazil, written without +55): "(11) 98765-4321", "(21) 3456-7890".
+    // The reader sometimes drops the opening bracket ("11) 3550-0107", Portuguese bench 2026-12-01): it is put back.
+    const area2 = /(?:\b(tel[eé]fono|telefone|tel|phone|fixo|comercial|celular|cel|m[oó]vil|whats[ -]?app|fax|residencial|casa|t|m|c|f)\s*[:.\-]?\s*)?((?:\(|(?<![\d(]))\d{2}\)\s*9?\d{4}[\s.\-]?\d{4})(?!\d)/gi;
+    while ((m = area2.exec(text))) {
+        const digits = m[2].replace(/\D/g, '');
+        const at = out.findIndex(p => digits.endsWith(p.number.replace(/\D/g, '').slice(-8)));
+        const word = (m[1] || '').toLowerCase();
+        const label = /^(?:celular|cel|m[oó]vil|whats[ -]?app|m|c)$/.test(word) ? 'mobile' : /^(?:fax|f)$/.test(word) ? 'fax'
+            : /^(?:residencial|casa)$/.test(word) ? 'home' : word ? 'work' : null;
+        const found = { number: m[2].trim().replace(/^(?=\d)/, '('), label };
+        if (at >= 0) out[at] = { ...found, label: label || out[at].label }; else out.push(found);
     }
     return out;
 }
@@ -839,11 +1119,14 @@ function normaliseState(token) {
 
 /** "Springfield, IL 62701", "Springfield IL 62701", "Springfield, Illinois 62701", or a whole address on one line. */
 function findCityStateZip(text) {
-    const re = new RegExp(`^(.*?)[,\\s]+(${STATE_NAMES_RE}|[A-Za-z][A-Za-z\\\\|1!0][\\\\|!]?\\.?)[,\\s]+(\\d{5}(?:-\\d{4})?)\\b`, 'i');
+    // The ZIP may follow the state with no space ("IL62701") or have an O read for a zero ("ME o4101"): font bench
+    // 2026-11-24, manrope and cormorant-garamond.
+    const re = new RegExp(`^(.*?)[,\\s]+(${STATE_NAMES_RE}|[A-Za-z][A-Za-z\\\\|1!0][\\\\|!]?\\.?)[,\\s]*([\\dOo]{5}(?:-\\d{4})?)\\b`, 'i');
     const m = text.match(re);
-    if (!m) return null;
+    if (!m || (m[3].match(/\d/g) || []).length < 4) return null;
     const state = normaliseState(m[2]);
     if (!state) return null;
+    m[3] = m[3].replace(/[Oo]/g, '0');
     const parts = m[1].split(',').map(p => p.trim()).filter(Boolean);
     const city = (parts.pop() || '').replace(/^[^A-Za-z]+/, '');
     if (!/^[A-Za-z][A-Za-z .'-]*$/.test(city)) return null;
@@ -878,8 +1161,11 @@ function isUnitLine(text) {
 }
 
 /** A street starts with a house number and has a street word (Road, Ave, Suite...), or is a PO Box. */
+// Spanish and Portuguese streets put the street word first and the number after: "Calle Peñascos 120",
+// "Av. Reforma 222, Piso 3", "Rua das Flores, 45" (languages plan, raven575 2026-12-01).
+const STREET_WORD_FIRST = /^(?:calle|avenida|avda|av|paseo|carrera|cra|bulevar|calzada|rua|travessa|alameda|pra[çc]a|rodovia|estrada)\.?\s+\p{L}[^@]*\d/iu;
 function looksLikeStreet(text, nextToCityLine) {
-    if (PO_BOX.test(text)) return true;
+    if (PO_BOX.test(text) || STREET_WORD_FIRST.test(text)) return true;
     // House number, then the street name (which may itself be numbered: "1201 3rd Avenue").
     if (!/^\d{1,6}[A-Za-z]?\s+(?:\d{1,3}(?:st|nd|rd|th)\s+)?[A-Za-z]/i.test(text) || /@/.test(text)) return false;
     return STREET_WORDS.test(text) || (nextToCityLine && text.split(' ').length >= 2 && !/\d{3}[\s.\-]\d{3}/.test(text));
@@ -931,8 +1217,9 @@ function isNameShaped(text) {
     const words = splitNameAffixes(text).core.split(' ');
     const named = words.filter((w, i) => !(i > 0 && i < words.length - 1 && PARTICLES.has(w)));
     if (named.length < 2 || named.length > 3 || words.length > 5) return false;
-    const capitals = named.every(w => /^[A-Z][A-Z.'\-]+$/.test(w) || /^[A-Z]\.?$/.test(w)) && named.some(w => w.replace(/[^A-Z]/g, '').length > 1);
-    return capitals || named.every(w => /^[A-Z][a-zA-Z.'\-]*$/.test(w) && /[a-z]/.test(w) || /^[A-Z]\.?$/.test(w));
+    // Any alphabet's capitals and small letters, so "Lucía Fernández" and "JOSÉ NÚÑEZ" are names too
+    const capitals = named.every(w => /^\p{Lu}[\p{Lu}.'\-]+$/u.test(w) || /^\p{Lu}\.?$/u.test(w)) && named.some(w => w.replace(/\P{Lu}/gu, '').length > 1);
+    return capitals || named.every(w => /^\p{Lu}[\p{L}.'\-]*$/u.test(w) && /\p{Ll}/u.test(w) || /^\p{Lu}\.?$/u.test(w));
 }
 
 /** "@studiocraft" alone on a line (no dots: "@acme.com" is an email whose name the reader lost). */

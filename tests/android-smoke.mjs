@@ -78,6 +78,17 @@ if (!welcome) {
 }
 ok('browser gate passed (no "cannot run" page)', !screen().find(/cannot run in this browser/i));
 
+// 2b. First start (raven575, 2026-12-01): the first-start page asks Easy or Expert, then Show me how or I've used vCGE
+// before. This run picks Expert and goes straight in, so the paces below are today's step-by-step app.
+const used = await waitFor(/^I.ve used vCGE before$/i, 8000);
+if (used) {
+  const expert = await waitFor(/^Expert$/i, 3000);
+  ok('first start: the first-start page shows, with Expert to pick', !!expert);
+  if (expert) tap(expert);
+  tap(used);
+  await new Promise(r => setTimeout(r, 800));
+}
+
 // 3. Paces: on Welcome, "Scan a card" moves to Capture; on the first-run tour, Skip tour closes it on Capture.
 const tourUp = firstTour || await waitFor(/^Skip tour$/i, 6000);
 const scan = tourUp ? null : await waitFor(/^Scan a card$/i, 15000);

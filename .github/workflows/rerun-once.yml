@@ -1,0 +1,27 @@
+# Known-flake rule, done by a robot: when CI fails on its first attempt, re-run only the failed jobs once.
+# A second failure stays red for a person to look at. Nothing here skips or changes a test; it reads no code
+# from the branch (workflow_run always runs this file from main) and only asks GitHub to re-run jobs.
+name: Re-run failed CI once
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Re-run the failed jobs (attempt 2 of 2)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/rerun-failed-jobs"
+          echo "CI run [${RUN_ID}](${RUN_URL}) failed on attempt 1; its failed jobs were re-run once (flake rule)." >> "$GITHUB_STEP_SUMMARY"

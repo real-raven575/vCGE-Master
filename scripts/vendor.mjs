@@ -22,6 +22,16 @@ const FILES = [
     ['tesseract.js-core/LICENSE', 'tesseract/core/LICENSE'],
     // "best_int" English model: integer-quantised, ~3 MB, the Tesseract.js default.
     ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'tesseract/lang/eng.traineddata.gz'],
+    // Spanish reading model (raven575 2026-12-01, languages plan step 3), the same best_int build; loaded only when
+    // Settings > Card reading includes Español.
+    ['@tesseract.js-data/spa/4.0.0_best_int/spa.traineddata.gz', 'tesseract/lang/spa.traineddata.gz'],
+    // Portuguese reading model (languages plan step 5), loaded only when Card reading includes Português.
+    ['@tesseract.js-data/por/4.0.0_best_int/por.traineddata.gz', 'tesseract/lang/por.traineddata.gz'],
+    // Handwritten mode's engine (MIT): ONNX Runtime Web, WebAssembly build only (SIMD, run with one thread). It runs the
+    // AccuScan model in src/vendor/accuscan/, which is not an npm package: that folder is committed as-is and kept here.
+    ['onnxruntime-web/dist/ort.wasm.min.mjs', 'onnxruntime/ort.wasm.min.mjs'],
+    ['onnxruntime-web/dist/ort-wasm-simd-threaded.mjs', 'onnxruntime/ort-wasm-simd-threaded.mjs'],
+    ['onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', 'onnxruntime/ort-wasm-simd-threaded.wasm'],
     // Card typography (SIL OFL 1.1), Latin subset, weights 400/600/700; declared in mod06-gui/cardStyles.css.
     ['@fontsource/inter/files/inter-latin-400-normal.woff2', 'fonts/inter-latin-400.woff2'],
     ['@fontsource/inter/files/inter-latin-600-normal.woff2', 'fonts/inter-latin-600.woff2'],
@@ -87,7 +97,9 @@ const ICON_TEMPLATES = {
     tiktok: ['simple-icons/icons/tiktok.svg']
 };
 
-fs.rmSync(OUT, { recursive: true, force: true });
+// Everything is rebuilt from node_modules except the folders below, which no npm package carries (committed as-is).
+const KEEP = ['accuscan'];
+if (fs.existsSync(OUT)) for (const entry of fs.readdirSync(OUT)) if (!KEEP.includes(entry)) fs.rmSync(path.join(OUT, entry), { recursive: true, force: true });
 for (const [from, to] of FILES) {
     const src = path.join(NM, from);
     const dest = path.join(OUT, to);
@@ -138,6 +150,10 @@ for (const name of ANIMALS) {
         `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${icon.body}</svg>\n`);
 }
 fs.copyFileSync(path.join(ROOT, 'scripts/licenses/LICENSE-noto-emoji.txt'), path.join(animalsOut, 'LICENSE-noto-emoji.txt'));
+// The npm package for ONNX Runtime Web carries no licence file: its LICENSE and ThirdPartyNotices.txt (the parts compiled
+// into the WebAssembly) are kept in scripts/licenses/, taken from the onnxruntime 1.31.1 release (its Python wheel).
+fs.copyFileSync(path.join(ROOT, 'scripts/licenses/LICENSE-onnxruntime.txt'), path.join(OUT, 'onnxruntime/LICENSE'));
+fs.copyFileSync(path.join(ROOT, 'scripts/licenses/ThirdPartyNotices-onnxruntime.txt'), path.join(OUT, 'onnxruntime/ThirdPartyNotices.txt'));
 console.log(`${String(ANIMALS.length).padStart(6)} SVG src/vendor/icons/animals/ (Noto Emoji)`);
 
 // The US ZIP code -> town table (MOD05 zipTowns.js; raven575's iPad run, 2026-11-20), from the pinned zipcodes package.

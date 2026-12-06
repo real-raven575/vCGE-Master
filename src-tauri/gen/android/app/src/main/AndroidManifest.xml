@@ -5,11 +5,30 @@
      CAMERA is the one permission: scanning a card. Android asks the person the first time the app opens the camera. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- The camera is optional: a phone or tablet without one can still upload a photo. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
+
+    <!-- Lets vCGE see which apps write email and text messages and take a .vcf, so Email and Text with the card attached
+         open that app itself, not the share menu (Android 11 and later hide other apps unless asked for here).
+         It asks for no permission and opens nothing by itself. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="smsto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/x-vcard" />
+        </intent>
+    </queries>
 
     <!-- allowBackup off: vCGE keeps nothing but its settings, and those stay on this device. -->
     <application
@@ -31,7 +50,37 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- Quick Scan (2026-11-24): the long-press shortcut, the widget and the pulldown tile open the app with this. -->
+            <intent-filter>
+                <action android:name="app.vcge.vcge.QUICK_SCAN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Quick Scan home-screen widget: one themed button. Adds no permission. -->
+        <receiver
+            android:name=".QuickScanWidget"
+            android:label="@string/quick_scan"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quick_scan_widget_info" />
+        </receiver>
+
+        <!-- Quick Scan pulldown tile. BIND_QUICK_SETTINGS_TILE is what the system holds to show the tile, not an app permission. -->
+        <service
+            android:name=".QuickScanTile"
+            android:label="@string/quick_scan"
+            android:icon="@drawable/ic_quick_scan"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.ACTIVE_TILE" android:value="false" />
+        </service>
 
         <provider
           android:name="androidx.core.content.FileProvider"

@@ -208,7 +208,8 @@ html[data-edition="plain"] .vcge-chip-pilot { display: none; }
 /* ---- Toast: a pill at the top, under the top bar ------------------------------------------------------------- */
 /* Phone test 562 finding 10 (raven575 picked "Top", 11-23): above the dock it covered the Card design buttons and the
    Read screen for 3 to 8 s. Just under the top bar it lies over the step's title only, where there is nothing to tap. */
-.vcge-toast { position: fixed; left: 50%; top: calc(72px + env(safe-area-inset-top, 0px)); bottom: auto; z-index: 50;
+/* Above the prompts (z-60): a toast's button, such as Try Handwritten beside "One more photo?", must stay pressable. */
+.vcge-toast { position: fixed; left: 50%; top: calc(72px + env(safe-area-inset-top, 0px)); bottom: auto; z-index: 65;
     transform: translate3d(-50%, 0, 1000px); max-width: calc(100vw - 2rem); padding: 10px 16px; border-radius: 999px;
     background: var(--sh-ink); color: var(--sh-bg); font: 600 14px system-ui, sans-serif; box-shadow: var(--sh-shadow-lift);
     display: flex; align-items: center; gap: 12px; cursor: pointer; user-select: none; transition: opacity 200ms, transform 260ms var(--ease-out); }

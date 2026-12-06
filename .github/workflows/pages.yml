@@ -34,6 +34,9 @@ jobs:
       # The tester welcome page (site/testers) goes only on the public site, never inside the app bundles.
       - name: Tester welcome page
         run: cp -r site/testers dist/testers
+      # The Terms of Service page (site/terms, raven575 2026-11-29 for the Play trader form) is public-site only too.
+      - name: Terms of Service page
+        run: cp -r site/terms dist/terms
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist

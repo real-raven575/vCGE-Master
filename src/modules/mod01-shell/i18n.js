@@ -16,19 +16,41 @@
  * (raven575, 2026-11-20): a pack's names table builds those lines.
  *
  * The choice is `lang` in vcge_settings (settings.js): fixed codes, never reused. 0 follows the device's language when a
- * pack exists for it (else English), 1 English, 2 Español. Wave 1 reserves 3 Português (Brasil), 4 Français, 5 Deutsch,
- * 6 Bahasa Indonesia and 7 Hindi (screens only). Card reading (MOD04) still uses the English reader in every language.
+ * pack exists for it (else English), 1 English, 2 Español, 3 Português (Brasil) (2026-12-01). Wave 1 reserves 4 Français,
+ * 5 Deutsch, 6 Bahasa Indonesia and 7 Hindi (screens only). Card reading (MOD04) is its own setting, READING below.
  */
 
 // Fixed codes. `name` is the language's own name, so it reads right whatever language the screens are in.
 export const LANGUAGES = Object.freeze([
     { code: 0, id: 'device', name: 'Device language' },
     { code: 1, id: 'en', name: 'English' },
-    { code: 2, id: 'es', name: 'Español' }
+    { code: 2, id: 'es', name: 'Español' },
+    { code: 3, id: 'pt', name: 'Português (Brasil)' }
 ]);
 export const DEFAULT_LANG = 0;
+
+/*
+ * Card reading (languages plan step 3, raven575 2026-12-01): which bundled reading models MOD04 loads, by fixed code
+ * (never reused). 0 follows the screens: Español screens read English + Spanish, Português screens English + Portuguese,
+ * the others English. English is always in, because most cards carry English words (emails, web addresses, brand names).
+ * Settings writes the result to <html data-read="eng+spa">; MOD04 reads it when a scan starts the reader.
+ */
+export const READING = Object.freeze([
+    { code: 0, id: 'screens', name: 'Same as screens' },
+    { code: 1, id: 'eng', name: 'English' },
+    { code: 2, id: 'eng+spa', name: 'English + Español' },
+    { code: 3, id: 'eng+por', name: 'English + Português' }
+]);
+export const DEFAULT_READING = 0;
+// The reading models a screen language brings when Card reading is "Same as screens"
+const READ_FOR_SCREEN = { es: 'eng+spa', pt: 'eng+por' };
+/** The reading models ('eng', 'eng+spa' or 'eng+por') for a saved Card reading code and the screen language showing (en or a pack id). */
+export function readingModels(code, screenId) {
+    const r = READING.find(x => x.code === code) || READING[0];
+    return r.id === 'screens' ? (READ_FOR_SCREEN[screenId] || 'eng') : r.id;
+}
 // The packs, loaded on first use. An explicit map (not a variable path) so the Vite build bundles each one.
-const PACKS = { es: () => import('./lang/es.js') };
+const PACKS = { es: () => import('./lang/es.js'), pt: () => import('./lang/pt.js') };
 export const PACK_IDS = Object.freeze(Object.keys(PACKS));
 
 /** The language id to show for a saved code: en, or a pack id. `device` reads the browser's language list. */
@@ -73,13 +95,25 @@ const byNode = new WeakMap();       // node -> Map(attr|'#text' -> record)
 
 const skipped = (el) => !el || SKIP.has(el.tagName) || !!el.closest('[translate="no"], svg');
 
+// A pack's contexts translate a line differently in one place: a pilot chip names the animal beside the pilot, and the
+// country list has its own names (so a contact named "Chad" or "Jordan" elsewhere is never touched).
+const inContext = (pack, el, text) => {
+    for (const c of pack.contexts || []) {
+        if (el && el.matches && el.matches(c.selector)) {
+            const to = translateLine({ strings: c.strings }, text);
+            if (to !== null) return to;
+        }
+    }
+    return translateLine(pack, text);
+};
+
 function swapText(node, pack) {
     const el = node.parentElement;
     if (skipped(el)) return;
     const recs = byNode.get(node);
     const rec = recs && recs.get('#text');
     if (rec && node.nodeValue === rec.to) return;                   // our own write
-    const to = translateLine(pack, node.nodeValue);
+    const to = inContext(pack, el, node.nodeValue);
     if (to === null || to === normalize(node.nodeValue)) { if (rec) { swapped.delete(rec); recs.delete('#text'); } return; }
     const v = node.nodeValue, lead = v.match(/^\s*/)[0], tail = v.match(/\s*$/)[0];
     if (el.tagName === 'OPTION' && !el.hasAttribute('value')) el.setAttribute('value', el.value);   // .value keeps the English

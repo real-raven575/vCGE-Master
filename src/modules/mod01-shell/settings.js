@@ -26,11 +26,15 @@
  *          follows the device's light or dark setting. `theme` still holds a fixed code, so nothing is renumbered.
  *   style  the platform style (STYLES; 0 Herd, the default, 1 Material, 2 iOS, 3 Windows, 4 GNOME, 5 KDE): html[data-style].
  *   tex    the halftone background texture: 0 on (the default), 1 off: html[data-tex="on|off"].
- *   easy   Easy touch (easy + premium step 7): 0 off (the default), 1 on: html[data-easy="on"]: bigger buttons
- *          everywhere, the wipe's Yes is a tap (tap Wipe, then a big Yes) instead of a hold, and Welcome's start is Go.
+ *   easy   Easy mode and bigger buttons (raven575, 2026-12-01: Easy / Expert, Easy always has the bigger buttons):
+ *          0 Expert (the default), 1 Expert with bigger buttons (what "Easy touch" saved before, so it reads the same),
+ *          2 Easy mode. 1 and 2 put html[data-easy="on"]: bigger buttons everywhere, the wipe's Yes is a tap instead of a
+ *          hold, and Welcome's start is Go. 2 also puts html[data-easymode="on"]: one Scan button, then the Check it page.
  *   lang   the screen language by its fixed code (i18n.js LANGUAGES; 0 the device's language when vCGE has a pack for it,
- *          else English, the default; 1 English; 2 Español): <html lang> and the words on the screens. Card reading stays English.
- *          mode, style, tex, easy and lang are written only once they differ from their defaults, so older entries read the same.
+ *          else English, the default; 1 English; 2 Español; 3 Português (Brasil)): <html lang> and the words on the screens.
+ *   read   card reading (i18n.js READING; 0 same as screens, the default; 1 English; 2 English + Español; 3 English + Português): <html data-read>,
+ *          the reading models MOD04 loads (raven575 2026-12-01).
+ *          mode, style, tex, easy, lang and read are written only once they differ from their defaults, so older entries read the same.
  *
  * Each font and size keeps its number for good, so adding more later and re-sorting a list never changes a saved choice.
  * An entry saved before the size or wipe setting existed simply has none: Normal, 7 minutes.
@@ -43,7 +47,7 @@ import { THEMES, THEME_FAMILIES, themeFor, familyOf, familyCode, applyTheme } fr
 
 import { SETTINGS_KEY, isPlainLook } from './edition.js';
 import { pictureSelect } from './pictureSelect.js';
-import { LANGUAGES, DEFAULT_LANG, resolveLanguage, setLanguage } from './i18n.js';
+import { LANGUAGES, DEFAULT_LANG, READING, DEFAULT_READING, readingModels, resolveLanguage, setLanguage } from './i18n.js';
 export { SETTINGS_KEY };
 const OLD_THEME_KEY = 'vcge_theme_preference';
 
@@ -66,12 +70,12 @@ export const STYLES = Object.freeze([
     { code: 0, id: 'herd', name: 'Herd' }, { code: 1, id: 'material', name: 'Material' }, { code: 2, id: 'ios', name: 'iOS' },
     { code: 3, id: 'windows', name: 'Windows' }, { code: 4, id: 'gnome', name: 'GNOME' }, { code: 5, id: 'kde', name: 'KDE' }
 ]);
-export const DEFAULTS = Object.freeze({ hand: 0, cb: 0, theme: 0, font: FONT_CODES[DEFAULT_UI_FONT], size: 0, wipe: 0, mode: 0, style: 0, tex: 0, look: 0, tour: 0, splash: 0, easy: 0, tip: 0, lang: DEFAULT_LANG });
+export const DEFAULTS = Object.freeze({ hand: 0, cb: 0, theme: 0, font: FONT_CODES[DEFAULT_UI_FONT], size: 0, wipe: 0, mode: 0, style: 0, tex: 0, look: 0, tour: 0, splash: 0, easy: 0, tip: 0, lang: DEFAULT_LANG, read: DEFAULT_READING });
 // The names every entry has carried since step 4; the 0.8 ones (mode, style, tex) are written only once they differ from
 // their defaults, so an entry nobody changed them in reads exactly as before.
 const CORE = ['hand', 'cb', 'theme', 'font', 'size', 'wipe'];
 const RANGE = { hand: 1, cb: 5, theme: Math.max(...THEMES.map(t => t.code)), font: Math.max(...Object.values(FONT_CODES)), size: Math.max(...TEXT_SIZES.map(t => t.code)),
-    wipe: Math.max(...WIPE_TIMES.map(t => t.code)), mode: 1, style: Math.max(...STYLES.map(t => t.code)), tex: 1, look: 1, tour: 1, splash: 1, easy: 1, tip: 1, lang: Math.max(...LANGUAGES.map(l => l.code)) };
+    wipe: Math.max(...WIPE_TIMES.map(t => t.code)), mode: 1, style: Math.max(...STYLES.map(t => t.code)), tex: 1, look: 1, tour: 1, splash: 1, easy: 2, tip: 1, lang: Math.max(...LANGUAGES.map(l => l.code)), read: Math.max(...READING.map(r => r.code)) };
 
 /** Colour vision (Settings > Accessibility): fixed codes, the cb setting's 2 to 5; 0 is Typical. Each moves the good and
  *  stop colours (light page, dark page) to a pair that person tells apart; colourSet.css swaps the good and stop ramps the
@@ -165,6 +169,22 @@ export function clearSettings(storage = localStorage) {
     try { storage.removeItem(SETTINGS_KEY); storage.removeItem(OLD_THEME_KEY); } catch { /* nothing to remove */ }
 }
 
+// Easy / Expert (raven575, 2026-12-01). The easy setting's codes; Easy mode always has the bigger buttons.
+export const EASY_MODE = 2;
+/** True when the settings are in Easy mode. */
+export const isEasyMode = (s) => !!s && s.easy === EASY_MODE;
+/** The easy code for a mode and the bigger-buttons switch: Easy (2), or Expert with (1) or without (0) bigger buttons. */
+export const easyCode = (easy, bigger) => (easy ? EASY_MODE : bigger ? 1 : 0);
+/** Switches Easy mode on or off (the first-start page and Settings): through the Settings sheet's own copy once it is wired. */
+export function setEasyMode(on, storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+    if (liveSet) return liveSet({ easy: on ? EASY_MODE : 0 });
+    if (storage) {
+        const s = { ...loadSettings(storage), easy: on ? EASY_MODE : 0 };
+        saveSettings(s, storage);
+        if (typeof document !== 'undefined' && document.documentElement) applySettings(s);
+    }
+}
+
 // First-run tour (raven575, 2026-11-11): tour=1 once the tour has been finished or skipped, so it opens by itself only on
 // the very first start. It is one more name in the same entry, written only then; "Also delete my saved settings" brings it back.
 let liveSet = null;
@@ -204,7 +224,9 @@ export function applySettings(settings, root = document.documentElement, dark = 
     root.dataset.style = styleFor(s.style).id;
     root.dataset.tex = s.tex === 1 ? 'off' : 'on';
     if (s.splash === 1) root.dataset.splash = 'off'; else delete root.dataset.splash;
-    if (s.easy === 1) root.dataset.easy = 'on'; else delete root.dataset.easy;
+    if (s.easy >= 1) root.dataset.easy = 'on'; else delete root.dataset.easy;
+    if (s.easy === EASY_MODE) root.dataset.easymode = 'on'; else delete root.dataset.easymode;
+    root.dataset.read = readingModels(s.read, resolveLanguage(s.lang));
     root.dataset.font = String(s.font);
     root.style.setProperty('--vcge-ui-font', `'${fontFor(s.font)}'`);
     root.dataset.size = String(s.size);
@@ -285,8 +307,10 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
         if (dys) dys.checked = s.font === DYSLEXIA_FONT;
         if (hand) hand.checked = s.hand === 1;
         if (cb) cb.checked = s.cb >= 1;
-        const easy = $('easyToggle');
-        if (easy) easy.checked = s.easy === 1;
+        // Bigger buttons is on and fixed while Easy mode is on (Easy always has them)
+        const easy = $('easyToggle'), easyMode = $('easyModeToggle');
+        if (easy) { easy.checked = s.easy >= 1; easy.disabled = s.easy === EASY_MODE; }
+        if (easyMode) easyMode.checked = s.easy === EASY_MODE;
         const cvd = $('cvdSelect');
         if (cvd) { cvd.value = String(visionFor(s.cb).code); cvd._picture?.refresh(); }
         doc.querySelectorAll('.r5-onoff').forEach(w => { const on = !!w._for?.checked; w.textContent = on ? 'On' : 'Off'; w.classList.toggle('is-on', on); });
@@ -296,6 +320,8 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
         if (font) font.value = String(s.font);
         const lang = $('langSelect');
         if (lang) lang.value = String(s.lang);
+        const read = $('readSelect');
+        if (read) read.value = String(s.read);
     };
 
     // Theme swatches: one per palette, its light accent over its dark page (the mock-up), grouped as in the mock-up
@@ -358,6 +384,17 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
         lang.addEventListener('change', () => { set({ lang: Number(lang.value) }); showLang(); });
     }
     if (resolveLanguage(s.lang) !== 'en') showLang();
+    // Card reading: which reading models the next scan loads (MOD04 reads <html data-read> when it starts the reader)
+    const read = $('readSelect');
+    if (read && !read.options.length) {
+        for (const r of READING) {
+            const o = doc.createElement('option');
+            o.value = String(r.code); o.textContent = r.name;
+            read.append(o);
+        }
+        read.value = String(s.read);
+        read.addEventListener('change', () => set({ read: Number(read.value) }));
+    }
 
     const font = $('fontSelect');
     if (font && !font.options.length) {
@@ -405,7 +442,8 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
     $('dyslexiaToggle')?.addEventListener('change', (e) => set({ font: dyslexiaFont(e.target.checked) }));
     $('texToggle')?.addEventListener('change', (e) => set({ tex: e.target.checked ? 0 : 1 }));
     $('splashToggle')?.addEventListener('change', (e) => set({ splash: e.target.checked ? 0 : 1 }));
-    $('easyToggle')?.addEventListener('change', (e) => set({ easy: e.target.checked ? 1 : 0 }));
+    $('easyToggle')?.addEventListener('change', (e) => set({ easy: easyCode(s.easy === EASY_MODE, e.target.checked) }));
+    $('easyModeToggle')?.addEventListener('change', (e) => set({ easy: easyCode(e.target.checked, false) }));
     font?.addEventListener('change', (e) => set({ font: Number(e.target.value) }));
     // Plain look: in the Plain download the switch is on and fixed (that build is plain by its html line). In the Herd build it
     // is live: look=1 is saved and vCGE starts fresh in the Plain look (applySavedLook, edition.js); with contacts in memory it
