@@ -3488,5 +3488,72 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     && result.text === 'call Juniper\n555 0119' && result.lines.every(l => l.lowConfidence === true && l.icon === null && Array.isArray(l.alts)), JSON.stringify(result));
 }
 
+// Handwriting on real paper (raven575's phone tests, 2026-12-04; fix plan yes 2026-12-05 01:48 UTC): ruled and margin
+// lines come out before the lines of writing are found, the page is found inside a dark frame, lines whose tails touch
+// are cut apart, and a weak reading is tried turned a quarter.
+{
+  const hw = await import(`${R}/modules/mod04-ocr/handwritingLines.js`);
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const W = 800, H = 400;
+  const blank = (v = 235) => new Uint8Array(W * H).fill(v);
+  const fill = (pic, x0, y0, x1, y1, v = 20) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) pic[y * W + x] = v; };
+  const word = (pic, x0, x1, y0, y1) => { for (let x = x0; x < x1; x += 20) fill(pic, x, y0, x + 12, y1); };
+
+  // A legal pad: ruled lines every 60 px, tilted (1 px down every 120 px across), 2 px thick and dark enough to count as ink,
+  // a margin line down the page, and three lines of writing sitting on the ruled lines.
+  const pad = blank();
+  for (let r = 40; r < H; r += 60) for (let x = 0; x < W; x++) { const y = r + Math.floor(x / 120); if (y + 1 < H) { pad[y * W + x] = 90; pad[(y + 1) * W + x] = 90; } }
+  fill(pad, 100, 0, 102, H, 80);
+  word(pad, 130, 520, 72, 98); word(pad, 130, 420, 132, 158); word(pad, 130, 640, 192, 218);
+  const padLines = hw.findHandwritingLines(pad, W, H);
+  ok('lined paper: the ruled and margin lines are taken out and the three written lines found', padLines.length === 3
+    && padLines.every(b => b.x0 >= 120 && b.x1 <= 660 && b.y1 - b.y0 < 40), JSON.stringify(padLines));
+  const cleaned = hw.cleanPage(pad, W, H);
+  ok('lined paper: a ruled line between words is painted over with the paper, and the margin line is not ink', cleaned.gray[(160 + Math.floor(700 / 120)) * W + 700] > 200 && cleaned.ink[300 * W + 101] === 0,
+    `${cleaned.gray[(160 + Math.floor(700 / 120)) * W + 700]} ${cleaned.ink[300 * W + 101]}`);
+  const runs = hw.findRuledLines(hw.localInk(pad, W, H, hw.localMean(pad, W, H, 27)), W, H, { x0: 0, y0: 0, x1: W, y1: H });
+  ok('lined paper: a tilted ruled line is followed all the way across, the writing is not', runs[(40 + 6) * W + 790] === 1 && runs[85 * W + 135] === 0);
+
+  // A note photographed on a dark desk (or an iPad's frame): the page is found, and two lines of writing on it.
+  const desk = blank(30);
+  fill(desk, 150, 60, 650, 360, 235);
+  word(desk, 200, 560, 120, 150); word(desk, 200, 480, 200, 230);
+  const deskPage = hw.findPage(desk, W, H);
+  ok('dark frame: the page is found inside it', deskPage.found === true && Math.abs(deskPage.x0 - 150) <= 8 && Math.abs(deskPage.x1 - 650) <= 8 && Math.abs(deskPage.y0 - 60) <= 8, JSON.stringify(deskPage));
+  const deskLines = hw.findHandwritingLines(desk, W, H);
+  ok('dark frame: the two lines of writing are found, not the frame', deskLines.length === 2 && deskLines.every(b => b.x0 >= 190 && b.x1 <= 570), JSON.stringify(deskLines));
+
+  // Ink touching the page's edge (a corner of the frame inside a tilted page's box) is dropped; writing inside stays.
+  // A page lying inside the photo, 20 px in, with a corner of the frame in its box; and a page filling the photo, where
+  // writing that runs off the photo's edge stays.
+  const edge = new Uint8Array(W * H);
+  for (let y = 300; y < 380; y++) for (let x = 20; x < 400 - y; x++) edge[y * W + x] = 1;
+  for (let y = 300; y < 340; y++) edge[y * W + 700] = 1;
+  for (let x = 300; x < 340; x++) edge[150 * W + x] = 1;
+  const runOff = Uint8Array.from(edge);
+  hw.dropEdgeInk(edge, W, { x0: 20, y0: 20, x1: W - 20, y1: H - 20 });
+  ok('page edge: ink touching an edge of the page inside the photo is dropped, writing inside the page is kept', edge[379 * W + 20] === 0 && edge[320 * W + 50] === 0 && edge[150 * W + 320] === 1 && edge[320 * W + 700] === 1);
+  hw.dropEdgeInk(runOff, W, { x0: 20, y0: 0, x1: W, y1: H });
+  ok('page edge: a page edge at the photo\'s own edge is skipped (writing may run off it)', runOff[379 * W + 20] === 0 && runOff[150 * W + 320] === 1 && runOff[320 * W + 700] === 1);
+
+  // Two lines whose tails touch make one band that is cut apart at its faintest row; one tall line is not cut.
+  const tails = blank();
+  word(tails, 100, 600, 60, 100); word(tails, 100, 600, 108, 148); word(tails, 100, 600, 200, 240);
+  for (let x = 110; x < 600; x += 80) fill(tails, x, 100, x + 3, 108);
+  const tailLines = hw.findHandwritingLines(tails, W, H);
+  ok('touching lines: two lines joined by their tails are cut apart', tailLines.length === 3 && tailLines[0].y1 <= 104 && tailLines[1].y0 >= 100, JSON.stringify(tailLines));
+  const tall = blank();
+  word(tall, 100, 600, 60, 100); word(tall, 100, 600, 160, 216);
+  const tallLines = hw.findHandwritingLines(tall, W, H);
+  ok('touching lines: a taller line with no gap in it stays one line', tallLines.length === 2 && tallLines[1].y0 === 160 && tallLines[1].y1 === 216, JSON.stringify(tallLines));
+
+  // Quarter turns: a weak handwriting reading (nothing, one line, or unsure) is tried turned; a strong one is kept.
+  const strong = { lines: [{ text: 'Juniper Vale', confidence: 92 }, { text: '555 0119', confidence: 95 }], boxes: [] };
+  const unsure = { lines: [{ text: 'pe Ei', confidence: 40 }, { text: 'iatens', confidence: 45 }], boxes: [] };
+  ok('handwriting turns: the score counts letters and digits, weighted by sureness', Math.abs(ocr.handwritingScore(strong) - (11 * 0.92 + 7 * 0.95)) < 1e-9 && ocr.handwritingScore(null) === 0);
+  ok('handwriting turns: tried for nothing read, one line or an unsure reading, not for a strong one',
+    ocr.shouldTryHandwritingTurns(null) && ocr.shouldTryHandwritingTurns({ lines: [strong.lines[0]], boxes: [] }) && ocr.shouldTryHandwritingTurns(unsure) && !ocr.shouldTryHandwritingTurns(strong));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

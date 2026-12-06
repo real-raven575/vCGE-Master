@@ -818,6 +818,33 @@ function setHandwritten(on) {
     handwritten = !!on;
     $('handwrittenBtn').setAttribute('aria-pressed', String(handwritten));
 }
+// A shaky or failed card read may be handwriting read by the card reader (raven575's phone test, 2026-12-04: a
+// handwritten note read with Handwritten off). The app offers to read the same photo again as handwriting.
+// Beside "One more photo?" (details missing from the first photo) it is offered even when the read looked sure: the
+// card reader can read a note's words with confidence and still miss what a card would have.
+const TRY_HANDWRITTEN_MESSAGE = 'Hard to read. If this is handwritten, read it again as handwriting.';
+const TRY_HANDWRITTEN_ASK = 'Is this handwritten? Read it again as handwriting.';
+function offerHandwritten(photo = null, message = TRY_HANDWRITTEN_MESSAGE) {
+    cardView.showToast(message, {
+        label: 'Try Handwritten',
+        onClick: () => {
+            setHandwritten(true);
+            // Offered beside "One more photo?": that prompt has already set this photo aside, so it is put back on the
+            // crop step and read from there (its shaky reading is dropped).
+            if (photo && !$('ocrMorePhotoModal').classList.contains('hidden')) {
+                $('ocrMorePhotoModal').classList.add('hidden');
+                forgetReadings();
+                $('reviewImage').addEventListener('load', () => setTimeout(() => { if (!$('runOcrBtn').disabled) runOcr(); }, 0), { once: true });
+                camera.capturedImageDataUrl = photo;
+                camera.lastSource = morePhotoSource;
+                camera.publishCapture(photo, 'TRY_HANDWRITTEN');
+                return;
+            }
+            backToPhoto();
+            runOcr();
+        }
+    });
+}
 async function runOcr(how) {
     if (!$('reviewImage').getAttribute('src')) return;
     if (how !== AUTO_TURN) turnsTried = 0;
@@ -853,7 +880,7 @@ async function runOcr(how) {
             openReviewFrom([...heldReadings(), []], photo, qr);
             return;
         }
-        const { text, lines, boxes } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus, handwriting: handwritten });
+        const { text, lines, boxes, lowConfidence } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus, handwriting: handwritten });
         offerLogoGuess(photo, boxes);
         // Finished early: the wash fills up (and the owl closes its eyes) before the review step opens.
         readIndicator.stop(); readIndicator.set(1); readIndicator.finish();
@@ -867,9 +894,11 @@ async function runOcr(how) {
         if (missing.length && readings.length < MAX_PHOTOS) {
             ocrVault.put(READINGS[readings.length - 1], { lines: read, qr, at: Date.now() });
             askForAnotherPhoto(missing, readings.length + 1);
+            if (!handwritten && readings.length === 1) offerHandwritten(photo, lowConfidence ? TRY_HANDWRITTEN_MESSAGE : TRY_HANDWRITTEN_ASK);
             return;
         }
         openReviewFrom(readings, photo, qr);
+        if (lowConfidence && !handwritten && readings.length === 1) offerHandwritten();
     } catch (e) {
         if (e && e.code === 'OCR_CANCELLED') {
             // Cancel: back to the photo on the Capture card, ready for OK again or a new one. A wipe already cleared everything.
@@ -889,6 +918,7 @@ async function runOcr(how) {
             if (turnsTried === 2) { turnsTried = 3; await turnPhoto(1, 1); }   // both turns failed: the photo goes back the way it was
             backToPhoto();
             showRetakePrompt(true, !!e.sharp);
+            if (!handwritten) offerHandwritten();
         } else if (e && e.code === 'OCR_TIMEOUT') {
             // The reader was restarted; the photo stays for Try Again.
             readIndicator.stop(); readIndicator.set(1);
