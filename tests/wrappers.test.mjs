@@ -199,6 +199,25 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   ok('CI: the install script never skips or filters tests', !/test:e2e|--grep|SKIP|skip/i.test(sh.replace(/^#.*$/gm, '')));
 }
 
+// --- CI: faster, steadier checks at $0 (raven575 tap 02:22 UTC 2026-12-06, "Yes, fixes 1 to 4") ---
+{
+  const ci = read('.github/workflows/ci.yml');
+  const legs = [...ci.matchAll(/^\s+- \{ name: ([^,]+), browser: (\w+),[^\n]*?(?:pass: (\w+))? \}$/gm)].map(m => ({ name: m[1], browser: m[2], pass: m[3] }));
+  const split = (n) => legs.filter(l => l.name.startsWith(n + ' (')).map(l => l.pass).sort().join(',');
+  ok('CI: pushes run CI only on main (branches run once, through their pull request); PRs and the Run button still run it',
+    /push:\n\s+branches: \['main'\]\n\s+pull_request:\n\s+workflow_dispatch:/.test(ci) && !/claude\/\*\*/.test(ci.replace(/^\s*#.*$/gm, '')));
+  ok('CI: WebKit and iPhone each run both passes, as two side-by-side jobs', split('WebKit') === 'build,source' && split('iPhone') === 'build,source', JSON.stringify(legs));
+  ok('CI: every other browser leg still runs both passes, and each pass step only skips on the other split leg',
+    legs.filter(l => !l.pass).length >= 5 && /if: matrix\.pass != 'build'\n\s+run: npm run test:e2e/.test(ci) && /if: matrix\.pass != 'source'\n\s+run: \|\n\s+npm run build\n\s+SERVE_DIR=dist npm run test:e2e/.test(ci));
+  const rr = read('.github/workflows/rerun-once.yml');
+  ok('CI: a failed CI run gets its failed jobs re-run once, never twice, and the robot runs no branch code',
+    /workflows: \[CI\]/.test(rr) && /conclusion == 'failure' && github\.event\.workflow_run\.run_attempt == 1/.test(rr)
+      && /rerun-failed-jobs/.test(rr) && !/actions\/checkout|npm |--grep|skip/i.test(rr.replace(/^\s*#.*$/gm, '')) && /permissions:\n\s+actions: write\n\n/.test(rr));
+  const dep = read('.github/dependabot.yml');
+  ok('CI: Dependabot updates GitHub Actions only, never Cargo or npm (DESKTOP DEPENDENCIES LOCK)',
+    [...dep.matchAll(/package-ecosystem: (\S+)/g)].map(m => m[1]).join() === 'github-actions');
+}
+
 // --- App stores: listing text (store/listing.json) and the privacy policy (PRIVACY.md) ---
 {
   const listing = JSON.parse(read('store/listing.json'));
