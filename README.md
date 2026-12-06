@@ -2,7 +2,7 @@
 
 # vCard Generator Engine (vCGE)
 
-> **Operation: Never Lose Contact**
+> **Scan a card once. Keep the person for good.**
 >
 > Offline, privacy-first business card scanner. Created by raven575.
 
