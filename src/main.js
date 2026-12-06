@@ -820,9 +820,12 @@ function setHandwritten(on) {
 }
 // A shaky or failed card read may be handwriting read by the card reader (raven575's phone test, 2026-12-04: a
 // handwritten note read with Handwritten off). The app offers to read the same photo again as handwriting.
+// Beside "One more photo?" (details missing from the first photo) it is offered even when the read looked sure: the
+// card reader can read a note's words with confidence and still miss what a card would have.
 const TRY_HANDWRITTEN_MESSAGE = 'Hard to read. If this is handwritten, read it again as handwriting.';
-function offerHandwritten(photo = null) {
-    cardView.showToast(TRY_HANDWRITTEN_MESSAGE, {
+const TRY_HANDWRITTEN_ASK = 'Is this handwritten? Read it again as handwriting.';
+function offerHandwritten(photo = null, message = TRY_HANDWRITTEN_MESSAGE) {
+    cardView.showToast(message, {
         label: 'Try Handwritten',
         onClick: () => {
             setHandwritten(true);
@@ -891,7 +894,7 @@ async function runOcr(how) {
         if (missing.length && readings.length < MAX_PHOTOS) {
             ocrVault.put(READINGS[readings.length - 1], { lines: read, qr, at: Date.now() });
             askForAnotherPhoto(missing, readings.length + 1);
-            if (lowConfidence && !handwritten && readings.length === 1) offerHandwritten(photo);
+            if (!handwritten && readings.length === 1) offerHandwritten(photo, lowConfidence ? TRY_HANDWRITTEN_MESSAGE : TRY_HANDWRITTEN_ASK);
             return;
         }
         openReviewFrom(readings, photo, qr);
