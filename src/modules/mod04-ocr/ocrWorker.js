@@ -11,6 +11,8 @@ import { globalEventBus, Events } from '../../share/eventBus.js';
 import { loadIconTemplates, grayFromDataUrl, detectLineIcons } from './iconDetector.js';
 import { refineLines, altsForText } from './glyphChoices.js';
 import { findFaintBands, usualLineHeight, trimStripText } from './faintLines.js';
+import { findColourBands, bandStrip } from './colourBands.js';
+import { readHandwriting, shutdownHandwritingReader } from './handwritingReader.js';
 
 const MODULE_ID = 'vCGE-MOD04';
 const MODULE_NAME = 'OCR Engine Module';
@@ -22,6 +24,20 @@ const vendorUrl = (file) => new URL(`src/vendor/tesseract/${file}`, document.bas
 const guardedWorkerUrl = () => `${new URL('src/modules/mod01-shell/workerGuard.js', document.baseURI).href}#${encodeURIComponent(vendorUrl('worker.min.js'))}`;
 
 let tesseractWorker = null;
+let tesseractModels = 'eng';     // the reading models the running worker was started with
+
+// The bundled reading models (src/vendor/tesseract/lang/<code>.traineddata.gz). Settings > Card reading (MOD01) puts its
+// pick on <html data-read>, e.g. "eng+spa"; anything else, or no page, reads English (raven575 2026-12-01).
+export const READING_MODELS = Object.freeze(['eng', 'spa', 'por']);
+/**
+ * The models to start the reader with: any bundled model the page asks for, then English, which is always in. The card's
+ * own language goes first: Tesseract leans on its first model, and with English first the bench (20 made-up cards each,
+ * 2026-12-01) read 48 of 82 Spanish accents and 17 of 63 Portuguese ones; with the language first, 79 and 62.
+ */
+export function readingModelsFromPage(doc = typeof document !== 'undefined' ? document : null) {
+    const asked = String((doc && doc.documentElement && doc.documentElement.dataset && doc.documentElement.dataset.read) || 'eng').split('+');
+    return [...READING_MODELS.filter(m => m !== 'eng' && asked.includes(m)), 'eng'].join('+');
+}
 // Bumped by every shutdown, so a scan or start-up that was running at the time ends instead of finishing.
 let generation = 0;
 let cancelRunning = null;
@@ -31,9 +47,14 @@ let cancelRunning = null;
 // 137281776598, right after a wipe had stopped another reader); memory held by the old reader is the likely cause.
 let retiring = null;
 export const RETIRE_WAIT_MS = 3000;
+// Every reader that has been stopped. Tesseract.js 5.1.1 never answers a job sent to a stopped reader (its send()
+// throws "Cannot read properties of null (reading 'postMessage')" where nothing catches it), so a later step of the
+// same scan that asked it anything waited forever (Night Shift hang, 2026-11-28; band card 143, 2026-11-29).
+const stoppedReaders = new WeakSet();
 
 /** Stops `worker` and notes it, so the next reader starts only once it is gone. */
 function retire(worker) {
+    stoppedReaders.add(worker);
     const stopped = Promise.resolve().then(() => worker.terminate()).catch(() => {});
     retiring = stopped;
     stopped.then(() => { if (retiring === stopped) retiring = null; });
@@ -69,6 +90,18 @@ export const OCR_MIN_READABLE_WORDS = 3;
 // for the user to check (raven575's yes, 2026-11-20, OCR tuning): on the lab sets such reads scored 56% of characters
 // on average and up to 96%, while reads with under 6 readable words scored 0-33%. Its lines carry `lowConfidence: true`.
 export const OCR_CHECK_MIN_WORDS = 10;
+// Handwritten mode (raven575 chose it 2026-12-01, handwriting plan step 4): handwriting reads with low confidence even when
+// it is right, so a reading with at least this many readable words is kept and every line goes to the review marked for
+// checking, instead of being turned down. Lab: 54 handwriting samples 63.5% -> 74.4% of characters, 15 -> 0 turned down.
+export const HANDWRITING_MIN_WORDS = 1;
+// The handwriting reader's photo is read turned a quarter each way when its reading is weak: under 2 lines, or under
+// this average sureness per character read (0-100). A turned reading is kept only when it says at least
+// HANDWRITING_TURN_GAIN times as much (handwritingScore). Lab, 2026-12-05: phone photos of notes, upright and sideways.
+export const HANDWRITING_TURN_BELOW = 60;
+export const HANDWRITING_TURN_GAIN = 1.5;
+// A turned reading's lines must average this many characters: a strip of writing read the wrong way round comes out
+// as many scraps of two or three characters (real handwriting lines, 2026-12-05).
+export const HANDWRITING_TURN_MIN_LINE = 5;
 // A photo that fails the check above but scores at most this on blurScore is sharp: its lettering, not the focus, beat
 // the reader (raven575, 2026-10-22: a sharp card in a handwriting-style font was called "too blurry"). Prepared photos
 // score about 0.28-0.35 sharp, 0.43-0.55 with 1 px of blur and 0.75 or more with 3 px.
@@ -82,6 +115,10 @@ export const OCR_UNSURE_WORD_CONFIDENCE = 50;
 // Straight cards rarely have unsure lines, and a re-read that is not clearly surer changes nothing.
 export const SECOND_LOOK_PAGE_SEG_MODE = '7';                  // one line of text
 export const SECOND_LOOK_SCALE = 2;
+// Tiny type (Team Creative's idea, HQ-0427): a line under TINY_TYPE_PX tall in the reader's pixels goes first in the
+// second look and is enlarged TINY_TYPE_SCALE times, since small print is where the reader slips most.
+export const TINY_TYPE_PX = 12;
+export const TINY_TYPE_SCALE = 3;
 // Shear of the strip (x moves by shear * y): negative straightens text that leans backwards ("\"), positive forwards.
 export const SECOND_LOOK_SHEARS = [0, -0.15, -0.3, 0.15, 0.3];
 export const SECOND_LOOK_MAX_LINES = 3;
@@ -123,7 +160,22 @@ const THRESHOLD_WHOLE_PAGE = '0', THRESHOLD_LOCAL = '2';
 export const FAINT_LOOK_MIN_CONFIDENCE = 45;
 export const FAINT_LOOK_BUDGET_MS = 6000;
 
+// Colour look (HQ-0427, the Herd's ideas for Glyph, raven575's go 2026-11-27): a wide coloured band no reading covers is
+// read again in its best colour channel, flipped dark-on-light (colourBands.js). Red lettering on a blue band of the same
+// brightness turns into one flat grey for the grey reading and was lost (a made-up card: the company line, gone).
+export const COLOUR_LOOK_MIN_CONFIDENCE = 60;
+export const COLOUR_LOOK_BUDGET_MS = 6000;
+
 /** Thrown when the photo is too blurry or unclear to read; the caller should ask for a new photo. */
+// Look-win log (Team HomeLab idea #8, HQ-0427): how many lines each extra look changed on the last scan, so the lab
+// can see which looks earn their time and retire the weak ones. Counts only, never text; reset when a scan starts.
+const LOOK_NAMES = ['second', 'digits', 'faint', 'colour'];
+let lookWins = Object.fromEntries(LOOK_NAMES.map(n => [n, 0]));
+function resetLookWins() { lookWins = Object.fromEntries(LOOK_NAMES.map(n => [n, 0])); }
+function countLookWin(name) { lookWins[name] += 1; }
+/** The per-look win counts of the last scan, as a fresh copy: { second, digits, faint, colour }. */
+export function lookWinsOfLastScan() { return { ...lookWins }; }
+
 export class OcrUnreadableError extends Error {
     /** `sharp`: the photo itself looked sharp (OCR_SHARP_BLUR), so the card's lettering is what could not be read. */
     constructor(confidence, readableWords, sharp = false) {
@@ -166,6 +218,20 @@ export class OcrTimeoutError extends Error {
     }
 }
 
+/** Thrown inside a scan when one of its steps would ask a reader that was stopped earlier in the same scan; the step keeps the reading it had. */
+export class OcrReaderStoppedError extends Error {
+    constructor() {
+        super('The reader was stopped earlier in this scan');
+        this.name = 'OcrReaderStoppedError';
+    }
+}
+
+/** worker.setParameters, or OcrReaderStoppedError at once when the reader was stopped (it would never answer). */
+function setParams(worker, params) {
+    if (stoppedReaders.has(worker)) return Promise.reject(new OcrReaderStoppedError());
+    return worker.setParameters(params);
+}
+
 /** Thrown when the OCR engine cannot start; the caller should tell the user and leave the form untouched. */
 export class OcrUnavailableError extends Error {
     constructor(reason) {
@@ -195,6 +261,10 @@ export class OcrStartFailedError extends Error {
  * settles, so errors are caught through `errorHandler` and raced against the returned promise.
  */
 async function initOCREngine(timeoutMs, onStep = () => {}) {
+    // Card reading changed since the reader started: retire the old reader and start one with the new models. Not a
+    // shutdown: that would also cancel the scan that is starting now (bench, 2026-12-01).
+    const models = readingModelsFromPage();
+    if (tesseractWorker && tesseractModels !== models) { const old = tesseractWorker; tesseractWorker = null; retire(old); }
     if (tesseractWorker) return tesseractWorker;
     const started = generation;
     if (typeof Tesseract === 'undefined') throw new OcrUnavailableError('Tesseract.js is not loaded');
@@ -209,7 +279,7 @@ async function initOCREngine(timeoutMs, onStep = () => {}) {
     let fail, filesLoaded = false;
     const failed = new Promise((_, reject) => { fail = reject; });
     const timer = setTimeout(() => fail(new OcrUnavailableError(`start-up took longer than ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
-    const created = Promise.resolve().then(() => Tesseract.createWorker('eng', 1, {
+    const created = Promise.resolve().then(() => Tesseract.createWorker(models, 1, {
         workerPath: guardedWorkerUrl(),
         corePath: vendorUrl('core/'),
         langPath: vendorUrl('lang/'),
@@ -233,6 +303,7 @@ async function initOCREngine(timeoutMs, onStep = () => {}) {
         await Promise.race([worker.setParameters({ tessedit_pageseg_mode: OCR_PAGE_SEG_MODE, lstm_choice_mode: '2' }), failed]);
         if (generation !== started) throw new OcrCancelledError();
         tesseractWorker = worker;
+        tesseractModels = models;
         console.log(`[${MODULE_ID}] OCR Worker successfully initialized and locked for offline execution.`);
         return tesseractWorker;
     } catch (error) {
@@ -255,6 +326,7 @@ export function shutdownOCREngine() {
     const worker = tesseractWorker;
     tesseractWorker = null;
     if (worker) retire(worker);
+    shutdownHandwritingReader();
 }
 globalEventBus.subscribe(Events.VAULT_WIPED, shutdownOCREngine);
 globalEventBus.subscribe(Events.MEMORY_PURGED, shutdownOCREngine);
@@ -509,11 +581,11 @@ export function joinDigitsLook(text, words, reread) {
 }
 
 /** The strip of `page` (an image) inside `box`, padded, enlarged and sheared, as a PNG data URL. */
-function stripImage(page, box, shear) {
+function stripImage(page, box, shear, scale = SECOND_LOOK_SCALE) {
     const h = box.y1 - box.y0;
     const x0 = Math.max(0, box.x0 - 0.15 * h), x1 = Math.min(page.naturalWidth, box.x1 + 0.35 * h);
     const y0 = Math.max(0, box.y0 - 0.35 * h), y1 = Math.min(page.naturalHeight, box.y1 + 0.35 * h);
-    const width = Math.round((x1 - x0) * SECOND_LOOK_SCALE), height = Math.round((y1 - y0) * SECOND_LOOK_SCALE);
+    const width = Math.round((x1 - x0) * scale), height = Math.round((y1 - y0) * scale);
     const extra = Math.ceil(Math.abs(shear) * height);
     const canvas = document.createElement('canvas');
     canvas.width = width + extra;
@@ -534,20 +606,30 @@ function stripImage(page, box, shear) {
  * reading wins (secondLookWins). Changes `lines` in place. Best effort: a failure keeps the first reading; only a wipe
  * (OcrCancelledError) ends the scan.
  */
+/** Whether a second-look box is tiny type (under TINY_TYPE_PX tall). */
+export function isTinyType(box) { return !!box && box.y1 - box.y0 < TINY_TYPE_PX; }
+
+/** The lines the second look reads, in order: tiny type first, then least sure first; at most SECOND_LOOK_MAX_LINES. */
+export function secondLookOrder(lines) {
+    return lines.filter(l => l.look)
+        .sort((a, b) => (isTinyType(b.look.box) - isTinyType(a.look.box)) || a.look.confidence - b.look.confidence)
+        .slice(0, SECOND_LOOK_MAX_LINES);
+}
+
 async function secondLook(worker, processedImage, lines, started) {
-    const todo = lines.filter(l => l.look).sort((a, b) => a.look.confidence - b.look.confidence).slice(0, SECOND_LOOK_MAX_LINES);
+    const todo = secondLookOrder(lines);
     if (!todo.length) return;
     const until = Date.now() + SECOND_LOOK_BUDGET_MS;
     try {
         const page = new Image();
         page.src = processedImage;
         await page.decode();
-        await worker.setParameters({ tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE });
+        await setParams(worker, { tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE });
         for (const line of todo) {
             let best = null;
             for (const shear of SECOND_LOOK_SHEARS) {
                 if (Date.now() > until) break;
-                const { data } = await readWithin(worker, stripImage(page, line.look.box, shear), OCR_READ_TIMEOUT_MS);
+                const { data } = await readWithin(worker, stripImage(page, line.look.box, shear, isTinyType(line.look.box) ? TINY_TYPE_SCALE : SECOND_LOOK_SCALE), OCR_READ_TIMEOUT_MS);
                 if (generation !== started) throw new OcrCancelledError();
                 const words = refineLines(data.lines || []).flatMap(l => l.words).filter(w => w.text && w.text.trim());
                 if (!words.length) continue;
@@ -557,6 +639,7 @@ async function secondLook(worker, processedImage, lines, started) {
             }
             const text = secondLookWins(line.look.confidence, best) && joinSecondLook(line.text, line.look.word, best.text);
             if (!text) continue;
+            countLookWin('second');
             console.log(`[${MODULE_ID}] Second look: a line read again with confidence ${Math.round(best.confidence)} (was ${Math.round(line.look.confidence)})`);
             line.alts = mergeReadingAlts(line.text, line.alts, text, altsForText(text, [...line.look.before, ...best.words]));
             line.text = text;
@@ -598,7 +681,7 @@ async function digitsLook(worker, processedImage, lines, started) {
         const page = new Image();
         page.src = processedImage;
         await page.decode();
-        await worker.setParameters({ tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE, tessedit_char_whitelist: DIGITS_LOOK_CHARS });
+        await setParams(worker, { tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE, tessedit_char_whitelist: DIGITS_LOOK_CHARS });
         for (const line of todo) {
             let best = null;
             for (const shear of DIGITS_LOOK_SHEARS) {
@@ -613,6 +696,7 @@ async function digitsLook(worker, processedImage, lines, started) {
             }
             const text = digitsLookWins(line.digits, best) && joinDigitsLook(line.text, line.digits.words, best.text);
             if (!text) continue;
+            countLookWin('digits');
             console.log(`[${MODULE_ID}] Digits look: a phone number read again in digits only, confidence ${Math.round(best.confidence)} (was ${Math.round(line.digits.confidence)})`);
             const all = [...line.digits.before, ...best.words, ...line.digits.after];
             line.alts = mergeReadingAlts(line.text, line.alts, text, altsForText(text, all));
@@ -668,7 +752,7 @@ async function faintLook(worker, processedImage, data, found, started) {
         const page = new Image();
         page.src = processedImage;
         await page.decode();
-        await worker.setParameters({ tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE });
+        await setParams(worker, { tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE });
         const known = new Set(found.map(l => l.text.toLowerCase()));
         for (const band of bands) {
             if (Date.now() > until) break;
@@ -682,6 +766,7 @@ async function faintLook(worker, processedImage, data, found, started) {
             const text = trimStripText(words.map(w => w.text).join(' '));
             const real = words.some(w => w.confidence >= 60 && (w.text.match(/[A-Za-z0-9]/g) || []).length >= 3);
             if (!text || !real || confidence < FAINT_LOOK_MIN_CONFIDENCE || known.has(text.toLowerCase())) continue;
+            countLookWin('faint');
             console.log(`[${MODULE_ID}] Faint look: a light line read with confidence ${confidence}`);
             known.add(text.toLowerCase());
             const at = found.findIndex(l => l.y > band.y0);
@@ -696,6 +781,93 @@ async function faintLook(worker, processedImage, data, found, started) {
     }
 }
 
+/** The colour photo `imageSrc` at the reader's size (readerScale), as { rgba, width, height }. */
+async function colourAtReaderSize(imageSrc) {
+    const img = new Image();
+    img.src = imageSrc;
+    await img.decode();
+    const scale = readerScale(Math.max(img.naturalWidth, img.naturalHeight) || 1);
+    const width = Math.max(1, Math.round(img.naturalWidth * scale)), height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+    return { rgba: ctx.getImageData(0, 0, width, height).data, width, height };
+}
+
+/** A grey strip (bandStrip) as a PNG data URL, enlarged SECOND_LOOK_SCALE times like the other strips. */
+function stripDataUrl({ gray, width, height }) {
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(width, height);
+    for (let i = 0; i < gray.length; i++) { img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = gray[i]; img.data[i * 4 + 3] = 255; }
+    ctx.putImageData(img, 0, 0);
+    const big = document.createElement('canvas');
+    big.width = Math.round(width * SECOND_LOOK_SCALE);
+    big.height = Math.round(height * SECOND_LOOK_SCALE);
+    const bctx = big.getContext('2d');
+    bctx.imageSmoothingEnabled = true;
+    bctx.imageSmoothingQuality = 'high';
+    bctx.drawImage(c, 0, 0, big.width, big.height);
+    return big.toDataURL('image/png');
+}
+
+/**
+ * Colour look: wide coloured bands no reading covers (findColourBands) are read again in their best colour channel,
+ * flipped dark-on-light, and each sure line with a real word is added to `found` in its place from the top. Only for
+ * an upright reading (the colour photo is not turned). Changes `found` in place; best effort like the other looks.
+ */
+async function colourLook(worker, imageSrc, data, found, started) {
+    const lineHeight = usualLineHeight(data.lines);
+    if (!lineHeight || !found.length || found.some(l => l.y === undefined)) return;
+    const until = Date.now() + COLOUR_LOOK_BUDGET_MS;
+    try {
+        const photo = await colourAtReaderSize(imageSrc);
+        const boxes = (data.lines || []).filter(l => l && l.bbox && String(l.text || '').trim()).map(l => l.bbox);
+        const bands = findColourBands(photo.rgba, photo.width, photo.height, boxes, lineHeight);
+        if (!bands.length) return;
+        const known = new Set(found.map(l => l.text.toLowerCase()));
+        for (const band of bands) {
+            if (Date.now() > until) break;
+            const strip = bandStrip(photo.rgba, photo.width, band);
+            const { data: read } = await readWithin(worker, stripDataUrl(strip), OCR_READ_TIMEOUT_MS);
+            if (generation !== started) throw new OcrCancelledError();
+            for (const line of (read.lines || [])) {
+                const words = (line.words || []).filter(w => w.text && w.text.trim());
+                const confidence = meanConfidence(words);
+                const text = trimStripText(words.map(w => w.text).join(' '));
+                const real = words.some(w => w.confidence >= 60 && (w.text.match(/[A-Za-z0-9]/g) || []).length >= 3);
+                if (!text || !real || confidence < COLOUR_LOOK_MIN_CONFIDENCE || known.has(text.toLowerCase())) continue;
+                countLookWin('colour');
+                console.log(`[${MODULE_ID}] Colour look: a line on a coloured band read in the ${strip.channel} channel${strip.flipped ? ', flipped' : ''}, confidence ${confidence}`);
+                known.add(text.toLowerCase());
+                const y = band.y0 + (line.bbox ? Math.round(line.bbox.y0 / SECOND_LOOK_SCALE) : 0);
+                const at = found.findIndex(l => l.y > y);
+                const unsure = words.filter(w => w.confidence < OCR_UNSURE_WORD_CONFIDENCE).map(w => w.text.trim()).filter(t => t.length > 1);
+                found.splice(at < 0 ? found.length : at, 0, { text, icon: null, alts: [], unsure, confidence, y });
+            }
+        }
+    } catch (error) {
+        if (error instanceof OcrCancelledError) throw error;
+        console.warn(`[${MODULE_ID}] Colour look stopped, nothing added:`, error);
+    }
+}
+
+/**
+ * How big a line is printed (HQ-0427: the biggest line near the top is most often the name, a clue the field mapper
+ * never had): { size } = the line's height over a usual line's height (usualLineHeight), to two places, or {} when
+ * either is unknown. A ratio, not pixels, so it means the same at any photo size.
+ */
+export function lineSize(line, usual) {
+    const h = line && line.bbox ? line.bbox.y1 - line.bbox.y0 : 0;
+    return h > 0 && usual > 0 ? { size: Math.round((h / usual) * 100) / 100 } : {};
+}
+
 /**
  * Icons in front of each OCR line (phone handset, envelope, social logo...). Best effort: any failure means no icons,
  * never a failed scan. Returns [{ text, icon, alts, unsure, confidence, look? }] in card order (lines that were only an icon are dropped);
@@ -705,9 +877,10 @@ async function faintLook(worker, processedImage, data, found, started) {
  */
 async function linesWithIcons(processedImage, data) {
     const lines = refineLines(data.lines || []);
+    const usual = usualLineHeight(data.lines);
     if (!lines.length) return String(data.text || '').split('\n').map(text => ({ text: text.trim(), icon: null, alts: [], unsure: [] })).filter(l => l.text);
     const withAlts = (found) => found.map((l, i) => {
-        const out = { text: l.text, icon: l.icon, alts: altsForText(l.text, lines[i].words), unsure: unsureWords(l.text, lines[i].words), confidence: meanConfidence(lines[i].words), y: lines[i].bbox ? lines[i].bbox.y0 : undefined };
+        const out = { text: l.text, icon: l.icon, alts: altsForText(l.text, lines[i].words), unsure: unsureWords(l.text, lines[i].words), confidence: meanConfidence(lines[i].words), y: lines[i].bbox ? lines[i].bbox.y0 : undefined, ...lineSize(lines[i], usual) };
         const look = secondLookTarget(lines[i], out.unsure), digits = digitsLookTarget(lines[i]);
         return { ...out, ...(look ? { look } : {}), ...(digits ? { digits } : {}) };
     }).filter(l => l.text);
@@ -731,28 +904,43 @@ async function linesWithIcons(processedImage, data) {
  * longer than `readTimeoutMs` (the engine is restarted), and with OcrCancelledError when a wipe stopped it.
  * A reading under OCR_MIN_CONFIDENCE with at least OCR_CHECK_MIN_WORDS readable words is not rejected: it comes back with
  * `lowConfidence: true`, on the result and on every line, so the review asks the user to check each line.
+ * `handwriting: true` (the user's Handwritten choice) keeps a reading that would be turned down when it has at least
+ * HANDWRITING_MIN_WORDS readable words, as `lowConfidence` (every line checked); a reading with none is still turned down.
  * `gate: false` (lab use only) returns a reading that failed the unreadable check instead of rejecting it, with
  * `failedGate: { confidence, readableWords, sharp }`, so the lab can score what that check throws away.
  */
-export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOUT_MS, readTimeoutMs = OCR_READ_TIMEOUT_MS, onStatus = () => {}, gate = true } = {}) {
+export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOUT_MS, readTimeoutMs = OCR_READ_TIMEOUT_MS, onStatus = () => {}, gate = true, handwriting = false } = {}) {
     console.log(`[${MODULE_ID}] Starting OCR extraction pipeline...`);
     const started = generation;
+    resetLookWins();
     let cancel;
     const cancelled = new Promise((_, reject) => { cancel = reject; });
     cancelled.catch(() => {});
     cancelRunning = cancel;
     try {
-        return await Promise.race([scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate), cancelled]);
+        return await Promise.race([scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting), cancelled]);
     } finally {
         if (cancelRunning === cancel) cancelRunning = null;
     }
 }
 
-async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate) {
+async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting) {
     // Preparing the photo counts as start-up: a photo the browser never finishes decoding ends at the same time limit.
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new OcrUnavailableError(`preparing the photo took longer than ${Math.round(initTimeoutMs / 1000)} s`)), initTimeoutMs); });
-    const processedImage = await Promise.race([preProcessImageBuffer(imageSrc), late]).finally(() => clearTimeout(timer));
+    let processedImage = await Promise.race([preProcessImageBuffer(imageSrc), late]).finally(() => clearTimeout(timer));
+    // Handwritten mode reads with the AccuScan handwriting reader first (raven575's pick, 2026-12-03 21:17 UTC). If it
+    // cannot start, finds no writing or reads nothing, the usual reader reads the photo in Handwritten mode as before.
+    if (handwriting) {
+        const hw = await readHandwritingTurns(processedImage, { startTimeoutMs: initTimeoutMs, readTimeoutMs, onStarting: (f) => onStatus('starting', f), onReading: () => onStatus('reading') }, started)
+            .catch((error) => {
+                if (error instanceof OcrCancelledError) throw error;
+                console.warn(`[${MODULE_ID}] Handwriting reader: ${error.message}; reading with the usual reader`);
+                return null;
+            });
+        if (generation !== started) throw new OcrCancelledError();
+        if (hw) return handwritingResult(hw);
+    }
     // Each start-up step moves the "Preparing the reader" percentage, so a slow first load (about 7 MB) is seen moving
     // and not taken for a freeze (raven575's first phone run of 0.8, 2026-11-03).
     // Only start-up steps: the same logger also reports "recognizing text" while reading, which must not relabel the read.
@@ -787,14 +975,25 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     }
     if (generation !== started) throw new OcrCancelledError();
     if (Math.round(result.data.confidence || 0) < SECOND_BINARIZE_BELOW) result = await secondBinarize(worker, processedImage, result, readTimeoutMs, started);
+    // A card held the other way reads as near nothing: the photo is read turned a quarter each way and the best kept.
+    const turn = await tryTurns(worker, processedImage, result, readTimeoutMs, started);
+    if (generation !== started) throw new OcrCancelledError();
+    processedImage = turn.image;
+    result = turn.result;
+    if (turn.quarter && Math.round(result.data.confidence || 0) < SECOND_BINARIZE_BELOW) result = await secondBinarize(worker, processedImage, result, readTimeoutMs, started);
     const text = result.data.text || '';
     const confidence = Math.round(result.data.confidence || 0);
-    const readableWords = (result.data.words || []).filter(w => w.confidence >= 60 && /[A-Za-z0-9]{2,}/.test(w.text)).length;
+    const readableWords = readableWordCount(result.data);
 
     console.log(`[${MODULE_ID}] OCR extraction complete. Confidence ${confidence}, ${readableWords} readable words, raw text length ${text.length}`);
     let failedGate = null;
     let lowConfidence = false;
-    if (gate && confidence < OCR_MIN_CONFIDENCE && readableWords >= OCR_CHECK_MIN_WORDS) {
+    const turnedDown = confidence < OCR_MIN_CONFIDENCE || readableWords < OCR_MIN_READABLE_WORDS;
+    if (gate && handwriting && turnedDown && readableWords >= HANDWRITING_MIN_WORDS) {
+        // Handwritten mode: a shaky reading is kept and every line is marked to check, rather than turned down.
+        console.log(`[${MODULE_ID}] Handwritten: confidence ${confidence} with ${readableWords} readable words kept, every line marked to check`);
+        lowConfidence = true;
+    } else if (gate && confidence < OCR_MIN_CONFIDENCE && readableWords >= OCR_CHECK_MIN_WORDS) {
         // Unsure overall but with many readable words: kept, and every line goes to the review marked for checking.
         console.log(`[${MODULE_ID}] Low confidence with ${readableWords} readable words: kept, every line marked to check`);
         lowConfidence = true;
@@ -815,15 +1014,84 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     if (generation !== started) throw new OcrCancelledError();
     await faintLook(worker, processedImage, result.data, found, started);
     if (generation !== started) throw new OcrCancelledError();
+    if (!turn.quarter) await colourLook(worker, imageSrc, result.data, found, started);
+    if (generation !== started) throw new OcrCancelledError();
     const lines = found.map(({ look, digits, y, ...line }) => (lowConfidence ? { ...line, lowConfidence: true } : line));
     // Where each line sits, in the reader's pixels (the photo times readerScale): the logo finder blanks out the contact
-    // text with these (logoGuess.js). Boxes and text only, like the lines themselves.
+    // text with these (logoGuess.js). Boxes and text only, like the lines themselves. A turned reading's boxes are put
+    // back on the upright photo, which is the one the logo finder looks at.
     const boxes = (result.data.lines || []).filter(l => l && l.bbox && String(l.text || '').trim())
-        .map(l => ({ text: String(l.text).trim(), confidence: Math.round(l.confidence || 0), bbox: { x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1 } }));
+        .map(l => ({ text: String(l.text).trim(), confidence: Math.round(l.confidence || 0), bbox: unturnBox({ x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1 }, turn.quarter, turn.width, turn.height) }));
     // A signal only: the text itself is contact data and goes back to the caller, never onto the bus.
     globalEventBus.publish(Events.OCR_TEXT_EXTRACTED, { sourceModule: MODULE_ID, confidence, icons: lines.filter(l => l.icon).length, timestamp: Date.now() });
     if (failedGate) return { text, confidence, lines, boxes, failedGate };
     return lowConfidence ? { text, confidence, lines, boxes, lowConfidence } : { text, confidence, lines, boxes };
+}
+
+/**
+ * The handwriting reader's lines as a scan result: every line marked to check (`lowConfidence`), since even the best
+ * handwriting reader gets about half the characters right on real handwriting (bake-off, 2026-12-03). `reader` says
+ * which reader read it. No icons or second guesses: those come from the Tesseract reader only.
+ */
+export function handwritingResult({ lines, boxes }) {
+    const confidence = Math.round(lines.reduce((s, l) => s + l.confidence, 0) / Math.max(1, lines.length));
+    globalEventBus.publish(Events.OCR_TEXT_EXTRACTED, { sourceModule: MODULE_ID, confidence, icons: 0, timestamp: Date.now() });
+    return {
+        text: lines.map(l => l.text).join('\n'),
+        confidence,
+        lines: lines.map(l => ({ text: l.text, icon: null, alts: [], unsure: [], confidence: l.confidence, lowConfidence: true })),
+        boxes,
+        lowConfidence: true,
+        reader: 'handwriting'
+    };
+}
+
+/** How much a handwriting reading says: the letters and digits read, each line weighted by how sure the reader was. */
+export function handwritingScore(hw) {
+    if (!hw) return 0;
+    return hw.lines.reduce((sum, l) => sum + (String(l.text).match(/[A-Za-z0-9]/g) || []).length * (l.confidence || 0) / 100, 0);
+}
+
+/** The average number of characters in a reading's lines. */
+function averageLineLength(hw) {
+    return hw.lines.reduce((n, l) => n + l.text.length, 0) / Math.max(1, hw.lines.length);
+}
+
+/** Whether a handwriting reading is weak enough to try the photo turned a quarter: nothing read, one line, or unsure. */
+export function shouldTryHandwritingTurns(hw) {
+    if (!hw || hw.lines.length < 2) return true;
+    return handwritingScore(hw) / hw.lines.reduce((n, l) => n + l.text.length, 0) < HANDWRITING_TURN_BELOW / 100;
+}
+
+/**
+ * The handwriting reader on the photo, then (when that reading is weak, shouldTryHandwritingTurns) on the photo turned
+ * a quarter each way, keeping the reading that says the most (handwritingScore), at least HANDWRITING_TURN_GAIN times
+ * the upright one, with lines of HANDWRITING_TURN_MIN_LINE characters on average, stopping at the first strong one. Boxes from a turned photo are put back on the upright one. A note photographed sideways read as
+ * nothing (raven575's phone test, 2026-12-04). Rejects only when the upright read fails; a turned read that fails is skipped.
+ */
+async function readHandwritingTurns(processedImage, options, started) {
+    let best = await readHandwriting(processedImage, options);
+    if (!shouldTryHandwritingTurns(best)) return best;
+    let bestScore = handwritingScore(best);
+    const upright = bestScore;
+    for (const quarter of [1, 3]) {
+        if (generation !== started) throw new OcrCancelledError();
+        try {
+            const turned = await turnImage(processedImage, quarter);
+            const hw = await readHandwriting(turned.image, options);
+            const score = handwritingScore(hw);
+            console.log(`[${MODULE_ID}] Handwriting turned ${quarter * 90}°: score ${score.toFixed(1)} (upright ${upright.toFixed(1)})`);
+            if (hw && score > bestScore && score >= upright * HANDWRITING_TURN_GAIN && averageLineLength(hw) >= HANDWRITING_TURN_MIN_LINE) {
+                bestScore = score;
+                best = { lines: hw.lines, boxes: hw.boxes.map(b => ({ ...b, bbox: unturnBox(b.bbox, quarter, turned.width, turned.height) })) };
+                // A strong reading this way round needs no read the other way (a read is seconds on a phone).
+                if (!shouldTryHandwritingTurns(best)) break;
+            }
+        } catch (error) {
+            console.warn(`[${MODULE_ID}] Reading the handwriting turned ${quarter * 90}° stopped, kept the best so far: ${error.message}`);
+        }
+    }
+    return best;
 }
 
 /**
@@ -832,7 +1100,7 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
  */
 async function secondBinarize(worker, processedImage, first, timeoutMs, started) {
     try {
-        await worker.setParameters({ thresholding_method: THRESHOLD_LOCAL });
+        await setParams(worker, { thresholding_method: THRESHOLD_LOCAL });
         const second = await readWithin(worker, processedImage, timeoutMs);
         if (generation !== started) throw new OcrCancelledError();
         const was = Math.round(first.data.confidence || 0), now = Math.round(second.data.confidence || 0);
@@ -847,6 +1115,82 @@ async function secondBinarize(worker, processedImage, first, timeoutMs, started)
     }
 }
 
+/** Readable words in a reading: confidence 60+ and two letters or digits in a row (the same count the gate uses). */
+export function readableWordCount(data) {
+    return ((data && data.words) || []).filter(w => w.confidence >= 60 && /[A-Za-z0-9]{2,}/.test(w.text)).length;
+}
+
+/**
+ * Whether a reading is weak enough to try the photo turned a quarter: under OCR_MIN_CONFIDENCE, or with fewer than
+ * OCR_MIN_READABLE_WORDS readable words (the readings the gate would reject or mark to check; a sure short card is read
+ * once). A card held the other way (portrait in a landscape frame, or the reverse) reads
+ * as near nothing (raven575's Play 695 test, 2026-11-24: "It needs to work out which way the card is turned").
+ */
+export function shouldTryTurns(confidence, readableWords) {
+    return confidence < OCR_MIN_CONFIDENCE || readableWords < OCR_MIN_READABLE_WORDS;
+}
+
+/** Whether a turned reading beats the upright one: at least 2 more readable words, and no less sure overall. */
+export function turnedWins(first, turned) {
+    return turned.readableWords >= first.readableWords + 2 && turned.confidence >= first.confidence;
+}
+
+/**
+ * A box read on a picture turned `quarter` quarter-turns clockwise (1 or 3), put back on the upright picture
+ * (`width` x `height`, the upright size), so the logo finder blanks the right spots (logoGuess.js).
+ */
+export function unturnBox(box, quarter, width, height) {
+    if (quarter === 1) return { x0: box.y0, y0: height - box.x1, x1: box.y1, y1: height - box.x0 };
+    if (quarter === 3) return { x0: width - box.y1, y0: box.x0, x1: width - box.y0, y1: box.x1 };
+    return { ...box };
+}
+
+/** A prepared photo (data URL) turned `quarter` quarter-turns clockwise, as { image, width, height } of the upright one. */
+function turnImage(imageSrc, quarter) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const w = img.width, h = img.height, canvas = document.createElement('canvas');
+                canvas.width = h; canvas.height = w;
+                const ctx = canvas.getContext('2d');
+                ctx.translate(h / 2, w / 2);
+                ctx.rotate(quarter * Math.PI / 2);
+                ctx.drawImage(img, -w / 2, -h / 2);
+                resolve({ image: canvas.toDataURL('image/png'), width: w, height: h });
+            } catch (err) { reject(err); }
+        };
+        img.onerror = (err) => reject(new Error(`Failed to load the photo to turn it: ${err}`));
+        img.src = imageSrc;
+    });
+}
+
+/**
+ * The photo read turned a quarter each way when the upright reading is weak (shouldTryTurns); the best reading
+ * (turnedWins) is returned with the picture it came from. Best effort: a failure keeps the upright reading; only a
+ * wipe (OcrCancelledError) ends the scan. `quarter` is 0 when the upright reading stays.
+ */
+async function tryTurns(worker, processedImage, first, timeoutMs, started) {
+    let best = { result: first, image: processedImage, quarter: 0, confidence: Math.round(first.data.confidence || 0), readableWords: readableWordCount(first.data) };
+    if (!shouldTryTurns(best.confidence, best.readableWords)) return best;
+    for (const quarter of [1, 3]) {
+        try {
+            const turned = await turnImage(processedImage, quarter);
+            const result = await readWithin(worker, turned.image, timeoutMs);
+            if (generation !== started) throw new OcrCancelledError();
+            const next = { result, image: turned.image, quarter, width: turned.width, height: turned.height, confidence: Math.round(result.data.confidence || 0), readableWords: readableWordCount(result.data) };
+            console.log(`[${MODULE_ID}] Turned ${quarter * 90}°: confidence ${next.confidence}, ${next.readableWords} readable words (best so far ${best.confidence}, ${best.readableWords})`);
+            if (turnedWins(best, next)) best = next;
+        } catch (error) {
+            if (error instanceof OcrCancelledError) throw error;
+            console.warn(`[${MODULE_ID}] Reading the photo turned ${quarter * 90}° stopped, kept the best so far:`, error);
+            // A read past its time limit retired the worker: no more turns with it.
+            if (error instanceof OcrTimeoutError || error instanceof OcrReaderStoppedError) break;
+        }
+    }
+    return best;
+}
+
 /** A crash inside the engine's WebAssembly (not a timeout, a cancel or a photo it could not read). */
 export function isEngineCrash(error) {
     if (!error || error instanceof OcrTimeoutError || error instanceof OcrCancelledError || error instanceof OcrUnavailableError || error instanceof OcrStartFailedError) return false;
@@ -856,6 +1200,7 @@ export function isEngineCrash(error) {
 
 /** worker.recognize, or OcrTimeoutError after `timeoutMs`; a worker that ran out of time is stopped, so the next scan starts a fresh one. */
 async function readWithin(worker, image, timeoutMs) {
+    if (stoppedReaders.has(worker)) throw new OcrReaderStoppedError();
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new OcrTimeoutError(timeoutMs)), timeoutMs); });
     try {

@@ -77,7 +77,8 @@ async function renderMirroredCard(page) {
   const dataUrl = await page.evaluate(() => {
     const c = document.createElement('canvas'); c.width = 1050; c.height = 600;
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#111';
-    x.translate(c.width, c.height); x.scale(-1, -1);
+    // Mirrored left to right: no quarter turn makes it readable (an upside-down card is read since Play 695's turn retry)
+    x.translate(c.width, 0); x.scale(-1, 1);
     const lines = [['bold 56px Arial', 'Maria Gonzalez'], ['34px Arial', 'Director of Engineering'], ['30px Arial', '+1 (312) 555-0147'], ['30px Arial', 'maria.gonzalez@northwind.com']];
     let y = 120; for (const [f, t] of lines) { x.font = f; x.fillText(t, 70, y); y += 110; }
     return c.toDataURL('image/png');
@@ -721,7 +722,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   await page.click('#navSettings');
   ok('the cog opens Settings (0.8 sheet): theme swatches, Appearance, the six styles, text size, font, the Left-handed, colour-blind, texture and Plain look switches, and the disclaimer', await page.isVisible('#settingsSheet') && await page.isVisible('#handToggle') && await page.isVisible('#cbToggle') && await page.isVisible('#dyslexiaToggle') && await page.isVisible('#themeSummary')
     && await page.isVisible('#appearanceChips') && (await page.$$eval('#styleChips button', bs => bs.map(b => b.textContent).join())) === 'Herd,Material,iOS,Windows,GNOME,KDE'
-    && await page.isVisible('#sizeRange') && await page.isVisible('#fontSelect') && await page.isVisible('#texToggle') && await page.$eval('#plainToggle', c => c.disabled === (document.documentElement.dataset.edition === 'plain')) && (EDITION_PLAIN ? /This is the Plain edition/ : /Hides the Herd pilots and art/).test(await text('plainNote'))
+    && await page.isVisible('#sizeRange') && await page.isVisible('#fontSelect') && await page.isVisible('#texToggle') && await page.$eval('#plainToggle', c => c.disabled === (document.documentElement.dataset.edition === 'plain')) && (EDITION_PLAIN ? /This is the Plain edition/ : /No animal characters or pictures/).test(await text('plainNote'))
     && (await text('settingsNote')) === 'vCGE keeps one small settings file on this device (hand, colors, theme, appearance, style, texture, font, text size, wipe time, Plain look, the opening splash, screen language, and whether you have seen the tour). Nothing you scan, upload or type is ever saved.');
   // raven575 (2026-11-03): the theme box starts closed, naming the theme in use; one tap shows the 3 quick picks, More themes stays closed
   ok('the theme box starts closed and names Herd; no swatch shows until it is opened', !(await page.$eval('#themePicker', d => d.open)) && (await text('themeSummaryName')) === 'Herd'
@@ -1192,9 +1193,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     pL.on('request', r => asked.push(r.url()));
     await pL.goto(ORIGIN); await pL.waitForTimeout(400);
     const tl = id => pL.$eval('#' + id, el => el.textContent.trim());
-    ok('language: English by default (device in English), html lang en, the picker lists Device language, English, Español',
+    ok('language: English by default (device in English), html lang en, the picker lists Device language, English, Español, Português (Brasil)',
       (await pL.evaluate(() => document.documentElement.lang)) === 'en' && (await tl('settingsTitle')) === 'Settings'
-      && (await pL.$$eval('#langSelect option', os => os.map(o => o.textContent).join())) === 'Device language,English,Español');
+      && (await pL.$$eval('#langSelect option', os => os.map(o => o.textContent).join())) === 'Device language,English,Español,Português (Brasil)');
     await pL.click('#navSettings'); await pL.waitForTimeout(200);
     await pL.selectOption('#langSelect', '2');
     await pL.waitForFunction(() => document.documentElement.lang === 'es', null, { timeout: 5000 }).catch(() => {});
@@ -1205,6 +1206,14 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('language: Español swaps the words at once (Settings, Welcome, labels, On / Off), html lang es, saved as lang=2',
       es.lang === 'es' && es.title === 'Ajustes' && es.welcome === 'Escanea una tarjeta. Guarda el contacto.' && es.close === 'Cerrar' && /^(Sí|No)$/.test(es.onoff || '')
       && /(^|;)lang=2(;|$)/.test(es.saved || '') && es.opt === 'Del dispositivo', JSON.stringify(es));
+    // Card reading (raven575 2026-12-01): Same as screens reads Spanish with Spanish screens; an explicit English pick wins
+    const rd = await pL.evaluate(() => ({ read: document.documentElement.dataset.read, opts: [...document.querySelectorAll('#readSelect option')].map(o => o.value).join() }));
+    await pL.selectOption('#readSelect', '1');
+    const rdEn = await pL.evaluate(() => ({ read: document.documentElement.dataset.read, saved: localStorage.getItem('vcge_settings') }));
+    await pL.selectOption('#readSelect', '0');
+    ok('reading: Spanish screens read English + Español; picking English reads English only and is saved as read=1',
+      rd.read === 'eng+spa' && rd.opts === '0,1,2,3' && rdEn.read === 'eng' && /(^|;)read=1(;|$)/.test(rdEn.saved || '')
+      && (await pL.evaluate(() => document.documentElement.dataset.read)) === 'eng+spa', JSON.stringify({ rd, rdEn }));
     ok('language: the tagline stays "Operation: Never Lose Contact" in Spanish (Locked; plain has no tagline)', EDITION_PLAIN ? es.tagline === null || es.tagline === 'Operation: Never Lose Contact' : es.tagline === 'Operation: Never Lose Contact', es.tagline);
     await pL.click('#texToggle'); await pL.waitForTimeout(100);
     ok('language: a word a module changes later is translated too (the switch reads No once turned off)', (await pL.$eval('#texToggle', sw => sw.previousElementSibling.textContent)) === 'No');
@@ -1227,6 +1236,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await pL.click('#navSettings'); await pL.waitForTimeout(200);
     await pL.selectOption('#langSelect', '1');
     await pL.waitForFunction(() => document.documentElement.lang === 'en', null, { timeout: 5000 }).catch(() => {});
+    ok('reading: back on English screens, Same as screens reads English only', (await pL.evaluate(() => document.documentElement.dataset.read)) === 'eng');
     ok('language: English puts every line back as it was', (await tl('settingsTitle')) === 'Settings' && (await tl('welcomeTitle')) === 'Scan a card. Keep the contact.'
       && (await pL.$eval('#settingsSheet [data-sheet-close]', b => b.getAttribute('aria-label'))) === 'Close' && /(^|;)lang=1(;|$)/.test(await pL.evaluate(() => localStorage.getItem('vcge_settings'))));
     ok('language: the Spanish pack and everything else came from vCGE itself (same origin)', asked.length > 0 && asked.every(u => u.startsWith(ORIGIN) || u.startsWith('data:') || u.startsWith('blob:')), JSON.stringify(asked.filter(u => !u.startsWith(ORIGIN))));
@@ -1238,6 +1248,20 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('language: a device set to Spanish opens in Spanish by itself, and nothing is written for it', (await pD.evaluate(() => document.documentElement.lang)) === 'es'
       && (await pD.$eval('#settingsTitle', el => el.textContent.trim())) === 'Ajustes' && !/lang=/.test((await pD.evaluate(() => localStorage.getItem('vcge_settings'))) || ''));
     await ctxD.close();
+    // Português (Brasil), wave 1's second pack (raven575 2026-12-01): a Brazilian device opens in it; the country list
+    // shows Portuguese names while each option's value (what goes into the contact) stays English
+    const ctxP = await newContext({ locale: 'pt-BR' });
+    const pP = await ctxP.newPage();
+    await pP.goto(ORIGIN); await pP.waitForTimeout(400);
+    await pP.waitForFunction(() => document.documentElement.lang === 'pt-BR', null, { timeout: 5000 }).catch(() => {});
+    const ptv = await pP.evaluate(() => ({ lang: document.documentElement.lang, title: document.getElementById('settingsTitle').textContent.trim(),
+      welcome: document.getElementById('welcomeTitle').textContent.trim(), tagline: document.getElementById('welcomeTagline')?.textContent.trim() ?? null,
+      country: document.querySelector('#country option:checked')?.textContent, cval: document.getElementById('country').value, saved: localStorage.getItem('vcge_settings'), read: document.documentElement.dataset.read }));
+    ok('language: a device set to Brazilian Portuguese opens in Português by itself (html lang pt-BR, reading English + Portuguese), nothing written for it',
+      ptv.lang === 'pt-BR' && ptv.read === 'eng+por' && ptv.title === 'Configurações' && ptv.welcome === 'Escaneie um cartão. Guarde o contato.' && !/lang=/.test(ptv.saved || ''), JSON.stringify(ptv));
+    ok('language: Português keeps the tagline (Locked) and the country value in English', (EDITION_PLAIN ? ptv.tagline === null || ptv.tagline === 'Operation: Never Lose Contact' : ptv.tagline === 'Operation: Never Lose Contact')
+      && ptv.country === 'Estados Unidos' && ptv.cval === 'United States', JSON.stringify(ptv));
+    await ctxP.close();
   }
 
   // Quick unlock: 4-digit session PIN after a lock (idle, screen off, Lock button); the card is held in memory only,
@@ -2702,12 +2726,14 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       return c.toDataURL('image/png');
     });
     await pQ.setInputFiles('#imageUpload', { name: 'qr-card.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') }); await pQ.waitForTimeout(300);
+    // Counts reader start-ups: a code holding a whole contact needs none (raven575, 2026-11-27, HQ-0427)
+    await pQ.evaluate(() => { const real = window.Tesseract.createWorker; window.__readers = 0; window.Tesseract.createWorker = (...args) => { window.__readers++; return real(...args); }; });
     await pQ.click('#runOcrBtn');
     await readEnds(pQ);
     const lines = await pQ.$$eval('#ocrLines input[id^="ocrLineText"]', els => els.map(e => e.value));
     const summary = await pQ.textContent('#ocrSummary');
     ok('printed QR: the code\'s name, title and company come first and fill the fields', lines[0] === 'Jane Rivera' && lines[1] === 'Studio Manager' && lines[2] === 'Northwind Studio' && summary.includes('Northwind Studio'), JSON.stringify({ lines, summary }));
-    ok('printed QR: the printed lines for the same fields are set to Ignore with a note', (await pQ.$$('#ocrLines [id^="ocrLineCheck"]')).length >= 2, JSON.stringify(lines));
+    ok('printed QR: a code holding a whole contact fills the card without reading its text (no reader started, only the code\'s lines)', await pQ.evaluate(() => window.__readers) === 0 && lines.length === 5 && lines.includes('jane@northwind.example'), JSON.stringify(lines));
     await ctxQ.close();
   });
 
@@ -2930,6 +2956,12 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const notice = await p.textContent('#ocrRetakeNotice');
     ok('sharp unreadable photo: the advice names the lettering, not blur', await p.isVisible('#ocrRetakeNotice') && notice.includes('lettering') && !notice.includes('blurry'), `${notice} ${await readStage(p)}`);
     ok('sharp unreadable photo: Type it in, Retake photo and Try again are offered', await p.isVisible('#typeItInBtn') && await p.isVisible('#retakePhotoBtn') && await p.isVisible('#runOcrBtn') && (await p.textContent('#runOcrBtn')).trim() === 'Try again');
+    // Handwritten choice (handwriting plan step 4, 2026-12-01): the advice names it, and the button toggles on and off
+    ok('sharp unreadable photo: the advice points to the Handwritten choice', notice.includes('Handwritten') && await p.isVisible('#handwrittenBtn') && (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'false', notice);
+    await p.click('#handwrittenBtn');
+    const pressedOn = await p.getAttribute('#handwrittenBtn', 'aria-pressed');
+    await p.click('#handwrittenBtn');
+    ok('Handwritten toggles on and off (aria-pressed)', pressedOn === 'true' && (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'false', pressedOn);
     // Try again reads the same photo once more: the notice goes while it reads, then comes back for this photo
     await p.click('#runOcrBtn');
     const hidWhileReading = await p.waitForSelector('#ocrRetakeNotice', { state: 'hidden', timeout: 5000 }).then(() => true, () => false);
@@ -2942,6 +2974,67 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   });
 
   // Crooked photo: drag the corners onto the card, extract, fix a line, change a picker, fill the form
+  // Handwritten mode reads with the AccuScan handwriting model (raven575's pick, 2026-12-03 21:17 UTC): a made-up handwritten
+  // note in a slanted pen-like style, read line by line by the bundled model (under the app's own CSP, no internet), every line to check
+  await rerunIfPageCrashed('handwritten note', async () => {
+    const ctx = await newContext();
+    const p = await ctx.newPage();
+    const egress = [];
+    p.on('request', r => { const u = new URL(r.url()); if (!/^(data|blob):$/.test(u.protocol) && u.origin !== new URL(ORIGIN).origin) egress.push(u.origin); });
+    await p.goto(ORIGIN); await p.waitForTimeout(300);
+    const dataUrl = await p.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 1050; c.height = 600;
+      const x = c.getContext('2d'); x.fillStyle = '#fbfaf5'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#1d2a6b';
+      const lines = [['italic 64px serif', 'Juniper Vale'], ['italic 52px serif', 'call 555 0119'], ['italic 52px serif', 'Tuesday at noon']];
+      let y = 150; for (const [f, t] of lines) { x.font = f; x.fillText(t, 90, y); y += 150; }
+      return c.toDataURL('image/png');
+    });
+    await p.setInputFiles('#imageUpload', { name: 'note.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') }); await p.waitForTimeout(300);
+    await p.click('#handwrittenBtn');
+    await p.click('#runOcrBtn');
+    // A note has no email, so the app may first ask for one more photo; Fix it by hand opens the review of this one
+    await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 90000 }).catch(() => {});
+    if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
+    const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
+    ok('handwritten note: the handwriting model reads it line by line', /Juniper/.test(review) && /Tuesday/.test(review), `${review} ${await readStage(p)}`);
+    ok('handwritten note: nothing was fetched from outside the app while the handwriting model loaded and read', egress.length === 0, egress.join());
+    await ctx.close();
+  });
+  await rerunIfPageCrashed('try handwritten offer', async () => {
+    // A note in heavily jittered handwriting-style letters, read with Handwritten off: the card reader gives up or is unsure
+    // (it differs by browser; unsure with a missing email opens "One more photo?" too), the app offers Try Handwritten, and pressing it reads the same photo with the handwriting reader (raven575's phone test, 2026-12-04).
+    const ctx = await newContext();
+    const p = await ctx.newPage();
+    await p.goto(ORIGIN); await p.waitForTimeout(300);
+    const dataUrl = await p.evaluate(() => {
+      const c = document.createElement('canvas'); c.width = 1200; c.height = 800;
+      const x = c.getContext('2d'); x.fillStyle = '#fbfaf5'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#1d2a6b';
+      let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const lines = ['Juniper Vale meets', 'call 555 0119 today', 'Tuesday at noon by the river', 'bring the blue folder'];
+      let y = 110; x.font = 'italic 50px serif';
+      for (const t of lines) {
+        let cx = 80;
+        for (const ch of t) { x.save(); x.translate(cx, y + (rnd() - 0.5) * 34); x.rotate((rnd() - 0.5) * 34 / 40); x.fillText(ch, 0, 0); x.restore(); cx += x.measureText(ch).width + 1; }
+        y += 140;
+      }
+      return c.toDataURL('image/png');
+    });
+    await p.setInputFiles('#imageUpload', { name: 'note.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') }); await p.waitForTimeout(300);
+    ok('try handwritten offer: Handwritten starts off', (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) !== 'true');
+    await p.click('#runOcrBtn');
+    await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn', 'toastAction'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 120000 }).catch(() => {});
+    const offer = await p.isVisible('#toastAction') ? await p.textContent('#toastAction') : '';
+    ok('try handwritten offer: a shaky card read offers Try Handwritten', offer === 'Try Handwritten', `${offer} ${await readStage(p)}`);
+    if (offer === 'Try Handwritten') {
+      await p.click('#toastAction');
+      ok('try handwritten offer: pressing it turns Handwritten on', (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'true');
+      await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 90000 }).catch(() => {});
+      if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
+      const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
+      ok('try handwritten offer: the same photo is read again as handwriting', /555/.test(review) && /blue/.test(review), `${review} ${await readStage(p)}`);
+    }
+    await ctx.close();
+  });
   await rerunIfPageCrashed('crooked photo', async () => {
     const ctx5 = await newContext();
     const p5 = await ctx5.newPage();
@@ -3372,11 +3465,71 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       ok('crop step: with a tall photo on a phone, Cancel and OK sit fully above the dock (Android run 11-16)', fit.ok <= fit.dock && fit.cancel <= fit.dock, JSON.stringify(fit));
       await ctxF.close();
       ok('scan: no page errors', errorsS.length === 0, errorsS.join(' | '));
+      // Quick Scan (raven575 11-24): ?quick opens the camera with no press; the photo takes itself once the made-up card
+      // holds still, is read, and the contact leaves through MOD08's .vcf hatch with no review step; then the card is wiped.
+      {
+        const ctxQ = await browser.newContext({ viewport: { width: 412, height: 800 }, acceptDownloads: true });
+        await ctxQ.addInitScript(() => {
+          const fake = async () => {
+            const c = document.createElement('canvas'); c.width = 640; c.height = 480; const x = c.getContext('2d');
+            const draw = () => { x.fillStyle = '#3b3f46'; x.fillRect(0, 0, 640, 480); x.fillStyle = '#f7f7f2'; x.fillRect(150, 150, 340, 196);
+              x.fillStyle = '#111'; x.font = 'bold 28px sans-serif'; x.fillText('Alex Sample', 180, 205); x.font = '20px sans-serif'; x.fillText('555-0100', 180, 250); x.fillText('alex@example.com', 180, 285); };
+            draw(); setInterval(draw, 200);
+            return c.captureStream(5);
+          };
+          try { Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: fake } }); } catch (e) {}
+        });
+        const pQ = await ctxQ.newPage();
+        const errorsQ = []; pQ.on('pageerror', e => errorsQ.push(e.message));
+        const download = pQ.waitForEvent('download', { timeout: 90000 }).catch(() => null);
+        await pQ.goto(`${ORIGIN}?quick`);
+        await pQ.waitForSelector('#cameraPanel:not(.hidden)', { timeout: 8000 }).catch(() => {});
+        const opened = await pQ.evaluate(() => ({ quick: document.documentElement.dataset.quick, url: location.search, camera: !document.getElementById('cameraPanel').classList.contains('hidden') }));
+        ok('quick scan: ?quick opens the camera straight away, and the word comes off the address', opened.quick === 'on' && opened.camera && opened.url === '', JSON.stringify(opened));
+        await pQ.waitForFunction(() => /the photo takes itself/.test(document.getElementById('camHint').textContent), null, { timeout: 8000 }).catch(() => {});
+        ok('quick scan: the hint says the photo takes itself once the card is found', /Hold still: the photo takes itself/.test(await pQ.textContent('#camHint')));
+        // Check it (raven575, 2026-12-01: Quick Scan always checks first): one page, a row per field, ✓ and ✗ on each
+        const checkShown = await pQ.waitForSelector('#checkItSheet:not(.hidden)', { timeout: 90000 }).then(() => true, () => false);
+        const rows = await pQ.evaluate(() => [...document.querySelectorAll('#checkItList .check-it-row')].map(r => ({ key: r.dataset.key, value: r.querySelector('.check-it-value').textContent,
+          ok: !!r.querySelector('.check-it-ok'), fix: !!r.querySelector('.check-it-fix') })));
+        ok('check it: the photo takes itself, is read, and Check it lists what was read, each row with ✓ and ✗, nothing sent yet',
+          checkShown && rows.length >= 2 && rows.every(r => r.ok && r.fix) && rows.some(r => /Alex|alex@example\.com|555/.test(r.value)), JSON.stringify(rows) + (checkShown ? '' : ' ' + JSON.stringify(await pQ.evaluate(() => ({
+            sheet: document.getElementById('checkItSheet').className, quick: document.documentElement.dataset.quick || '', review: !document.getElementById('cropReviewModal').classList.contains('hidden'),
+            camera: !document.getElementById('cameraPanel').classList.contains('hidden'), toast: (document.getElementById('toastMessage') || {}).textContent || '',
+            first: (document.getElementById('firstName') || {}).value || '', locked: document.documentElement.dataset.locked || '' }))) + ' errors: ' + errorsQ.join(' | ')));
+        // ✗ on the email: it opens in place; the fix is kept
+        const emailRow = rows.findIndex(r => /^emails\./.test(r.key));
+        if (emailRow >= 0) {
+          await pQ.click(`#checkItList .check-it-row:nth-child(${emailRow + 1}) .check-it-fix`);
+          await pQ.fill('#checkItList .check-it-input', 'alex.fixed@example.com');
+          await pQ.click('#checkItList .check-it-done');
+        }
+        const fixedRow = await pQ.evaluate(() => [...document.querySelectorAll('#checkItList .check-it-value')].map(v => v.textContent).join('|'));
+        ok('check it: ✗ opens the line in place and the fix is kept', emailRow < 0 || /alex\.fixed@example\.com/.test(fixedRow), `${emailRow} ${fixedRow}`);
+        await pQ.click('#checkItSaveBtn');
+        const dl = await download;
+        const vcf = dl ? await dl.createReadStream().then(st => new Promise(res => { let t = ''; st.on('data', d => { t += d; }); st.on('end', () => res(t)); })) : '';
+        ok('check it: Save to my phone sends the checked contact out through MOD08 (a .vcf here)', !!dl && /\.vcf$/.test(dl.suggestedFilename()) && /BEGIN:VCARD/.test(vcf) && /5550100|555-0100|alex|Alex/i.test(vcf)
+          && (emailRow < 0 || /alex\.fixed@example\.com/.test(vcf)), dl ? `${dl.suggestedFilename()} ${vcf.slice(0, 300)}` : 'no download');
+        await pQ.waitForFunction(() => !document.documentElement.dataset.quick && document.getElementById('firstName').value === '' && !document.getElementById('reviewImage').getAttribute('src'), null, { timeout: 8000 }).catch(() => {});
+        const after = await pQ.evaluate(() => ({ quick: document.documentElement.dataset.quick || '', first: document.getElementById('firstName').value, photo: document.getElementById('reviewImage').getAttribute('src') || '',
+          toast: (document.getElementById('toastMessage') || {}).textContent || '' }));
+        ok('quick scan: after the hand-off the card and photo are wiped, Check it is closed and Quick Scan ends', after.quick === '' && after.first === '' && after.photo === '' && await pQ.evaluate(() => document.getElementById('checkItSheet').classList.contains('hidden')), JSON.stringify(after));
+        // The iPhone home-screen page (quick.html): no script; it sends the icon's press straight into Quick Scan
+        const pQ2 = await ctxQ.newPage();
+        await pQ2.goto(`${ORIGIN}quick.html`);
+        await pQ2.waitForFunction(() => document.documentElement.dataset.quick === 'on', null, { timeout: 10000 }).catch(() => {});
+        const home = await pQ2.evaluate(() => ({ quick: document.documentElement.dataset.quick || '', path: location.pathname + location.search }));
+        ok('quick scan: the iPhone home-screen page (quick.html) opens vCGE straight into Quick Scan', home.quick === 'on' && home.path === '/', JSON.stringify(home));
+        await pQ2.close();
+        ok('quick scan: no page errors', errorsQ.length === 0, errorsQ.join(' | '));
+        await ctxQ.close();
+      }
     }
     await pV.setInputFiles('#imageUpload', await renderCardImage(pV)); await pV.waitForTimeout(300);
     ok('upload: the handles start at the full photo', await pV.isVisible('#captureReview') && (await pV.getAttribute('#cropPolygon', 'points')) === '0,0 1050,0 1050,600 0,600');
     await pV.mouse.move(1, 1);   // (the pointer rests off the buttons, so OK shows its own green, not its hover green)
-    ok('crop step: Rotate left, Rotate right, Snap to card, Cancel and a green OK; OK is the only green one', (await pV.$$eval('#captureActions button', bs => bs.filter(b => b.offsetParent).map(b => b.textContent.trim()))).join('|') === 'Left|Right|Snap to card|Cancel|OK'
+    ok('crop step: Rotate left, Rotate right, Handwritten, Snap to card, Cancel and a green OK; OK is the only green one', (await pV.$$eval('#captureActions button', bs => bs.filter(b => b.offsetParent).map(b => b.textContent.trim()))).join('|') === 'Left|Right|Handwritten|Snap to card|Cancel|OK'
       && (await pV.getAttribute('#rotateLeftBtn', 'aria-label')).includes('counter-clockwise') && (await pV.getAttribute('#rotateRightBtn', 'aria-label')).includes(', clockwise')
       && await pV.$eval('#runOcrBtn', b => getComputedStyle(b).backgroundColor === 'rgb(22, 163, 74)'));
     // Finding 52: a two-finger pinch on the photo zooms the photo like a camera; the page, the buttons and the handles keep
@@ -3795,30 +3948,59 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       await p.goto(ORIGIN); await p.waitForTimeout(400);
       return p;
     };
-    // First-run tour (raven575, 2026-11-11): on the very first start it opens by itself once the splash has gone, on the
-    // Welcome card; Skip closes it and tour=1 in vcge_settings keeps it from opening by itself again (Take a Tour still works)
+    // First start (raven575, 2026-12-01, replaces the tour opening by itself): once the splash has gone, the first-start
+    // page asks Easy or Expert (Easy picked first), then "Show me how to use vCGE" (the tour, no Skip) or "I've used vCGE
+    // before". Either saves the mode and tour=1, so it never shows again (Take a Tour still works)
     const SEEN = 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0;tour=1';
     let pH = await openH();
-    const early = await pH.evaluate(() => ({ layer: !!document.getElementById('welcomeLayer'), entry: localStorage.getItem('vcge_settings') }));
+    const early = await pH.evaluate(() => ({ page: !document.getElementById('firstRunPage').classList.contains('hidden'), layer: !!document.getElementById('welcomeLayer'), entry: localStorage.getItem('vcge_settings') }));
+    const firstPage = await pH.waitForSelector('#firstRunPage', { state: 'visible', timeout: 6000 }).then(() => true, () => false);
+    const pageState = await pH.evaluate(() => ({ easy: document.getElementById('firstRunEasy').getAttribute('aria-checked'), expert: document.getElementById('firstRunExpert').getAttribute('aria-checked'),
+      focus: document.activeElement && document.activeElement.id, layer: !!document.getElementById('welcomeLayer'),
+      splashGone: getComputedStyle(document.getElementById('vcgeSplash')).visibility === 'hidden' || getComputedStyle(document.getElementById('vcgeSplash')).opacity === '0' }));
+    ok('first start: not before the splash goes, then the first-start page with Easy picked and Show me how focused, no tour yet',
+      !early.page && !early.layer && early.entry === null && firstPage && pageState.easy === 'true' && pageState.expert === 'false' && pageState.focus === 'firstRunShowBtn' && !pageState.layer && pageState.splashGone, JSON.stringify({ early, pageState }));
+    // Expert, then Show me how: the six-step tour with no Skip, a close X instead
+    await pH.click('#firstRunExpert');
+    await pH.click('#firstRunShowBtn');
     const autoTour = await pH.waitForSelector('#tourTip', { state: 'visible', timeout: 6000 }).then(() => true, () => false);
-    const tourFirst = await pH.evaluate(() => ({ step: (document.getElementById('tourStep') || {}).textContent, skip: !!document.getElementById('tourSkipBtn'),
-      splashGone: getComputedStyle(document.getElementById('vcgeSplash')).visibility === 'hidden' || getComputedStyle(document.getElementById('vcgeSplash')).opacity === '0',
+    const tourFirst = await pH.evaluate(() => ({ step: (document.getElementById('tourStep') || {}).textContent, skip: !!document.getElementById('tourSkipBtn'), x: !!document.getElementById('tourCloseBtn'),
+      page: !document.getElementById('firstRunPage').classList.contains('hidden'), easymode: document.documentElement.dataset.easymode || null,
       art: (() => { const a = document.querySelector('#tourTip .vcge-tour-art'); return a ? { pilot: a.dataset.pilot, kind: a.dataset.art, hidden: a.getAttribute('aria-hidden'), h: a.getBoundingClientRect().height,
         svgH: a.querySelector('svg') ? a.querySelector('svg').getBoundingClientRect().height : 0, round: a.querySelector('svg g') ? getComputedStyle(a.querySelector('svg g path')).strokeLinecap : '' } : null; })() }));
-    ok('first-run tour: not before the splash goes, then opens by itself on step 1 with Skip tour', !early.layer && early.entry === null && autoTour && tourFirst.step === 'Step 1 of 6' && tourFirst.skip && tourFirst.splashGone, JSON.stringify({ early, tourFirst }));
+    ok('first start: Expert + Show me how opens the six-step tour with no Skip, and a close X', autoTour && tourFirst.step === 'Step 1 of 6' && !tourFirst.skip && tourFirst.x && !tourFirst.page && tourFirst.easymode === null, JSON.stringify(tourFirst));
     if (!EDITION_PLAIN) ok('tour art: step 1 shows Creative\'s Iris drawing, hidden from screen readers, up to 160 px, its styles from tour-art.css (round line ends)',
       !!tourFirst.art && tourFirst.art.pilot === 'iris' && tourFirst.art.kind === 'svg' && tourFirst.art.hidden === 'true' && tourFirst.art.h >= 60 && tourFirst.art.h <= 160
       && tourFirst.art.svgH >= 60 && tourFirst.art.round === 'round', JSON.stringify(tourFirst.art));
     else ok('plain edition: the tour shows no pilot art', tourFirst.art === null, JSON.stringify(tourFirst.art));
-    await pH.click('#tourSkipBtn');
-    const skipped = await pH.waitForSelector('#welcomeLayer', { state: 'detached', timeout: 5000 }).then(() => true, () => false);
-    ok('first-run tour: Skip closes it and remembers it in the one entry (tour=1), nothing else', skipped
+    await pH.click('#tourCloseBtn');
+    const closed = await pH.waitForSelector('#welcomeLayer', { state: 'detached', timeout: 5000 }).then(() => true, () => false);
+    ok('first start: the close X ends the tour; Expert and tour=1 are in the one entry, nothing else', closed
       && (await pH.evaluate(() => [localStorage.getItem('vcge_settings'), Object.keys(localStorage).join(), sessionStorage.length])).join('|') === `${SEEN}|vcge_settings|0`);
     { const oldH = pH; pH = await openH(); await oldH.close(); }
     await pH.waitForTimeout(2600);
-    ok('first-run tour: the next start does not open it by itself; Take a Tour still does', !(await pH.$('#welcomeLayer'))
+    ok('first start: the next start shows neither the page nor the tour; Take a Tour still opens it, with Skip', !(await pH.$('#welcomeLayer')) && !(await pH.isVisible('#firstRunPage'))
       && await pH.evaluate(() => document.getElementById('cardWelcome').classList.contains('is-current'))
-      && await pH.evaluate(() => { document.getElementById('welcomeTourBtn').click(); return !!document.getElementById('tourTip'); }));
+      && await pH.evaluate(() => { document.getElementById('welcomeTourBtn').click(); return !!document.getElementById('tourTip') && !!document.getElementById('tourSkipBtn'); }));
+    // Easy (as picked) + I've used vCGE before: straight in, Easy mode on (one GO, a photo button, no step bar), easy=2 saved
+    {
+      const ctxE = await plainContext(); await editionRoute(ctxE);
+      const pE = await ctxE.newPage();
+      await pE.goto(ORIGIN);
+      const shownE = await pE.waitForSelector('#firstRunPage', { state: 'visible', timeout: 6000 }).then(() => true, () => false);
+      await pE.click('#firstRunUsedBtn');
+      await pE.waitForTimeout(300);
+      const easyState = await pE.evaluate(() => ({ page: !document.getElementById('firstRunPage').classList.contains('hidden'), layer: !!document.getElementById('welcomeLayer'),
+        easymode: document.documentElement.dataset.easymode, easy: document.documentElement.dataset.easy, entry: localStorage.getItem('vcge_settings'),
+        photo: !!document.getElementById('easyPhotoBtn').offsetParent, steps: !!document.querySelector('.vcge-dock .vcge-steps').offsetParent }));
+      ok('first start: Easy + I\'ve used vCGE before goes straight in, in Easy mode (GO and a photo button, no step bar), easy=2 and tour=1 saved',
+        shownE && !easyState.page && !easyState.layer && easyState.easymode === 'on' && easyState.easy === 'on' && easyState.photo && !easyState.steps && easyState.entry === `${SEEN};easy=2`, JSON.stringify(easyState));
+      // Settings shows Easy mode on, and Bigger buttons on and fixed
+      await pE.evaluate(() => document.getElementById('navSettings') ? document.getElementById('navSettings').click() : null);
+      const sw = await pE.evaluate(() => ({ mode: document.getElementById('easyModeToggle').checked, big: document.getElementById('easyToggle').checked, fixed: document.getElementById('easyToggle').disabled }));
+      ok('easy mode: Settings shows Easy mode on, and Bigger buttons on and fixed', sw.mode && sw.big && sw.fixed, JSON.stringify(sw));
+      await ctxE.close();
+    }
     await pH.keyboard.press('Escape');
     { const oldH = pH; pH = await openH(); await oldH.close(); }
     const state = () => pH.evaluate(() => ({
@@ -3845,8 +4027,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       ok('plain edition: the Thank You page has no logo and reads "Session ended."', await logoMarkGone(pH, '#thankYouPage .vcge-welcome-logo')
         && (await pH.textContent('#thankYouText')) === 'Session ended.');
     }
-    ok('welcome: buttons read Set Up PIN/BIO Lock Now, Take a Tour, CANCEL; the primary is the dock\'s "Scan a card" (no Start button in the card)', (await pH.textContent('#welcomePinBtn')) === 'Set Up PIN/BIO Lock Now' && (await pH.textContent('#dockNext')) === 'Scan a card'
-      && !(await pH.$('#welcomeStartBtn')) && (await pH.textContent('#welcomeTourBtn')) === 'Take a Tour' && (await pH.textContent('#welcomeCancelBtn')) === 'CANCEL');
+    ok('welcome: buttons read Lock with a PIN or fingerprint, Take a Tour, Close vCGE; the primary is the dock\'s "Scan a card" (no Start button in the card)', (await pH.textContent('#welcomePinBtn')) === 'Lock with a PIN or fingerprint' && (await pH.textContent('#dockNext')) === 'Scan a card'
+      && !(await pH.$('#welcomeStartBtn')) && (await pH.textContent('#welcomeTourBtn')) === 'Take a Tour' && (await pH.textContent('#welcomeCancelBtn')) === 'Close vCGE');
     // The mock-up's order: Shutout, the promise, the line under it, the privacy line with its shield, the tagline, "Made by"
     // (in reading order: on a laptop or wider the screen has two columns, so the order runs down the left one, then the right)
     const order = await pH.evaluate(() => { const mid = document.querySelector('#cardWelcome .deck-card-body').getBoundingClientRect(); const half = mid.left + mid.width / 2;
@@ -3854,7 +4036,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         .map(e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2 > half ? 1 : 0, Math.round(r.top)]; }); });
     ok('welcome (0.8): the mock-up\'s order, top to bottom (column by column on a wide screen), with the shield in the privacy line', order.length === (EDITION_PLAIN ? 4 : 6)
       && order.every(([c, t], i) => !i || c > order[i - 1][0] || (c === order[i - 1][0] && t > order[i - 1][1]))
-      && await pH.$eval('.r2-privacy', p => !!p.querySelector('svg') && p.textContent.includes('Nothing is saved.')), JSON.stringify(order));
+      && await pH.$eval('.r2-privacy', p => !!p.querySelector('svg') && p.textContent.includes('vCGE saves nothing.')), JSON.stringify(order));
     ok('0.8 shell: the screens out of view are hidden (from sight, taps and assistive tech); only Welcome shows', await pH.evaluate(() => document.querySelectorAll('.deck-card[aria-hidden="true"]').length === 5 && document.getElementById('cardWelcome').getAttribute('aria-hidden') === 'false'
       && Array.from(document.querySelectorAll('.deck-card')).filter(c => getComputedStyle(c).display !== 'none').map(c => c.id).join() === 'cardWelcome'));
     await pH.click('#dockNext'); await pH.waitForTimeout(700);
@@ -3884,11 +4066,11 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const oldH = pH; pH = await openH(); await oldH.close();
     ok('welcome: shows again on the next start (nothing remembers the Welcome card was seen)', lastTab === 0 && (await state()).welcomeCurrent && (await stored()) === 0, String(lastTab));
     await pH.click('#welcomePinBtn');
-    ok('welcome: Set Up PIN/BIO Lock Now opens the Vault page', (await state()).vault && await pH.isVisible('#pinSwitch'));
+    ok('welcome: Lock with a PIN or fingerprint opens the Vault page', (await state()).vault && await pH.isVisible('#pinSwitch'));
     await pH.keyboard.press('Escape');
     ok('deck: Esc closes a sheet', !(await state()).vault);
     await pH.click('#welcomeSampleBtn'); await pH.waitForTimeout(700);
-    ok('welcome: "Play with sample fields" goes to the Fields card', (await state()).card === 'fields', (await state()).card);
+    ok('welcome: "Try it with a sample card" goes to the Fields card', (await state()).card === 'fields', (await state()).card);
     await pH.keyboard.press('ArrowLeft'); await pH.waitForTimeout(700);
     ok('deck: the arrow keys move one card at a time', (await state()).card === 'read', (await state()).card);
     await pH.click('#navCard'); await pH.waitForTimeout(700);
@@ -4723,7 +4905,17 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const dark = await badge();
     await p6.evaluate(() => { const w = document.getElementById('logoBgPicker'); w.value = '#ff8800'; w.dispatchEvent(new Event('input', { bubbles: true })); });
     const wheel = { ...(await badge()), on: await p6.$eval('#logoBgPicker', w => w.classList.contains('is-on')), pressed: await p6.$$eval('#logoBgGroup [aria-pressed="true"]', bs => bs.length) };
+    const wheelMark = await p6.$eval('#logoBgPicker', w => { const wrap = w.closest('.logo-bg-wheel-wrap'); return !!wrap && wrap.classList.contains('is-on') && getComputedStyle(wrap, '::after').content !== 'none'; });
     await p6.click('#logoBgGroup [data-back="auto"]');
+    // Premium controls (raven575, 2026-11-23): the picked swatch shows a check mark as well as a ring, never colour alone
+    const marks = await p6.evaluate(() => ({ auto: getComputedStyle(document.querySelector('#logoBgGroup [data-back="auto"]'), '::after').content,
+      other: getComputedStyle(document.querySelector('#logoBgGroup [data-back="dark"]'), '::after').content,
+      wheelOff: getComputedStyle(document.querySelector('.logo-bg-wheel-wrap'), '::after').content,
+      card: getComputedStyle(document.querySelector('#paletteListContainer [aria-pressed="true"]'), '::after').content,
+      cardOther: getComputedStyle(document.querySelector('#paletteListContainer [aria-pressed="false"]'), '::after').content,
+      autoLook: getComputedStyle(document.querySelector('#logoBgGroup [data-back="auto"]')).backgroundImage.slice(0, 26) }));
+    ok('premium controls: the picked card colour, behind-logo swatch or colour wheel carries a check mark; the others none; Auto shows the no-background checkerboard',
+      marks.autoLook.startsWith('repeating-conic-gradient') && wheelMark && marks.auto !== 'none' && marks.other === 'none' && marks.wheelOff === 'none' && marks.card !== 'none' && marks.cardOther === 'none', JSON.stringify({ wheelMark, ...marks }));
     const auto = { ...(await badge()), pressed: await p6.$eval('#logoBgGroup [data-back="auto"]', b => b.getAttribute('aria-pressed')) };
     ok('logo: Dark gray sits behind the logo, the colour wheel sets any colour (no swatch then lit), Auto takes it away again',
       dark.bg === 'rgb(51, 65, 85)' && wheel.bg === 'rgb(255, 136, 0)' && wheel.on && wheel.pressed === 0 && auto.bg !== 'rgb(255, 136, 0)' && auto.pressed === 'true', JSON.stringify({ dark, wheel, auto }));
@@ -4742,6 +4934,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const dots = await finish();
     await p6.fill('#cardFinishStrength', '30');
     const strong = await finish();
+    // The slider's filled part follows the thumb (premium controls, 2026-11-23): 30 on 5 to 100 is 26.3% along
+    const fill = await p6.$eval('#cardFinishStrength', el => ({ fill: el.style.getPropertyValue('--ctl-fill'), appearance: getComputedStyle(el).appearance }));
+    ok('premium controls: the Strength slider is filled in the accent up to its thumb', fill.fill === '26.3%', JSON.stringify(fill));
     await p6.fill('#cardFinishBlur', '20');
     const soft = await finish();
     // Behind the text by construction: the texture is stacked below the face's own content (z-index -1) inside the face

@@ -234,6 +234,64 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('a signature from another credential is refused', !(await verifyAssertion({ ...(await assertion()), publicKey: other.publicKey })));
   const tampered = await assertion(); tampered.signature = tampered.signature.slice(); tampered.signature[10] ^= 1;
   ok('a tampered signature is refused', !(await verifyAssertion(tampered)));
+
+  // The Android app's fingerprint bridge (MainActivity.kt): a fake phone whose secure key signs after a "fingerprint"
+  const { BiometricUnlock, biometricAvailable, nativeFingerprint } = await import(`${R}/modules/mod02-vault/biometric.js`);
+  const b64 = (bytes) => Buffer.from(bytes).toString('base64');
+  const phone = ({ status = 'ok', answer = 'ok', key = keys, flip = false } = {}) => ({
+    calls: [], cleared: 0,
+    fingerprintStatus() { return status; },
+    fingerprintSetUp() { this.calls.push('setUp'); return status === 'ok' ? '' + this.spki : ''; },
+    fingerprintSign(id, challenge, title) {
+      this.calls.push('sign:' + title);
+      setTimeout(async () => {
+        if (answer !== 'ok') return window.__vcgeFingerprintDone(id, answer, '');
+        const signed = new Uint8Array(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.privateKey, Buffer.from(challenge, 'base64')));
+        const der = rawToDer(signed); if (flip) der[10] ^= 1;
+        window.__vcgeFingerprintDone(id, 'ok', b64(der));
+      }, 5);
+      return true;
+    },
+    fingerprintClear() { this.cleared++; }
+  });
+  const spki = b64(new Uint8Array(await subtle.exportKey('spki', keys.publicKey)));
+  const make = (opts) => Object.assign(phone(opts), { spki });
+  ok('Android: no bridge on the page in a browser or the desktop app', nativeFingerprint() === null);
+  ok('Android: the fingerprint option is offered when the phone has a strong fingerprint set up', await biometricAvailable(make()));
+  ok('Android: no fingerprint added in Settings means no option', !(await biometricAvailable(make({ status: 'not-enrolled' }))));
+  window.vcgeAndroid = make();
+  ok('Android: the page finds the bridge only when all four fingerprint calls are there', nativeFingerprint() === window.vcgeAndroid);
+  window.vcgeAndroid = { addContact() {} };
+  ok('Android: an older app without the fingerprint calls is not taken for one', nativeFingerprint() === null);
+  delete window.vcgeAndroid;
+  {
+    const bridge = make(), bio = new BiometricUnlock({ bridge });
+    await bio.enroll();
+    ok('Android: setting up keeps the phone key\'s public half for this session', bio.isEnrolled() && bio.credential.native && bridge.calls.join() === 'setUp');
+    ok('Android: a genuine fingerprint signature unlocks', await bio.verify() && bridge.calls[1] === 'sign:Unlock vCGE');
+    bio.clear();
+    ok('Android: clearing deletes the phone key too', !bio.isEnrolled() && bridge.cleared === 1);
+  }
+  {
+    const bio = new BiometricUnlock({ bridge: make({ answer: 'cancelled' }) }); await bio.enroll();
+    ok('Android: "Use PIN" (cancelled) stays locked and says why', !(await bio.verify()) && bio.lastError === 'cancelled' && bio.isEnrolled());
+  }
+  {
+    const bio = new BiometricUnlock({ bridge: make({ answer: 'changed' }) }); await bio.enroll();
+    ok('Android: changed fingerprints stay locked and turn fingerprint off', !(await bio.verify()) && /changed/.test(bio.lastError) && !bio.isEnrolled());
+  }
+  {
+    const bio = new BiometricUnlock({ bridge: make({ key: other }) }); await bio.enroll();
+    ok('Android: a signature from another key is refused', !(await bio.verify()) && bio.lastError === 'signature not valid');
+  }
+  {
+    const bio = new BiometricUnlock({ bridge: make({ flip: true }) }); await bio.enroll();
+    ok('Android: a tampered signature is refused', !(await bio.verify()));
+  }
+  {
+    let threw = false; try { await new BiometricUnlock({ bridge: make({ status: 'none' }) }).enroll(); } catch (e) { threw = e.message === 'BIOMETRIC_UNSUPPORTED'; }
+    ok('Android: no key made (no sensor) fails setup cleanly', threw);
+  }
 }
 
 // Biometric per device (raven575's iPad run, 2026-11-20): one passkey that is replaced, one sheet at a time
@@ -259,7 +317,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     get: () => { asked.get++; return new Promise((_, no) => { release = () => no(Object.assign(new Error('x'), { name: 'NotAllowedError' })); }); }
   };
   Object.defineProperty(globalThis.navigator, 'credentials', { value: fakeCreds, configurable: true });
-  const b = new BiometricUnlock(ios);
+  const b = new BiometricUnlock({ profile: ios, bridge: null });
   for (let i = 0; i < 2; i++) { try { await b.enroll(); } catch (e) { /* cancelled */ } }
   ok('biometric: every enrolment uses the same account id, so the password manager replaces the vCGE passkey instead of adding one',
     asked.create.length === 2 && asked.create.every(p => p.user.id.length === PASSKEY_USER_ID.length && p.user.id.every((x, i) => x === PASSKEY_USER_ID[i]))
@@ -526,7 +584,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
 // OCR for the Monday testers (raven575's ask, 2026-11-21): faint lines and mapping slips from the lab's card bench. Fictional people.
 {
   const fl = await import(`${R}/modules/mod04-ocr/faintLines.js`);
-  const { ContactFormMapper, repairCapitalIT } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const { ContactFormMapper, repairCapitalIT, repairWww } = await import(`${R}/modules/mod05-form/formMapper.js`);
   // A 400 x 200 card at paper 230: a dark line read at y 40-60, a pale line (200) at y 100-120 nobody read, a dark
   // blade of grass from top to bottom at x 5-8, and a dark band (a coloured stripe) at y 160-200.
   const W = 400, H = 200, gray = new Uint8Array(W * H).fill(230);
@@ -545,6 +603,57 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const fm = new ContactFormMapper();
   const lines = (text) => fm.classifyLines(text);
   const role = (ls, r) => (ls.find(l => l.role === r) || {}).text;
+  // The card checks itself (raven575, 2026-11-23: an i read as an l in an email domain bounced a tester invite). Made-up card.
+  const line = (ls, r) => ls.find(l => l.role === r) || {};
+  const lookL = lines('Dana Quill\nOwner\ndquill@peaklogiclt.com\nT 269.555.0140');
+  ok('self-check: an l between consonants in an email domain asks "Did you mean an i here?" with the i spelling as a guess, the text kept as read',
+    role(lookL, 'email') === 'dquill@peaklogiclt.com' && /^Did you mean an i here\? "peaklogicit\.com"/.test(line(lookL, 'email').check || '') && JSON.stringify(line(lookL, 'email').guesses) === '["dquill@peaklogicit.com"]', JSON.stringify(lookL));
+  const lookW = lines('Dana Quill\nW www.peaklogiclt.com/about');
+  ok('self-check: the same in a web address', JSON.stringify(line(lookW, 'website').guesses) === '["www.peaklogicit.com/about"]', JSON.stringify(lookW));
+  const one = lines('Dana Quill\nhello@tab1e.studio');
+  ok('self-check: a 1 between letters asks whether it is an i or an l', /^Is the 1 here a letter\? "tabie\.studio" or "table\.studio"/.test(line(one, 'email').check || '') && JSON.stringify(line(one, 'email').guesses) === '["hello@tabie.studio","hello@table.studio"]', JSON.stringify(one));
+  ok('self-check: ordinary domains are not asked about (worldwide, carlsberg, "ltd", settlement, a capital-IT repair)',
+    ['sam@worldwide.com', 'sam@carlsberg.com', 'sam@acmeltd.com', 'sam@settlement.com', 'sam@acme.com'].every(e => !line(lines(`Sam Lee\n${e}`), 'email').check)
+    && !line(lines('jdoe@PeakLogiclT.com\nW PeakLogiclT.com'), 'email').check);
+  const differ = lines('Dana Quill\ndquill@brightfern.com\nwww.northwindtrails.com');
+  ok('self-check: an email domain that is not the card\'s web address is asked about, with the web address\'s domain as a guess',
+    /^The email ends in brightfern\.com but the web address is northwindtrails\.com\./.test(line(differ, 'email').check || '') && JSON.stringify(line(differ, 'email').guesses) === '["dquill@northwindtrails.com"]', JSON.stringify(differ));
+  ok('self-check: personal mail, the same domain, a mail subdomain and a near miss (fixed from the web address) are not asked about',
+    ['dquill@gmail.com\nwww.brightfern.com', 'dquill@brightfern.com\nbrightfern.com', 'dquill@mail.brightfern.com\nbrightfern.com', 'dquill@brightfem.com\nbrightfern.com'].every(t => !line(lines(`Dana Quill\n${t}`), 'email').check));
+  const co = lines('Dana Quill\nNorthwind Trials\nwww.northwindtrails.com');
+  ok('self-check: a company name a letter or two off the web address is asked about; a matching or far-off one is not',
+    /^The company name is close to the card's web address \(northwindtrails\)/.test(line(co, 'organization').check || '')
+    && !line(lines('Dana Quill\nNorthwind Trails\nwww.northwindtrails.com'), 'organization').check
+    && line(lines('Dana Quill\nNorthwind Trails\nwww.northwindtrails.com'), 'organization').text === 'Northwind Trails', JSON.stringify(co));
+  // Font bench quick fixes (2026-11-24), all made-up cards.
+  const ww = lines('Rowan Pike\nPike Harbor Supply\nrpike@pikeharbor.com\nw.pikeharbor.com');
+  ok('font fix: "w." in front of a web address is "www.", and the email does not take the slip', role(ww, 'website') === 'www.pikeharbor.com' && role(ww, 'email') === 'rpike@pikeharbor.com', JSON.stringify(ww));
+  ok('font fix: "ww." and "wow." are "www." too; a plain two-part domain is left alone', repairWww('ww.pikeharbor.com') === 'www.pikeharbor.com' && repairWww('wow.pikeharbor.com') === 'www.pikeharbor.com' && repairWww('w.co') === 'w.co' && repairWww('wade.pikeharbor.com') === 'wade.pikeharbor.com');
+  const runA = lines('Rowan Pike\nrowanapikeharbor.com\npikeharbor.com');
+  ok('font fix: an email with its @ read as "a" is an email, asked about, the web address kept', role(runA, 'email') === 'rowan@pikeharbor.com' && /@ read as a letter/.test(line(runA, 'email').check || '') && JSON.stringify(line(runA, 'email').guesses) === '["rowan@pikeharbor.com"]' && role(runA, 'website') === 'pikeharbor.com', JSON.stringify(runA));
+  const runAn = fm.buildFields(lines('Rowan Pike\nrpikeanpikeharbor.com\nwww.pikeharbor.com')).fields;
+  ok('font fix: "an" for the @ fills the email and one web address', runAn.emails[0]?.value === 'rpike@pikeharbor.com' && runAn.websites.length === 1 && runAn.websites[0].value === 'www.pikeharbor.com', JSON.stringify(runAn));
+  ok('font fix: a card with an email, or two different web addresses, is not changed',
+    !lines('Rowan Pike\nrpike@pikeharbor.com\nshoppikeharbor.com\npikeharbor.com').some(l => /read as a letter/.test(l.check || ''))
+    && lines('Rowan Pike\nnorthwind.com\npikeharbor.com').every(l => l.role !== 'email'));
+  const csz = (t) => fm.buildFields(lines(`Rowan Pike\n12 Dock Street\n${t}`)).fields;
+  ok('font fix: a ZIP with no space after the state, and an O read for a zero, are read', ['IL62701', 'ME o4101'].every((z, i) => { const f = csz(`Springfield, ${z}`); return f.city === 'Springfield' && f.state === ['IL', 'ME'][i] && f.zip === ['62701', '04101'][i]; }), JSON.stringify(csz('Springfield, IL62701')));
+  const split = fm.buildFields(lines('Rowan Pike\n12 Dock Street\nSpringfield,\nIL 62701')).fields;
+  ok('font fix: a town split from its state and ZIP is joined back', split.city === 'Springfield' && split.state === 'IL' && split.zip === '62701' && split.street === '12 Dock Street', JSON.stringify(split));
+  ok('font fix: a name line above "IL 62701" is not joined (no comma)', fm.buildFields(lines('Rowan Pike\nIL 62701')).fields.city !== 'Rowan Pike');
+  // Play 695 run (2026-11-24), made-up cards: label words on their own lines, and a low-confidence read.
+  const lone = fm.classifyLines([{ text: 'Rowan Pike', icon: null }, { text: 'MAIN', icon: null }, { text: 'MOBILE', icon: null }, { text: 'EMAIL', icon: null },
+    { text: '(269) 555-0140', icon: 'fax' }, { text: '(269) 555-0177', icon: null }, { text: 'rpike@pikeharbor.com', icon: null }]);
+  ok('695: lone label lines give their labels to the phones in order, over a wrong Fax icon, and are dropped',
+    role(lone, 'phoneWork') === '(269) 555-0140' && role(lone, 'phoneMobile') === '(269) 555-0177' && !lone.some(l => /^(MAIN|MOBILE|EMAIL)$/.test(l.text)) && !lone.some(l => l.role === 'phoneFax'), JSON.stringify(lone));
+  const ownLabel = fm.classifyLines('Rowan Pike\nMOBILE\nF (269) 555-0140\n(269) 555-0177');
+  ok('695: a phone line with its own written label keeps it; the lone label goes to the next unlabelled one',
+    role(ownLabel, 'phoneFax') === '(269) 555-0140' && role(ownLabel, 'phoneMobile') === '(269) 555-0177', JSON.stringify(ownLabel));
+  const low = fm.classifyLines(['Rowan Pike', 'Harbor Master', '(269) 555-0140', 'rpike@pikeharbor.com', 'www.pikeharbor.com', '12 Dock Street', 'Portage, MI 49024'].map(text => ({ text, icon: null, lowConfidence: true })));
+  ok('695: on an unsure photo, lines proven by their shape (phone, email, web, City/State/ZIP) are not flagged; the others are',
+    ['phoneWork', 'phone', 'email', 'website', 'cityStateZip'].every(r => !low.some(l => l.role === r && l.check)) && line(low, 'street').check && low.find(l => l.text === 'Rowan Pike').check, JSON.stringify(low.map(l => [l.role, !!l.check])));
+  const lowUnsure = fm.classifyLines([{ text: 'rpike@pikeharbor.com', icon: null, lowConfidence: true, unsure: [{ at: 2 }] }]);
+  ok('695: a proven line with unsure letters is still flagged', !!line(lowUnsure, 'email').check, JSON.stringify(lowUnsure));
   const peak = lines('Owner & Ceneral Manager\n7950 Lakeview Road\nPortage, MI 49024\nE jdoe@PeakLogiclT.com\nT 269.555.0140\nW PeakLogiclT.com/KalamazooMI');
   ok('mapping: "Ceneral" is General in a title; "lT" is "IT" in the email and web address', role(peak, 'jobTitle') === 'Owner & General Manager' && role(peak, 'email') === 'jdoe@PeakLogicIT.com' && role(peak, 'website') === 'PeakLogicIT.com/KalamazooMI', JSON.stringify(peak));
   const advisor = lines('Technology\nAdvisor\nOwner & General Manager\n7950 Lakeview Road\nPortage, MI 49024\nT 269.555.0140');
@@ -617,9 +726,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('a ZIP code that fits its state is not flagged', zipCheck('Portage, MI 49024') === undefined && zipCheck('Boston, MA 02108') === undefined && zipCheck('Austin, TX 73301') === undefined, zipCheck('Boston, MA 02108'));
   ok('a line with words the reader was unsure of is flagged for checking', camera.find(l => l.role === 'website').check === 'The reader was not sure of some letters here. Please check them.');
   {
-    // A reading the reader was unsure of as a whole (MOD04 lowConfidence): every line is flagged, phone numbers too
+    // A reading the reader was unsure of as a whole (MOD04 lowConfidence): lines are flagged, except a whole phone
+    // number, an email or web address, or a fitting City/State/ZIP that the reader was sure of (raven575, Play 695 run)
     const low = fm.classifyLines([{ text: 'Jo Smith', lowConfidence: true }, { text: 'T 616.555.0140', lowConfidence: true }, { text: 'jo@acme.com', lowConfidence: true }, { text: '12 Main Street', lowConfidence: true }, { text: 'Portage, MI 42024', lowConfidence: true }]);
-    ok('every line of a low-confidence reading is flagged for checking, phone included', low.length === 5 && low.filter(l => l.role !== 'cityStateZip').every(l => l.check === LOW_CONFIDENCE_NOTE) && low.some(l => l.role === 'phoneWork' && l.check === LOW_CONFIDENCE_NOTE), JSON.stringify(low));
+    ok('a low-confidence reading flags name and street; a whole phone number and an email stay unflagged', low.length === 5 && ['name', 'street'].every(r => low.find(l => l.role === r).check === LOW_CONFIDENCE_NOTE) && ['phoneWork', 'email'].every(r => !low.find(l => l.role === r).check), JSON.stringify(low));
     ok('a wrong ZIP code keeps its own, more exact note', low.find(l => l.role === 'cityStateZip').check === '42024 is not a Michigan ZIP code. Please check it.', JSON.stringify(low));
     ok('lines of a sure reading get no low-confidence note', fm.classifyLines([{ text: 'Jo Smith' }, { text: 'T 616.555.0140' }]).every(l => !('check' in l)));
   }
@@ -830,6 +940,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('scan: a card held wide reads landscape, one held upright portrait', vf.quadOrientation(q) === 'landscape' && vf.quadOrientation([{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 90 }, { x: 0, y: 90 }]) === 'portrait');
   const upright = vf.cardFrameRect(390, 520), turned = vf.cardFrameRect(390, 520, 'landscape');
   ok('card frame: in a tall view it stands upright, and turns wide when a card held wide is in view (Android run 11-16)', upright.orientation === 'portrait' && turned.orientation === 'landscape' && turned.width > turned.height && Math.abs(turned.width / turned.height - vf.CARD_ASPECT) < 1e-9 && vf.cardFrameRect(390, 520, 'sideways').orientation === 'portrait');
+  // Quick Scan (raven575 11-24): the photo takes itself once the card has held still for STEADY_LOOKS looks in a row
+  const move = (d) => q.map(p => ({ x: p.x + d, y: p.y }));
+  const steady = (quads) => quads.reduce((st, k) => vf.steadyRun(st, k, 240, 180), { quad: null, run: 0 }).run;
+  ok('quick scan: a card that sits still counts up, one look per step', vf.STEADY_LOOKS === 4 && steady([q, q, q, q, q]) === 4 && steady([q, move(3), move(5)]) === 2);
+  ok('quick scan: a card that moves (over 4% of the picture) or leaves the view starts the count again', steady([q, q, q, move(12)]) === 0 && steady([q, q, null, q]) === 0 && steady([q, q, q.slice(0, 3)]) === 0);
   ok('zoom chips: the chip for the zoom asked for, none for a zoom between them', chipFor(1, [0.5, 1, 2]) === 1 && chipFor(2.02, [0.5, 1, 2]) === 2 && chipFor(0.5, [0.5, 1, 2]) === 0 && chipFor(1.5, [0.5, 1, 2]) === -1 && chipFor(NaN, [1]) === -1);
 }
 
@@ -1084,6 +1199,30 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   })();
   const beige = findCardQuad(counter.image);
   ok('finder: a white card on a beige counter of the same brightness is found by colour, every corner within 2% of the diagonal (cut corner included)', !!beige && beige.every((p, i) => Math.hypot(p.x - counter.truth[i][0], p.y - counter.truth[i][1]) < 0.02 * Math.hypot(1200, 1000)), JSON.stringify({ beige, truth: counter.truth }));
+  // A card with a coloured header band (Night Shift, 2026-11-27: band cards' edges right on 3 of 59 photos): a cream card
+  // with a blue strip across its top quarter, on a brown table, and the same card with only a darker-brown shadow along
+  // its bottom (the table's own hue in shade), which must not be taken for a band.
+  const colourCard = (band, shadow) => {
+    const W = 1600, H = 1200, data = new Uint8ClampedArray(W * H * 4), inv = invert(m);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const [u, v] = apply(inv, x + 0.5, y + 0.5);
+      let rgb = [128, 96, 70];                                                                     // brown table
+      if (shadow && u >= 0 && u < 1050 && v >= 600 && v < 690) rgb = [64, 48, 35];                // its shadow below the card
+      if (u >= 0 && u < 1050 && v >= 0 && v < 600) {
+        rgb = band && v < 150 ? [31, 95, 168] : [250, 248, 240];
+        if (v > 200 && v < 520 && u > 70 && u < 800 && Math.floor(v / 60) % 2 === 0 && Math.floor(u / 14) % 3 !== 2) rgb = [30, 34, 40];
+        if (band && v > 50 && v < 100 && u > 60 && u < 600 && Math.floor(u / 14) % 3 !== 2) rgb = [255, 255, 255];
+      }
+      const o = (y * W + x) * 4; data[o] = rgb[0]; data[o + 1] = rgb[1]; data[o + 2] = rgb[2]; data[o + 3] = 255;
+    }
+    return { data, width: W, height: H };
+  };
+  const within = (q, px) => !!q && q.every((p, i) => Math.hypot(p.x - corners[i][0], p.y - corners[i][1]) < px);
+  const banded = findCardQuad(colourCard(true, false));
+  ok('finder: a card with a blue header band keeps its band (all four corners within 2% of the diagonal, not the band\'s lower edge)', within(banded, 0.02 * Math.hypot(1600, 1200)), JSON.stringify(banded));
+  const shaded = findCardQuad(colourCard(false, true));
+  ok('finder: a dark shadow of the table\'s own colour next to the card is not taken for a band', within(shaded, 0.02 * Math.hypot(1600, 1200)), JSON.stringify(shaded));
+  ok('finder: a plain card on the brown table is still found as before', within(findCardQuad(colourCard(false, false)), 0.02 * Math.hypot(1600, 1200)));
   ok('finder: a corner far inside the rectangle while the other three sit on theirs counts as cut; a trapezoid does not', isCutCorner([2, 1, 160, 3], 2, [[0, 0], [550, 0], [550, 330], [0, 330]]) && !isCutCorner([20, 25, 30, 22], 2, [[0, 0], [550, 0], [550, 330], [0, 330]]));
   ok('convex hull drops inner points and keeps the corners', convexHull([[0, 0], [10, 0], [10, 10], [0, 10], [5, 5], [2, 3]]).length === 4);
   ok('corners are ordered top-left, top-right, bottom-right, bottom-left', orderCorners([{ x: 9, y: 9 }, { x: 0, y: 10 }, { x: 10, y: 0 }, { x: 1, y: 1 }]).map(p => `${p.x},${p.y}`).join(' ') === '1,1 10,0 9,9 0,10');
@@ -1230,13 +1369,30 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
 {
   // The fake canvas hands back `fakePixels(w, h)`: flat grey unless a check draws something (blur score checks)
   let fakePixels = (w, h) => new Uint8ClampedArray(w * h * 4).fill(128);
-  globalThis.document = { baseURI: 'http://localhost/', createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData: (x, y, w, h) => ({ data: fakePixels(w, h) }), putImageData() {} }), toDataURL: () => 'data:image/png;base64,' }) };
+  globalThis.document = { baseURI: 'http://localhost/', createElement: () => ({ getContext: () => ({ drawImage() {}, translate() {}, rotate() {}, getImageData: (x, y, w, h) => ({ data: fakePixels(w, h) }), putImageData() {} }), toDataURL: () => 'data:image/png;base64,' }) };
   globalThis.Image = class { set src(v) { this.width = 10; this.height = 10; setTimeout(() => this.onload && this.onload(), 0); } };
   const origLog = console.log, origErr = console.error; console.log = () => {}; console.error = () => {};
   const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
   // raven575's first phone run of 0.8 (2026-11-03): "Preparing the reader…" sat still through the first ~7 MB load and read as a freeze
   ok('MOD04 0.8 run: start-up steps move forward from 0 to 1', ocr.startProgress('loading tesseract core', 0) === 0 && ocr.startProgress('loading tesseract core', 1) === 0.5 && ocr.startProgress('loading language traineddata', 0.5) === 0.75 && ocr.startProgress('initializing api', 1) === 1);
   ok('MOD04 0.8 run: the read\'s own progress ("recognizing text") is not a start-up step', ocr.startProgress('recognizing text', 0.4) === null);
+  // raven575's Play 695 test (2026-11-24): a card held the other way must still read
+  ok('695: a weak reading (unsure, or under 3 readable words) tries the photo turned; a sure one, even short, does not',
+    ocr.shouldTryTurns(40, 30) && ocr.shouldTryTurns(80, 2) && !ocr.shouldTryTurns(80, 12) && !ocr.shouldTryTurns(88, 8));
+  ok('695: a turned reading wins only with 2+ more readable words and no less confidence',
+    ocr.turnedWins({ confidence: 30, readableWords: 1 }, { confidence: 82, readableWords: 14 })
+    && !ocr.turnedWins({ confidence: 30, readableWords: 1 }, { confidence: 25, readableWords: 14 })
+    && !ocr.turnedWins({ confidence: 50, readableWords: 8 }, { confidence: 60, readableWords: 9 }));
+  {
+    // A 300 x 100 upright picture; a box near its top-left corner, read on the picture turned each way, comes back there
+    const W = 300, H = 100, up = { x0: 10, y0: 20, x1: 60, y1: 30 };
+    const cw = { x0: H - up.y1, y0: up.x0, x1: H - up.y0, y1: up.x1 };     // the same box on the picture turned 90° clockwise
+    const ccw = { x0: up.y0, y0: W - up.x1, x1: up.y1, y1: W - up.x0 };    // ... and turned 270° clockwise
+    const same = (a, b) => ['x0', 'y0', 'x1', 'y1'].every(k => a[k] === b[k]);
+    ok('695: boxes read on a turned picture are put back on the upright photo for the logo finder',
+      same(ocr.unturnBox(cw, 1, W, H), up) && same(ocr.unturnBox(ccw, 3, W, H), up) && same(ocr.unturnBox(up, 0, W, H), up),
+      JSON.stringify([ocr.unturnBox(cw, 1, W, H), ocr.unturnBox(ccw, 3, W, H)]));
+  }
   let evt = null; share.globalEventBus.subscribe(share.Events.OCR_TEXT_EXTRACTED, e => evt = e);
   const failure = (p) => p.then(() => null, e => e);
 
@@ -1347,6 +1503,21 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   result = { text: 'Jane Doe\njane@example.com', confidence: 88, words: words(8, 90) };
   const sure = await ocr.executeOCRScan('data:image/png;base64,x');
   ok('a read that passes the check carries no lowConfidence', !('lowConfidence' in sure) && sure.lines.every(l => !('lowConfidence' in l)), JSON.stringify(sure));
+  // Handwritten mode (raven575's yes, 2026-12-01, handwriting plan step 4): a shaky handwritten read is kept and checked, not turned down
+  result = { text: 'call Juniper\n555 0119', confidence: 38, words: words(3, 60) };
+  const shakyHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a low-confidence read with a readable word is kept, every line marked to check', ocr.HANDWRITING_MIN_WORDS === 1 && shakyHand.lowConfidence === true && shakyHand.lines.length === 2 && shakyHand.lines.every(l => l.lowConfidence === true), JSON.stringify(shakyHand));
+  const sameNotHandwritten = await failure(ocr.executeOCRScan('data:image/png;base64,x'));
+  ok('the same read without Handwritten is still turned down (cards unchanged)', sameNotHandwritten && sameNotHandwritten.code === 'OCR_UNREADABLE', sameNotHandwritten && sameNotHandwritten.message);
+  result = { text: 'Jo', confidence: 80, words: words(2, 90) };
+  const fewHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a sure read with few words is kept too, marked to check', fewHand.lowConfidence === true && fewHand.text === 'Jo', JSON.stringify(fewHand));
+  result = { text: 'x . ,', confidence: 20, words: [{ text: 'x', confidence: 20 }, { text: '.', confidence: 20 }] };
+  const nothingHand = await failure(ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true }));
+  ok('handwritten: a read with no readable word is still turned down', nothingHand && nothingHand.code === 'OCR_UNREADABLE' && nothingHand.readableWords === 0, nothingHand && nothingHand.message);
+  result = { text: 'Jane Doe\njane@example.com', confidence: 88, words: words(8, 90) };
+  const sureHand = await ocr.executeOCRScan('data:image/png;base64,x', { handwriting: true });
+  ok('handwritten: a sure read is not marked to check', !('lowConfidence' in sureHand), JSON.stringify(sureHand));
   ok('OCR worker is started once and reused after a failure', created === 1, String(created));
   ok('OCR asks the engine for second guesses', seenParams.some(p => p.lstm_choice_mode === '2'), JSON.stringify(seenParams));
   // Second black-and-white (raven575's ask, 2026-11-21): an unsure first reading is read again with the local step.
@@ -1366,6 +1537,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     result = () => { ++reads; return { text: 'Jane Doe\njane@example.com', confidence: 88, words: words(8, 90) }; };
     await ocr.executeOCRScan('data:image/png;base64,x');
     ok('second black-and-white: a sure reading is read once', reads === 1 && !seenParams.some(p => 'thresholding_method' in p), JSON.stringify({ reads, seenParams }));
+    // Play 695: a card held the other way reads as near nothing upright (and again with the local step); turned 90° it reads
+    reads = 0; seenParams = [];
+    result = () => (++reads === 3 ? { text: 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com', confidence: 86, words: words(14, 90) } : { text: '~ |', confidence: 20, words: words(1, 30) });
+    const turned = await ocr.executeOCRScan('data:image/png;base64,x');
+    ok('695: a sideways card is read turned a quarter and the turned reading kept', reads === 4 && turned.confidence === 86 && turned.lines.length === 4 && !('lowConfidence' in turned), JSON.stringify({ reads, c: turned.confidence }));
     reads = 0;
     result = () => { if (++reads === 2) throw new Error('boom'); return { text: 'Jane Doe\nSales Manager', confidence: 70, words: words(12, 80) }; };
     const failedSecond = await ocr.executeOCRScan('data:image/png;base64,x');
@@ -1593,6 +1769,29 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   hold = false; statuses = [];
   await ocr.executeOCRScan('data:image/png;base64,x', { onStatus: s => statuses.push(s) });
   ok('the scan after a timeout starts a fresh engine', created === before.created + 1 && statuses.join() === 'starting,reading', `${created} ${statuses.join()}`);
+  // A later pass running out of time stops the reader mid-scan (Night Shift 2026-11-28 hang, band card 143 on 11-29).
+  // Tesseract.js 5.1.1 never answers a job sent to a stopped reader, so every later step must not wait on it.
+  {
+    const sharedTesseract = globalThis.Tesseract;
+    share.globalEventBus.publish(share.Events.VAULT_WIPED, { reason: 'test' });
+    await new Promise(res => setTimeout(res, 0));
+    let reads = 0, stoppedReaders = 0;
+    globalThis.Tesseract = { createWorker: async () => { let dead = false; return {
+      setParameters: async () => (dead ? new Promise(() => {}) : undefined),
+      recognize: async () => {
+        if (dead) return new Promise(() => {});
+        reads++;
+        if (reads === 4) return new Promise(() => {});   // the second turned read runs out of time: the reader is stopped
+        return { data: reads === 3 ? { text: 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com', confidence: 70, words: words(14, 90) } : { text: '~ |', confidence: 20, words: words(1, 30) } };
+      },
+      terminate() { dead = true; stoppedReaders++; } }; } };
+    const limit = new Promise(res => setTimeout(() => res('still waiting after 3 s'), 3000));
+    const late = await Promise.race([ocr.executeOCRScan('data:image/png;base64,x', { readTimeoutMs: 50 }).catch(e => e), limit]);
+    ok('a pass that runs out of time mid-scan: the scan still ends, with the best reading so far, and never waits on the stopped reader',
+      late && late.text === 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com' && late.confidence === 70 && reads === 4 && stoppedReaders === 1,
+      typeof late === 'string' ? late : JSON.stringify({ reads, stoppedReaders, text: late && late.text, error: late && late.message }));
+    globalThis.Tesseract = sharedTesseract;
+  }
   const curve = [0, 2000, 10000, 27500, 50000, 55000, 90000].map(t => ocr.readProgress(t));
   ok('the read wash fills fast, then slower than real time, full exactly at the 55 s read limit', curve[0] === 0 && curve[3] === 0.75 && curve[5] === 1 && curve[6] === 1 && curve.every((v, i) => i === 0 || v >= curve[i - 1]) && curve[2] > 10000 / 55000, curve.join());
   ok('OCR no longer exposes a duplicate parser', !('parseExtractedTextToSchema' in ocr));
@@ -1660,6 +1859,22 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('worker lock blocks XHR, importScripts and WebSocket to other hosts', xhr === 'blocked' && imp === 'blocked' && ws === 'blocked', [xhr, imp, ws].join());
   const evil = run('#' + encodeURIComponent('https://example.com/evil.js'));
   ok('worker lock refuses to load a worker script from another host', evil.error && evil.loaded.length === 0);
+  // Model pin (Vault, HQ-0427): the guard's fingerprint is the bundled model's, and a swapped model is refused.
+  const nodeCrypto = await import('node:crypto');
+  const model = fs.readFileSync(`${R}/vendor/tesseract/lang/eng.traineddata.gz`);
+  const pinned = (code.match(/MODEL_SHA256 = '([0-9a-f]{64})'/) || [])[1];
+  ok('model pin: the guard pins the bundled model\'s sha256', pinned === nodeCrypto.createHash('sha256').update(model).digest('hex'));
+  const asResponse = (bytes) => ({ ok: true, clone() { return this; }, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+  const pin = (bytes) => {
+    class XHR { open() {} }
+    const self = { location: { href: `http://localhost/src/modules/mod01-shell/workerGuard.js#${encodeURIComponent('http://localhost/src/vendor/tesseract/worker.min.js')}` },
+      fetch: async () => asResponse(bytes), importScripts() {}, XMLHttpRequest: XHR, crypto: globalThis.crypto };
+    vm.runInContext(code, vm.createContext({ self, XMLHttpRequest: XHR, Request: class {}, URL, console: { warn() {} }, Promise, TypeError, Error, decodeURIComponent, Uint8Array, Array }));
+    return self.fetch('http://localhost/src/vendor/tesseract/lang/eng.traineddata.gz').then(() => 'loaded', (e) => e.message);
+  };
+  const swapped = Buffer.from(model); swapped[100] ^= 0xff;
+  const [kept, refused] = await Promise.all([pin(model), pin(swapped)]);
+  ok('model pin: the bundled model loads and a changed one is refused', kept === 'loaded' && /pinned fingerprint/.test(refused), `${kept} / ${refused}`);
 }
 
 // MOD06 3D Card: logo trimming and tone (pure pixel logic), and the card look kept in the contact
@@ -2050,7 +2265,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     && /<div class="vcge-maker"><small>Made by<\/small><span class="vcge-hoh" role="img" aria-label="Herd of Helpers"><\/span><\/div>/.test(welcomeHtml)
     && /html:not\(\[data-edition="plain"\]\) \.vcge-welcome-logo\.vcge-logo-mark \{ background-image: url\('\.\.\/\.\.\/assets\/brand\/vcge-logo\.svg'\); \}/.test(css));
   ok('welcome (0.8): the promise and the privacy line, no Start button of its own: the dock\'s primary reads "Scan a card" and moves on (empty data-next)',
-    /<h3 id="welcomeTitle">Scan a card\. Keep the contact\.<\/h3>/.test(welcomeHtml) && welcomeHtml.includes('Nothing is saved. Your card stays in memory and is wiped after you lock or close the app.')
+    /<h3 id="welcomeTitle">Scan a card\. Keep the contact\.<\/h3>/.test(welcomeHtml) && welcomeHtml.includes('vCGE saves nothing. The card is erased when you close vCGE or after it locks.')
     && !/welcomeStartBtn/.test(html) && /<section id="cardWelcome"[^>]*data-next="" data-next-label="Scan a card"/.test(html));
   ok('splash and maker mark (0.8): the splash takes the theme\'s colours, and the C1 mark is drawn to its art (the mock-up\'s crop)',
     /\.vcge-splash \{[^}]*background: var\(--sh-bg\); color: var\(--sh-ink\);/.test(css) && /\.vcge-splash small \{[^}]*color: var\(--sh-muted\);/.test(css)
@@ -2237,7 +2452,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const st = await import(`${R}/modules/mod01-shell/settings.js`);
   const ui = await import(`${R}/modules/mod01-shell/ui.js`);
   localStorage.clear();
-  ok('settings: one key, defaults right hand, colour-blind off, dark theme, Inter, normal text size', st.SETTINGS_KEY === 'vcge_settings' && JSON.stringify(st.DEFAULTS) === '{"hand":0,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}' && st.fontFor(0) === 'Inter' && st.scaleFor(0) === 1);
+  ok('settings: one key, defaults right hand, colour-blind off, dark theme, Inter, normal text size', st.SETTINGS_KEY === 'vcge_settings' && JSON.stringify(st.DEFAULTS) === '{"hand":0,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}' && st.fontFor(0) === 'Inter' && st.scaleFor(0) === 1);
   ok('settings: the wipe after the lock is 7, 10 or 15 minutes, codes 0, 1, 2; 7 is the default and an unknown code is 7', st.WIPE_TIMES.map(t => `${t.code}:${t.minutes}`).join() === '0:7,1:10,2:15'
     && st.wipeMinutesFor(0) === 7 && st.wipeMinutesFor(1) === 10 && st.wipeMinutesFor(2) === 15 && st.wipeMinutesFor(9) === 7);
   {
@@ -2249,10 +2464,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings: nine text sizes, Smallest to Largest, smallest first, each with its own fixed code (the first four keep theirs); an unknown code is Normal', st.TEXT_SIZES.map(t => t.name).join() === 'Smallest,Small,Normal,Large,Larger,Big,Bigger,Huge,Largest'
     && st.TEXT_SIZES.every((t, i) => i === 0 || t.scale > st.TEXT_SIZES[i - 1].scale) && new Set(st.TEXT_SIZES.map(t => t.code)).size === 9 && st.scaleFor(0) === 1 && st.scaleFor(3) === 0.875 && st.scaleFor(2) === 1.25 && st.scaleFor(8) === 1.75 && st.scaleFor(9) === 1);
   ok('settings: every Settings font has its own fixed code, Inter 0, no code shared', ui.UI_FONTS.every(n => Number.isInteger(st.FONT_CODES[n])) && new Set(Object.values(st.FONT_CODES)).size === ui.UI_FONTS.length && Object.keys(st.FONT_CODES).length === ui.UI_FONTS.length);
-  ok('settings: a line of name=number pairs reads back', JSON.stringify(st.parseSettings('hand=1;cb=1;theme=1;font=3;size=2;wipe=1')) === '{"hand":1,"cb":1,"theme":1,"font":3,"size":2,"wipe":1,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
-  ok('settings: an entry saved before the text size and wipe time existed reads as Normal and 7 minutes', JSON.stringify(st.parseSettings('hand=1;cb=0;theme=0;font=2')) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: a line of name=number pairs reads back', JSON.stringify(st.parseSettings('hand=1;cb=1;theme=1;font=3;size=2;wipe=1')) === '{"hand":1,"cb":1,"theme":1,"font":3,"size":2,"wipe":1,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
+  ok('settings: an entry saved before the text size and wipe time existed reads as Normal and 7 minutes', JSON.stringify(st.parseSettings('hand=1;cb=0;theme=0;font=2')) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   ok('settings: missing or unreadable means the defaults', JSON.stringify(st.parseSettings(null)) === JSON.stringify(st.DEFAULTS) && JSON.stringify(st.parseSettings('garbage')) === JSON.stringify(st.DEFAULTS) && JSON.stringify(st.parseSettings('')) === JSON.stringify(st.DEFAULTS));
-  ok('settings: an unknown name, an out-of-range or non-numeric value falls back to its default, the rest is kept', JSON.stringify(st.parseSettings('hand=1;name=Maria;cb=9;theme=x;font=99;size=9')) === '{"hand":1,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: an unknown name, an out-of-range or non-numeric value falls back to its default, the rest is kept', JSON.stringify(st.parseSettings('hand=1;name=Maria;cb=9;theme=x;font=99;size=9')) === '{"hand":1,"cb":0,"theme":0,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   ok('settings: serialises every name in a fixed order and clamps', st.serializeSettings({ font: 2, hand: 1, size: 3 }) === 'hand=1;cb=0;theme=0;font=2;size=3;wipe=0' && st.serializeSettings({ cb: 6 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0');
   ok('settings: Plain look is look=1, written only while on (an entry nobody switched reads as before); look=2 is out of range',
     st.serializeSettings({ look: 1 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0;look=1' && st.serializeSettings({ look: 0 }) === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0'
@@ -2281,11 +2496,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings: save writes the one key and nothing else', localStorage.getItem('vcge_settings') === 'hand=1;cb=0;theme=0;font=2;size=0;wipe=0' && store.size === 1);
   ok('settings (step 7): Easy touch is easy=1, written only once it is on', st.parseSettings('easy=1').easy === 1 && st.parseSettings('').easy === 0
     && !st.serializeSettings(st.parseSettings('')).includes('easy') && /(^|;)easy=1(;|$)/.test(st.serializeSettings({ ...st.parseSettings(''), easy: 1 })));
-  ok('settings: load reads it back', JSON.stringify(st.loadSettings()) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}');
+  ok('settings: load reads it back', JSON.stringify(st.loadSettings()) === '{"hand":1,"cb":0,"theme":0,"font":2,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}');
   st.clearSettings();
   ok('settings: clear removes it', store.size === 0 && JSON.stringify(st.loadSettings()) === JSON.stringify(st.DEFAULTS));
   localStorage.setItem('vcge_theme_preference', 'light');
-  ok('settings: the old theme key is carried over once and removed', JSON.stringify(st.loadSettings()) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}' && localStorage.getItem('vcge_theme_preference') === null && store.size === 0);
+  ok('settings: the old theme key is carried over once and removed', JSON.stringify(st.loadSettings()) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}' && localStorage.getItem('vcge_theme_preference') === null && store.size === 0);
   const code = fs.readFileSync(`${R}/modules/mod01-shell/settings.js`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   ok('settings: subscribes to SETTINGS_WIPE_REQUESTED, imports only the bus, ui.js, themes.js, edition.js, pictureSelect.js and i18n.js, no network, cookies or markup', /subscribe\(Events\.SETTINGS_WIPE_REQUESTED/.test(code)
     && (code.match(/^import .* from '([^']+)'/gm) || []).every(l => l.includes('share/eventBus.js') || l.includes("'./ui.js'") || l.includes("'./themes.js'") || l.includes("'./edition.js'") || l.includes("'./pictureSelect.js'") || l.includes("'./i18n.js'")) && !/fetch\(|document\.cookie|sessionStorage|indexedDB|innerHTML|publish\(/.test(code));
@@ -2344,7 +2559,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings 0.8: the six styles keep fixed codes (Herd 0, Material 1, iOS 2, Windows 3, GNOME 4, KDE 5); an unknown code is Herd',
     st.STYLES.map(t => `${t.code}:${t.id}`).join() === '0:herd,1:material,2:ios,3:windows,4:gnome,5:kde' && st.styleFor(9).id === 'herd' && st.parseSettings('style=6').style === 0);
   ok('settings 0.8: an entry from 0.7 (no mode, style or tex) reads as the fixed theme, Herd style and the texture on',
-    JSON.stringify(st.parseSettings('hand=0;cb=0;theme=1;font=0;size=0;wipe=0')) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0}'
+    JSON.stringify(st.parseSettings('hand=0;cb=0;theme=1;font=0;size=0;wipe=0')) === '{"hand":0,"cb":0,"theme":1,"font":0,"size":0,"wipe":0,"mode":0,"style":0,"tex":0,"look":0,"tour":0,"splash":0,"easy":0,"tip":0,"lang":0,"read":0}'
     && st.effectiveTheme(st.parseSettings('theme=1'), true) === 1 && st.effectiveTheme(st.parseSettings('theme=0'), false) === 0);
   ok('settings 0.8: Appearance System shows the family\'s light or dark code by the device; a one-version theme stays itself',
     st.effectiveTheme({ theme: 1, mode: 1 }, true) === 0 && st.effectiveTheme({ theme: 0, mode: 1 }, false) === 1
@@ -2509,6 +2724,18 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('MOD08 without a name the company names the files', e.baseName() === 'Smith, Jones & Co' && e.fileName('.vcf') === 'Smith, Jones & Co.vcf');
   e.setPayload('BEGIN:VCARD', { phones: [{ type: 'work', value: '555' }] }, { hasDetails: true });
   ok('MOD08 with neither, "Contact"', e.baseName() === 'Contact' && e.fileName('.vcf') === 'Contact.vcf' && e.fileName(' QR.png') === 'Contact QR.png');
+  // Quick Scan's hand-off (raven575 11-24): the Android Create contact screen gets the name, address lines and typed lists
+  e.setPayload('BEGIN:VCARD', { firstName: 'Alex', lastName: 'Sample', organization: 'Example Co', jobTitle: ' Owner ', street: '1 Main St', unitType: 'Suite', unitNumber: '4',
+    city: 'Springfield', state: 'IL', zip: '62701', country: 'United States', addressType: 'work',
+    phones: [{ type: 'mobile', value: '555-0100' }, { type: 'work', value: '  ' }], emails: [{ type: 'work', value: 'alex@example.com' }], websites: [] }, { hasDetails: true });
+  const nc = e.newContactFields();
+  ok('MOD08 Quick Scan: the new-contact fields carry the name, company, title and the address as lines (no default country)',
+    nc.name === 'Alex Sample' && nc.organization === 'Example Co' && nc.jobTitle === 'Owner' && nc.address === '1 Main St Suite 4\nSpringfield, IL 62701' && nc.addressType === 'work', JSON.stringify(nc));
+  ok('MOD08 Quick Scan: blank entries are left out; each phone and email keeps its type', nc.phones.length === 1 && nc.phones[0].type === 'mobile' && nc.emails[0].value === 'alex@example.com' && nc.websites.length === 0);
+  const windowBefore = globalThis.window;
+  globalThis.window = { vcgeAndroid: { newContact: (json) => { globalThis.__nc = JSON.parse(json); return true; } } };
+  ok('MOD08 Quick Scan: in the Android app the hand-off opens its Create contact screen', e.newContact() === 'contacts' && globalThis.__nc.name === 'Alex Sample');
+  globalThis.window = windowBefore; delete globalThis.__nc;
   e.setPayload('BEGIN:VCARD', { firstName: 'A/B', lastName: 'C:D' }, { hasDetails: true });
   ok('MOD08 a name with path characters still makes a safe file name', e.fileName('.vcf') === 'AB CD.vcf');
   ok('MOD08 the share-sheet File carries the same name', typeof File === 'undefined' || e.vcfFile().name === 'AB CD.vcf');
@@ -2952,11 +3179,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const i18n = await import(`${R}/modules/mod01-shell/i18n.js`);
   const es = (await import(`${R}/modules/mod01-shell/lang/es.js`));
   const pack = es.default, st = await import(`${R}/modules/mod01-shell/settings.js`);
-  ok('i18n: fixed language codes, 0 device (the default), 1 English, 2 Español, each in its own name', i18n.LANGUAGES.map(l => `${l.code}:${l.id}:${l.name}`).join() === '0:device:Device language,1:en:English,2:es:Español' && i18n.DEFAULT_LANG === 0 && st.DEFAULTS.lang === 0);
+  ok('i18n: fixed language codes, 0 device (the default), 1 English, 2 Español, 3 Português (Brasil), each in its own name', i18n.LANGUAGES.map(l => `${l.code}:${l.id}:${l.name}`).join() === '0:device:Device language,1:en:English,2:es:Español,3:pt:Português (Brasil)' && i18n.DEFAULT_LANG === 0 && st.DEFAULTS.lang === 0);
   ok('i18n: Device follows the first device language vCGE has a pack for, English when none; explicit picks win',
     i18n.resolveLanguage(0, ['es-MX', 'en-US']) === 'es' && i18n.resolveLanguage(0, ['en-GB', 'es']) === 'en' && i18n.resolveLanguage(0, ['ja-JP']) === 'en' && i18n.resolveLanguage(0, []) === 'en'
     && i18n.resolveLanguage(1, ['es-ES']) === 'en' && i18n.resolveLanguage(2, ['en-US']) === 'es' && i18n.resolveLanguage(99, ['es']) === 'es');
-  ok('i18n: lang is saved only once it differs from Device, and an out-of-range code reads as Device', st.serializeSettings(st.DEFAULTS).includes('lang') === false && st.serializeSettings({ ...st.DEFAULTS, lang: 2 }).endsWith(';lang=2') && st.parseSettings('lang=2').lang === 2 && st.parseSettings('lang=9').lang === 0);
+  ok('i18n: lang is saved only once it differs from Device, and an out-of-range code reads as Device', st.serializeSettings(st.DEFAULTS).includes('lang') === false && st.serializeSettings({ ...st.DEFAULTS, lang: 2 }).endsWith(';lang=2') && st.parseSettings('lang=2').lang === 2 && st.parseSettings('lang=3').lang === 3 && st.parseSettings('lang=9').lang === 0);
   ok('i18n: a known line translates with its spaces folded; an unknown line stays English (null); no pack means none', i18n.translateLine(pack, '  Settings \n') === 'Ajustes' && i18n.translateLine(pack, 'Some line nobody wrote') === null && i18n.translateLine(null, 'Settings') === null && i18n.t('Settings') === 'Settings');
   ok('i18n: patterns cover steps, themes, swatches and picture drop-downs, and say no when a part is unknown',
     i18n.translateLine(pack, 'Step 2 of 6') === 'Paso 2 de 6' && i18n.translateLine(pack, 'Step 4 of 5 · Card') === 'Paso 4 de 5 · Tarjeta'
@@ -2966,6 +3193,18 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('i18n es: pilot names stay English with the animal in Spanish beside them (raven575, 2026-11-20)',
     i18n.translateLine(pack, '🐢 Shutout the Box Turtle') === '🐢 Shutout (la Tortuga de caja)' && i18n.translateLine(pack, 'Cornerstone the Elephant') === 'Cornerstone (la Elefanta)'
     && Object.keys(es.NAMES).length === 10 && Object.keys(es.NAMES).every(n => i18n.translateLine(pack, `${n} ${es.NAMES[n].en}`).startsWith(`${n} (`)));
+  ok('i18n es round 2 (raven575 phone test, 2026-11-20): screen titles, dock buttons, camera, read-line chips, toasts and the Vault have Spanish',
+    ['Hello there', 'Scan a card', 'Check the text', 'Contact details', 'Make the card', 'Share or save', 'Scan another', 'Hold still, then tap the shutter', 'Card found',
+      'Check this line.', '⌨️ Type it', '📸 Take it again', 'Form filled. Please check the details.', 'City / State / ZIP', 'Work phone', 'Mobile phone', 'Ignore']
+      .every(l => i18n.translateLine(pack, l) !== null)
+    && i18n.translateLine(pack, 'Card colour: Spruce stock') === 'Color de la tarjeta: Cartulina Pícea' && i18n.translateLine(pack, 'Work email') === 'Correo del trabajo'
+    && i18n.translateLine(pack, 'This would be photo 2 of 3.') === 'Esta sería la foto 2 de 3.' && i18n.translateLine(pack, 'Wrong PIN. 1 try left.') === 'PIN incorrecto. Queda 1 intento.'
+    && /^Tenemos casi toda la tarjeta, pero no el nombre\./.test(i18n.translateLine(pack, 'We got most of this card, but not the name. Can you take one more photo? Try a different angle or more light.')));
+  ok('i18n es: pilot chips and the country list translate only in their own places (a contact named Chad elsewhere is untouched)',
+    pack.contexts.length === 2 && pack.contexts[0].strings.Shutout === 'Shutout (la Tortuga de caja)' && pack.contexts[0].strings.Cornerstone === 'Cornerstone (la Elefanta)'
+    && pack.contexts[1].strings['United States'] === 'Estados Unidos' && pack.contexts[1].strings.Germany === 'Alemania'
+    && i18n.translateLine(pack, 'Chad') === null && i18n.translateLine(pack, 'Shutout') === null);
+  ok('i18n es: Go is IR, short enough for the round Go button', pack.strings.GO === 'IR' && pack.strings.Go === 'Ir');
   const keys = Object.keys(pack.strings), vals = Object.values(pack.strings);
   ok('i18n es: every key is one folded line and every value a non-empty string', keys.every(k => k === i18n.normalize(k) && k.length) && vals.every(v => typeof v === 'string' && v.trim().length), keys.find(k => k !== i18n.normalize(k)));
   ok('i18n es: the tagline is never translated (Locked) and the pack never says "local contact management"', !keys.includes('Operation: Never Lose Contact') && !vals.some(v => /Operation: Never Lose Contact|local contact management/i.test(v)) && i18n.translateLine(pack, 'Operation: Never Lose Contact') === null);
@@ -2979,6 +3218,51 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const brand = new Set(['Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'A', 'Cornerstone']);
   const missing = lines.filter(l => !brand.has(l) && i18n.translateLine(pack, l) === null);
   ok('i18n es: every line in the Settings sheet has its Spanish', lines.length > 40 && missing.length === 0, JSON.stringify(missing));
+  // Whole-page coverage (raven575 2026-12-01: keep every language current): every line the page shows has the pack's
+  // words, except what stays as written on purpose (brand, font, theme-style and pilot names, numbers, file names,
+  // contact data such as name prefixes, countries and states, which the pack covers in its own contexts)
+  const keepAsIs = new Set(['vCard Generator Engine (vCGE)', 'vCard Generator Engine', 'vCGE', 'Herd of Helpers', 'Team vCGE', 'Operation: Never Lose Contact', 'VC', 'A',
+    'Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'Inter', 'Sans (Inter)', 'Serif (Playfair)', 'Mono (Fira Code)', 'Atkinson Hyperlegible', 'Lexend', 'Tinos', 'Comic Neue', 'Macondo', 'OpenDyslexic',
+    'English', 'Español', 'Português (Brasil)', 'Contact.vcf', 'Contact QR.png', 'name@example.com', 'Mr., Dr., ...', 'Jr., PhD, ...',
+    'LinkedIn', 'X / Twitter', 'Facebook', 'Instagram', 'GitHub', 'YouTube', 'TikTok', 'Reddit', ...Object.keys(es.NAMES)]);
+  const contactLists = /<(select|datalist)\b[^>]*\bid="(country|stateSelect|namePrefixOptions|nameSuffixOptions|unitTypeOptions|websiteType\d+)"[\s\S]*?<\/\1>/g;
+  // Cut every stretch from `open` to the end of `close` (our own index.html, read as text; nothing here is shown)
+  const cut = (h, open, close) => { let out = '', at = 0, i; while ((i = h.indexOf(open, at)) !== -1) { const j = h.indexOf(close, i); out += h.slice(at, i); at = j === -1 ? h.length : j + close.length; } return out + h.slice(at); };
+  const pageRaw = [['<!--', '-->'], ['<svg', '</svg>'], ['<script', '</script>'], ['<style', '</style>']].reduce((h, [o, c]) => cut(h, o, c), html).replace(contactLists, '');
+  // Drop each translate="no" element whole (nested tags counted, so a long English-only block goes with its children)
+  const dropNoTranslate = (h) => { const m = h.match(/<([a-z]+)\b[^>]*\btranslate="no"[^>]*>/); if (!m) return h;
+    const tag = new RegExp(`<(/?)${m[1]}\\b[^>]*>`, 'g'); tag.lastIndex = m.index + m[0].length; let depth = 1, t;
+    while (depth && (t = tag.exec(h))) depth += t[1] ? -1 : 1;
+    return dropNoTranslate(h.slice(0, m.index) + h.slice(t ? tag.lastIndex : h.length)); };
+  const page = dropNoTranslate(pageRaw);
+  const pageLines = [...new Set([...[...page.matchAll(/>([^<>]*[A-Za-z][^<>]*)</g)].map(m => m[1]), ...[...page.matchAll(/\b(?:aria-label|title|placeholder|alt)="([^"]*[A-Za-z][^"]*)"/g)].map(m => m[1])]
+    .map(l => i18n.normalize(l.replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+      .replace(/&(amp|apos|quot|nbsp|copy|times);/g, (_, e) => ({ amp: '&', apos: "'", quot: '"', nbsp: ' ', copy: '©', times: '×' })[e])))
+    .filter(l => l && !keepAsIs.has(l) && !/^[\d.,:x ]+(min|x)?$/.test(l) && l !== '✕' && !/^vCGE \d/.test(l) && !/^©/.test(l)))];
+  const missingOnPage = (p) => pageLines.filter(l => i18n.translateLine(p, l) === null);
+  const pageMissing = missingOnPage(pack);
+  ok('i18n es: every line on the page has its Spanish, or is on the keep-as-written list', pageLines.length > 300 && pageMissing.length === 0, JSON.stringify(pageMissing.slice(0, 40)) + ` (${pageMissing.length} of ${pageLines.length})`);
+  // pt-BR, wave 1's second pack (raven575 2026-12-01)
+  const ptMod = await import(`${R}/modules/mod01-shell/lang/pt.js`), pt = ptMod.default;
+  const esKeys = Object.keys(pack.strings), ptKeys = new Set(Object.keys(pt.strings));
+  ok('i18n pt: a device set to Portuguese (Brazil or Portugal) opens in pt; explicit picks still win',
+    i18n.resolveLanguage(0, ['pt-BR', 'en-US']) === 'pt' && i18n.resolveLanguage(0, ['pt-PT']) === 'pt' && i18n.resolveLanguage(3, ['es-MX']) === 'pt' && i18n.resolveLanguage(2, ['pt-BR']) === 'es' && pt.htmlLang === 'pt-BR');
+  ok('i18n pt: the pack has every line the Spanish pack has, and no extra ones', esKeys.every(k => ptKeys.has(k)) && ptKeys.size === esKeys.length, JSON.stringify(esKeys.filter(k => !ptKeys.has(k)).slice(0, 10)));
+  ok('i18n pt: every line on the page has its Portuguese, or is on the keep-as-written list', missingOnPage(pt).length === 0, JSON.stringify(missingOnPage(pt).slice(0, 40)));
+  ok('i18n pt: a few lines read right (steps, PIN tries, themes, swatches, cm, line kinds)',
+    i18n.translateLine(pt, 'Settings') === 'Configurações' && i18n.translateLine(pt, 'Step 2 of 6') === 'Etapa 2 de 6' && i18n.translateLine(pt, 'Wrong PIN. 1 try left.') === 'PIN errado. Resta 1 tentativa.'
+    && i18n.translateLine(pt, 'Pumpkin theme, Oct (Seasonal)') === 'Tema Abóbora, out (Da estação)' && i18n.translateLine(pt, 'Card colour: Spruce stock') === 'Cor do cartão: Cartolina Abeto'
+    && i18n.translateLine(pt, '3.5 cm wide') === '3,5 cm de largura' && i18n.translateLine(pt, 'Work email') === 'E-mail do trabalho' && i18n.translateLine(pt, 'Tel: 555 0100') === null && pt.strings.GO === 'IR');
+  ok('i18n pt: pilot names stay English with the animal in Portuguese beside them (raven575, 2026-11-20)',
+    i18n.translateLine(pt, '🐢 Shutout the Box Turtle') === '🐢 Shutout (a Tartaruga-de-caixa)' && i18n.translateLine(pt, 'Cornerstone the Elephant') === 'Cornerstone (a Elefanta)'
+    && Object.keys(ptMod.NAMES).join() === Object.keys(es.NAMES).join() && Object.keys(ptMod.NAMES).every(n => i18n.translateLine(pt, `${n} ${ptMod.NAMES[n].en}`) === `${n} (${ptMod.NAMES[n].pt})`));
+  ok('i18n pt: pilot chips and the country list translate only in their own places (a contact named Chad elsewhere is untouched)',
+    pt.contexts.length === 2 && pt.contexts[0].strings.Shutout === 'Shutout (a Tartaruga-de-caixa)' && pt.contexts[1].strings['United States'] === 'Estados Unidos' && pt.contexts[1].strings.Germany === 'Alemanha'
+    && pt.contexts[1].strings['Hong Kong'] === 'Hong Kong' && !Object.values(pt.contexts[1].strings).some(v => /RAE| - /.test(v)) && i18n.translateLine(pt, 'Chad') === null);
+  const ptVals = Object.values(pt.strings);
+  ok('i18n pt: every value is a non-empty string; the tagline is never translated and the pack never says "local contact management"',
+    ptVals.every(v => typeof v === 'string' && v.trim().length) && !ptKeys.has('Operation: Never Lose Contact') && !ptVals.some(v => /Operation: Never Lose Contact|local contact management|gerenciamento local de contatos/i.test(v)) && i18n.translateLine(pt, 'Operation: Never Lose Contact') === null);
+  ok('i18n pt: the pack is pure data (no imports, network, storage or markup)', !/^import |fetch\(|localStorage|innerHTML|XMLHttpRequest/m.test(fs.readFileSync(`${R}/modules/mod01-shell/lang/pt.js`, 'utf8')));
   ok('i18n es: the welcome and Settings disclaimers name the screen language among the saved settings', html.includes('splash, tour seen, language)') && html.includes('the opening splash, screen language, and whether'));
 }
 
@@ -3000,6 +3284,343 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const second = await get();
   ok('serve.mjs: an idle kept-alive connection still answers on the same connection after 8 s (Node closes it at about 5 s by default)', first.status === 200 && second.status === 200 && second.socket === first.socket, JSON.stringify({ first: first.status, second: second.status, error: second.error, same: second.socket === first.socket }));
   agent.destroy(); srv.kill();
+}
+
+// HQ-0427: the Herd's ideas for Glyph (raven575's go, 2026-11-27)
+{
+  const cb = await import(`${R}/modules/mod04-ocr/colourBands.js`);
+  // A white card 400 x 200 with a blue band (rows 20-60) holding red "letters" of the same grey (rgb 220,40,40 on 40,110,160)
+  const W = 400, H = 200, rgba = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 4; let c = [255, 255, 255];
+    if (y >= 20 && y < 60) c = (y >= 30 && y < 50 && x > 40 && x < 300 && Math.floor(x / 8) % 2 === 0) ? [220, 40, 40] : [40, 110, 160];
+    else if (y >= 100 && y < 120 && x > 40 && x < 300 && Math.floor(x / 8) % 2 === 0) c = [20, 20, 20];
+    rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = 255;
+  }
+  const grey = (c) => Math.round(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]);
+  ok('colour bands: the made-up red-on-blue band really is one grey (the reading sees nothing there)', Math.abs(grey([220, 40, 40]) - grey([40, 110, 160])) <= 2);
+  ok('colour bands: the paper is white', cb.paperColour(rgba, W, H).every(v => v >= 240));
+  const bands = cb.findColourBands(rgba, W, H, [{ x0: 40, y0: 100, x1: 300, y1: 120 }], 20);
+  ok('colour bands: the unread band is found, the read black line is not a band', bands.length === 1 && bands[0].y0 === 20 && bands[0].y1 === 60, JSON.stringify(bands));
+  ok('colour bands: a band a reading already covers is left alone', cb.findColourBands(rgba, W, H, [{ x0: 40, y0: 30, x1: 300, y1: 50 }], 20).length === 0);
+  ok('colour bands: none without a line height', cb.findColourBands(rgba, W, H, [], 0).length === 0);
+  const strip = cb.bandStrip(rgba, W, bands[0]);
+  const at = (x, y) => strip.gray[(y - 20) * strip.width + x];
+  ok('colour bands: the strip uses the red channel, flipped so the band is light and the letters dark', strip.channel === 'R' && strip.flipped && at(10, 25) > 200 && at(48, 40) < 50, JSON.stringify({ c: strip.channel, f: strip.flipped, band: at(10, 25), ink: at(48, 40) }));
+
+  const { lineSize } = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const tiny = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const lk = (h, c) => ({ look: { box: { x0: 0, y0: 0, x1: 100, y1: h }, confidence: c } });
+  const order = tiny.secondLookOrder([lk(30, 20), lk(10, 70), lk(30, 40), { text: 'sure' }, lk(9, 80)]);
+  ok('tiny type: lines under 12 px go first in the second look, then least sure first, at most 3 (Creative, HQ-0427)',
+    order.length === 3 && order[0].look.confidence === 70 && order[1].look.confidence === 80 && order[2].look.confidence === 20
+    && tiny.isTinyType({ y0: 0, y1: 11 }) && !tiny.isTinyType({ y0: 0, y1: 12 }) && tiny.TINY_TYPE_SCALE > tiny.SECOND_LOOK_SCALE);
+  const { lookWinsOfLastScan } = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const wins = lookWinsOfLastScan();
+  wins.second = 99;
+  ok('look-win log: four looks start at zero and the getter hands out a copy (HomeLab #8, HQ-0427)',
+    JSON.stringify(lookWinsOfLastScan()) === JSON.stringify({ second: 0, digits: 0, faint: 0, colour: 0 }));
+  const ocrSrc = (await import('node:fs')).readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
+  ok('look-win log: every extra look counts its wins, and a scan starts the count over',
+    ['second', 'digits', 'faint', 'colour'].every(n => ocrSrc.includes(`countLookWin('${n}')`)) && /const started = generation;\n    resetLookWins\(\);/.test(ocrSrc));
+  ok('line size: a line 1.5 times a usual line is size 1.5; unknown sizes give nothing', lineSize({ bbox: { y0: 0, y1: 45 } }, 30).size === 1.5 && Object.keys(lineSize({}, 30)).length === 0 && Object.keys(lineSize({ bbox: { y0: 0, y1: 45 } }, 0)).length === 0);
+
+  const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
+  ok('name size: big type helps, small type hurts a little, unknown is neutral', fm.nameSizeBonus(1.5) === 0.75 && fm.nameSizeBonus(0.7) === -0.25 && fm.nameSizeBonus(1) === 0 && fm.nameSizeBonus(null) === 0);
+  const mapper = new fm.ContactFormMapper();
+  const roles = (lines) => Object.fromEntries(mapper.classifyLines(lines).map(l => [l.text, l.role]));
+  const two = [{ text: 'Avery Collins' }, { text: 'Jordan Patel' }];
+  ok('name size: with no sizes the first name-shaped line is the name (as before)', roles(two)['Avery Collins'] === 'name');
+  ok('name size: the line printed largest wins the name over an earlier one', roles([{ text: 'Avery Collins', size: 1 }, { text: 'Jordan Patel', size: 1.6 }])['Jordan Patel'] === 'name');
+  ok('name size: the email username still beats size', roles([{ text: 'Avery Collins', size: 1 }, { text: 'Jordan Patel', size: 1.6 }, { text: 'avery.collins@northwind.com' }])['Avery Collins'] === 'name');
+
+  ok('name from email: jane.doe@ spells Jane Doe; a one-word user name or a match gives nothing (History, HQ-0427)',
+    fm.nameFromEmail('Jone Dae', 'jane.doe@northwind.example') === 'Jane Doe' && fm.nameFromEmail('Jane Doe', 'jane.doe@northwind.example') === null
+    && fm.nameFromEmail('Jone', 'jdoe@northwind.example') === null && fm.nameFromEmail('X', 'j.d@northwind.example') === null && fm.nameFromEmail('Ann Lee', 'ann_lee@northwind.example') === null);
+  const unsureName = mapper.classifyLines([{ text: 'Jone Dae', unsure: ['Jone'], lowConfidence: false }, { text: 'jane.doe@northwind.example' }]).find(l => l.role === 'name');
+  ok('name from email: an unsure name line offers the email\'s spelling first', !!unsureName && (unsureName.guesses || [])[0] === 'Jane Doe', JSON.stringify(unsureName));
+  const fnl = await import(`${R}/modules/mod05-form/firstNames.js`);
+  ok('first names: common names count, accents and capitals folded, other words do not (HQ-0427)',
+    fnl.isCommonFirstName('José') && fnl.isCommonFirstName('AVERY') && fnl.isCommonFirstName('Jordan') && !fnl.isCommonFirstName('Northwind') && fnl.FIRST_NAMES.size > 400);
+  ok('first names: with no other clue, a line starting with a common first name wins the name over an earlier one',
+    roles([{ text: 'Quill Harbor' }, { text: 'Sarah Quinlan' }])['Sarah Quinlan'] === 'name');
+  ok('first names: the list is plain data (no imports, network or storage)', !/^import |fetch\(|localStorage|https?:\/\//m.test((await import('node:fs')).readFileSync(`${R}/modules/mod05-form/firstNames.js`, 'utf8')));
+  ok('phone checker: a 9-digit number after Tel, or in the 3-3-n shape, is asked about; ZIP+4, streets and whole numbers are not (9to5, HQ-0427)',
+    /has 9 digits/.test(fm.phoneDigitCountAsk('616-555-014', false)) && /has 9 digits/.test(fm.phoneDigitCountAsk('616 555 014', true))
+    && fm.phoneDigitCountAsk('49503-1234', false) === null && fm.phoneDigitCountAsk('1234 Main St', true) === null && fm.phoneDigitCountAsk('616-555-0140', true) === null);
+  const shortPhone = mapper.classifyLines([{ text: 'Avery Collins' }, { text: 'Tel: 616-555-014' }, { text: 'Grand Rapids, MI 49503-1234' }]);
+  ok('phone checker: the short number stays a work phone with its ask, and the ZIP+4 line keeps its role',
+    shortPhone[1].role === 'phoneWork' && /has 9 digits/.test(shortPhone[1].check || '') && shortPhone[2].role === 'cityStateZip', JSON.stringify(shortPhone));
+  ok('common domains: gmai1.com asks for gmail.com', (fm.commonDomainAsk('jo@gmai1.com') || {}).guesses?.[0] === 'jo@gmail.com');
+  ok('common domains: hotmial.com asks for hotmail.com', (fm.commonDomainAsk('jo@hotmial.com') || {}).guesses?.[0] === 'jo@hotmail.com');
+  ok('common domains: .corn asks for .com, on a web address too', (fm.commonDomainAsk('www.acme.corn') || {}).guesses?.[0] === 'www.acme.com' && (fm.commonDomainAsk('jo@acme.corn') || {}).guesses?.[0] === 'jo@acme.com');
+  ok('common domains: right spellings and company domains are left alone', fm.commonDomainAsk('jo@gmail.com') === null && fm.commonDomainAsk('jo@acme.com') === null && fm.commonDomainAsk('northwind.net') === null && fm.commonDomainAsk('jo@mail.com') === null && fm.commonDomainAsk('jo@ymail.com') === null);
+
+  const qr = await import(`${R}/modules/mod07-qr/qrReader.js`);
+  const vcard = 'BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Avery Collins\r\nTEL;TYPE=WORK:+1 312 555 0147\r\nEND:VCARD';
+  ok('QR first: a vCard with a name and a phone fills the card without reading', qr.isFullQrContact(qr.parseQrPayload(vcard)));
+  ok('QR first: a vCard with a name only still has the card read', !qr.isFullQrContact(qr.parseQrPayload('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Avery Collins\r\nEND:VCARD')));
+  ok('QR first: a link or a coupon code never skips the read', !qr.isFullQrContact(qr.parseQrPayload('https://northwind.com/deal')) && qr.parseQrPayload('SAVE20 at checkout') === null && !qr.isFullQrContact(null));
+  const link = qr.parseQrPayload('https://northwind.com/coupon');
+  ok('QR links: a bare link is marked as a link only', link && link.linkOnly === true);
+  const read = [{ text: 'northwind.com', role: 'website' }, { text: 'Avery Collins', role: 'name' }];
+  const withLink = qr.withQrLines(read, link);
+  ok('QR links: a link that is not the printed website goes last, set to Ignore, with a note', withLink.length === 3 && withLink[0] === read[0] && withLink[2].role === 'ignore' && withLink[2].check === qr.QR_OTHER_LINK_NOTE);
+  ok('QR links: a link to the printed website adds nothing', qr.withQrLines(read, qr.parseQrPayload('https://northwind.com')).length === 2);
+  const noSite = qr.withQrLines([{ text: 'Avery Collins', role: 'name' }], link);
+  ok('QR links: with no printed website the link is offered first, as a website to check', noSite[0].role === 'website' && noSite[0].check === qr.QR_LINK_NOTE);
+
+  const { findCardQuad, ASPECT_RANGE } = await import(`${R}/modules/mod03-camera/cardFinder.js`);
+  const SW = 1200, SH = 1000, sq = new Uint8ClampedArray(SW * SH * 4);
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+    const inCard = x >= 350 && x < 850 && y >= 250 && y < 750;
+    const ink = inCard && y > 300 && y < 700 && x > 400 && x < 800 && Math.floor(y / 50) % 2 === 0 && Math.floor(x / 14) % 3 !== 2;
+    const v = inCard ? (ink ? 30 : 250) : 110, o = (y * SW + x) * 4;
+    sq[o] = sq[o + 1] = sq[o + 2] = v; sq[o + 3] = 255;
+  }
+  const sqQuad = findCardQuad({ data: sq, width: SW, height: SH });
+  ok('square cards: the card finder allows a 1 : 1 card (Creative, HQ-0427)', ASPECT_RANGE[0] === 1 && !!sqQuad && Math.abs(sqQuad[0].x - 350) < 15 && Math.abs(sqQuad[2].y - 750) < 15, JSON.stringify(sqQuad));
+}
+
+// Easy mode, the first-start page and Check it (raven575, 2026-12-01; plan https://claude.ai/artifact/3iJLnT57xiHpNcbGvkWbix)
+{
+  const fs = await import('node:fs');
+  const st = await import(`${R}/modules/mod01-shell/settings.js`);
+  ok('easy mode: easy=2 is Easy, 1 stays Expert with bigger buttons (old Easy touch entries read the same), 3 is out of range',
+    st.isEasyMode(st.parseSettings('easy=2')) && !st.isEasyMode(st.parseSettings('easy=1')) && st.parseSettings('easy=1').easy === 1 && st.parseSettings('easy=3').easy === 0);
+  ok('easy mode: Easy always has the bigger buttons; Expert has them only when that switch is on',
+    st.easyCode(true, false) === 2 && st.easyCode(true, true) === 2 && st.easyCode(false, true) === 1 && st.easyCode(false, false) === 0);
+  const root = { dataset: {}, classList: { toggle() {} }, style: { setProperty() {}, removeProperty() {} } };
+  st.applySettings({ easy: 2 }, root); const easy = { ...root.dataset };
+  st.applySettings({ easy: 1 }, root); const bigger = { ...root.dataset };
+  st.applySettings({ easy: 0 }, root); const expert = { ...root.dataset };
+  ok('easy mode: Easy puts data-easy and data-easymode on <html>; bigger buttons alone only data-easy; Expert neither',
+    easy.easy === 'on' && easy.easymode === 'on' && bigger.easy === 'on' && !bigger.easymode && !expert.easy && !expert.easymode);
+  const mem = new Map();
+  const store = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+  st.setEasyMode(true, store); const on = mem.get('vcge_settings');
+  st.setEasyMode(false, store); const off = mem.get('vcge_settings');
+  ok('easy mode: the first-start page saves the mode in the one vcge_settings entry, nothing else', on.endsWith(';easy=2') && !off.includes('easy=') && mem.size === 1, JSON.stringify({ on, off }));
+
+  const welcome = await import(`${R}/modules/mod01-shell/welcome.js`);
+  ok('easy tour: three steps (GO, a photo, Check it); Expert keeps the six-step tour',
+    welcome.tourStepsFor(true).length === 3 && welcome.tourStepsFor(false) === welcome.TOUR_STEPS && welcome.TOUR_STEPS.length === 6
+    && welcome.EASY_TOUR_STEPS[0].spot === '#welcomeGoBtn' && welcome.EASY_TOUR_STEPS[1].spot === '#easyPhotoBtn');
+  const wcode = fs.readFileSync(`${R}/modules/mod01-shell/welcome.js`, 'utf8');
+  ok('first-start page: the tour opened from it has no Skip, and a close X instead', /if \(!last && !firstRun\)/.test(wcode) && /firstRun \? el\('button', \{ type: 'button', id: 'tourCloseBtn'/.test(wcode));
+  ok('first-start page: either button saves the mode and tour=1, so it never shows again', /setEasyMode\(firstRunEasy\);\s*rememberTourSeen\(\);/.test(wcode));
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  ok('first-start page: Easy is picked first, then Show me how and I\'ve used vCGE before',
+    /id="firstRunEasy"[^>]*aria-checked="true"/.test(html) && /id="firstRunExpert"[^>]*aria-checked="false"/.test(html)
+    && html.includes('>Show me how to use vCGE<') && html.includes(">I've used vCGE before<"));
+
+  const ci = await import(`${R}/modules/mod05-form/checkIt.js`);
+  const contact = { firstName: 'Avery', lastName: 'Collins', organization: 'Northwind Plumbing', jobTitle: '', phones: [{ type: 'cell', value: '555-0142' }, { type: 'work', value: '555-0100' }],
+    emails: [{ type: 'work', value: 'avery@example.com' }], websites: [], street: '12 Main St', city: 'Springfield', state: 'IL', zip: '62701' };
+  const lines = [{ text: 'M 555-0142', unsure: true }, { text: 'Avery Collins' }];
+  const rows = ci.checkRows(contact, lines);
+  ok('check it: one row per field found, in card order, empty fields left out',
+    JSON.stringify(rows.map(r => r.key)) === '["name","organization","phones.0","phones.1","emails.0","street","city","state","zip"]' && rows[0].value === 'Avery Collins' && rows[2].label === 'Mobile', JSON.stringify(rows.map(r => r.key)));
+  ok('check it: a line the reader was unsure about says Please check; the others do not', rows[2].unsure === true && rows[0].unsure === false && rows[3].unsure === false);
+  const fixed = ci.applyRow(contact, 'name', 'Ana María Ruiz');
+  ok('check it: a fixed name splits into first and last, as the phone shows it', fixed.firstName === 'Ana María' && fixed.lastName === 'Ruiz' && contact.firstName === 'Avery');
+  const dropped = ci.applyRow(contact, 'phones.0', '  ');
+  const edited = ci.applyRow(contact, 'emails.0', 'avery@northwind.example');
+  ok('check it: an emptied row comes off the contact; an edited one keeps its type', dropped.phones.length === 1 && dropped.phones[0].value === '555-0100' && edited.emails[0].value === 'avery@northwind.example' && edited.emails[0].type === 'work' && contact.phones.length === 2);
+  const cicode = fs.readFileSync(`${R}/modules/mod05-form/checkIt.js`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  ok('check it: keeps nothing, sends nothing, writes no markup from read text', !/localStorage|sessionStorage|indexedDB|document\.cookie|globalEventBus|innerHTML|fetch\(|XMLHttpRequest/.test(cicode));
+  const main = fs.readFileSync(`${R}/main.js`, 'utf8');
+  ok('check it: Quick Scan always opens Check it, and Save goes out only through MOD08 newContact', /\(quickMode \|\| \(goMode && easyMode\(\)\)\) && quickHandOff\(\)/.test(main) && /const lines = ocrReview\.lines;[\s\S]{0,120}closeReviewDialog\(\);\s*openCheckIt\(lines\)/.test(main) && /function checkItSave\(\)[\s\S]{0,400}egressController\.newContact\(\)/.test(main));
+}
+
+// Card reading in Spanish (languages plan step 3, raven575 2026-12-01): Settings > Card reading picks the models,
+// MOD04 loads them from the bundle, and field mapping knows Spanish label words, names and job titles
+{
+  const fs = await import('node:fs');
+  const i18n = await import(`${R}/modules/mod01-shell/i18n.js`);
+  const st = await import(`${R}/modules/mod01-shell/settings.js`);
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const { ContactFormMapper } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  ok('reading: fixed codes 0 same as screens (the default), 1 English, 2 English + Español, 3 English + Português', i18n.READING.map(r => `${r.code}:${r.id}`).join() === '0:screens,1:eng,2:eng+spa,3:eng+por' && st.DEFAULTS.read === 0);
+  ok('reading: Same as screens reads Spanish with Spanish screens and Portuguese with Portuguese ones; an explicit pick wins over the screens',
+    i18n.readingModels(0, 'es') === 'eng+spa' && i18n.readingModels(0, 'en') === 'eng' && i18n.readingModels(0, 'pt') === 'eng+por' && i18n.readingModels(3, 'es') === 'eng+por' && i18n.readingModels(1, 'es') === 'eng' && i18n.readingModels(2, 'en') === 'eng+spa' && i18n.readingModels(9, 'es') === 'eng+spa');
+  ok('reading: read is saved only once it differs from the default, and an out-of-range code reads as the default',
+    !st.serializeSettings(st.DEFAULTS).includes('read') && st.serializeSettings({ ...st.DEFAULTS, read: 2 }).endsWith(';read=2') && st.parseSettings('read=2').read === 2 && st.parseSettings('read=7').read === 0);
+  const page = (read) => ({ documentElement: { dataset: read === undefined ? {} : { read } } });
+  ok('reading: MOD04 starts only the bundled models the page asks for, the card\'s language first and English always in (last)',
+    ocr.readingModelsFromPage(page('eng+spa')) === 'spa+eng' && ocr.readingModelsFromPage(page('spa')) === 'spa+eng' && ocr.readingModelsFromPage(page()) === 'eng'
+    && ocr.readingModelsFromPage(page('eng+xyz')) === 'eng' && ocr.readingModelsFromPage(null) === 'eng' && ocr.readingModelsFromPage(page('eng+por')) === 'por+eng' && ocr.READING_MODELS.join() === 'eng,spa,por');
+  const worker = fs.readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
+  ok('reading: the reader starts with the page\'s models and restarts when Card reading changes', /Tesseract\.createWorker\(models, 1,/.test(worker) && /tesseractModels !== models\) \{ const old = tesseractWorker; tesseractWorker = null; retire\(old\); \}/.test(worker));
+  {
+    // Changing Card reading between scans starts a reader with the new models, and never cancels the scan starting now
+    const bus = await import(`${R}/share/eventBus.js`);
+    bus.globalEventBus.publish(bus.Events.VAULT_WIPED, { reason: 'test' });
+    await new Promise(r => setTimeout(r, 0));
+    const asked = [];
+    const hadDoc = 'document' in globalThis, oldDoc = globalThis.document;
+    globalThis.document = { ...(oldDoc || {}), documentElement: { dataset: { read: 'eng' } } };
+    globalThis.Tesseract = { createWorker: (l) => { asked.push(l); return Promise.resolve({ setParameters: async () => {}, recognize: async () => ({ data: { text: 'Ana Ruiz\nana@vcge.app', confidence: 88, words: Array.from({ length: 6 }, () => ({ text: 'word', confidence: 90 })) } }), terminate() {} }); } };
+    const one = await ocr.executeOCRScan('data:image/png;base64,x');
+    globalThis.document.documentElement.dataset.read = 'eng+spa';
+    const two = await ocr.executeOCRScan('data:image/png;base64,x').catch(e => e);
+    const three = await ocr.executeOCRScan('data:image/png;base64,x').catch(e => e);
+    if (hadDoc) globalThis.document = oldDoc; else delete globalThis.document;
+    bus.globalEventBus.publish(bus.Events.VAULT_WIPED, { reason: 'test' });
+    ok('reading: switching to English + Español between scans starts one new reader with spa+eng and the scan still reads',
+      one.text.startsWith('Ana Ruiz') && two && two.text && two.text.startsWith('Ana Ruiz') && three.text.startsWith('Ana Ruiz') && asked.join() === 'eng,spa+eng', JSON.stringify({ asked, two: two && (two.text || two.message) }));
+  }
+  ok('reading: every model MOD04 can ask for is bundled (same origin, no download)', ocr.READING_MODELS.every(m => fs.existsSync(`${R}/vendor/tesseract/lang/${m}.traineddata.gz`)));
+  const fm = new ContactFormMapper();
+  const card = 'Lucía Fernández\nDirectora Comercial\nGrupo Ejemplo\nTel. 55 1234 5678\nCel: 55 8765 4321\nCorreo: lucia@ejemplo.com.mx\nSitio web: www.ejemplo.com.mx';
+  const roles = fm.classifyLines(card).map(l => l.role).join();
+  ok('reading es: Tel., Cel:, Correo: and Sitio web: set the line kinds; an accented name and a Spanish job title are found',
+    roles === 'name,jobTitle,ignore,phoneWork,phoneMobile,email,website', roles);
+  const f = fm.buildFields(fm.classifyLines(card)).fields;
+  ok('reading es: the name keeps its accents and the email and web address fill in', f.firstName === 'Lucía' && f.lastName === 'Fernández' && f.jobTitle === 'Directora Comercial' && f.emails[0].value === 'lucia@ejemplo.com.mx', JSON.stringify(f));
+  const atFix = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.emails.map(e => e.value).join();
+  ok('reading: after an email label, an @ read as O or Q is put back; a line without the label is left alone',
+    atFix('Correo: ana Qvcge.app') === 'ana@vcge.app' && atFix('E-mail: ana Oexample.com') === 'ana@example.com' && atFix('Visit Overstock.com') === '', JSON.stringify([atFix('Correo: ana Qvcge.app'), atFix('Visit Overstock.com')]));
+  const br = 'João Silva\nDiretor Comercial\nWhatsApp: (11) 98765-4321\nTel.: (11) 3456-7890\nE-mail: joao@vcge.app\nSite: www.herdofhelpers.com\nRua das Flores, 45 - Sala 12';
+  const bf = fm.buildFields(fm.classifyLines(br)).fields;
+  ok('reading pt: WhatsApp is the mobile, Tel. the work line, Site the web address, a Portuguese title keeps its spelling and a Rua line is the street',
+    bf.firstName === 'João' && bf.jobTitle === 'Diretor Comercial' && JSON.stringify(bf.phones) === '[{"type":"mobile","value":"(11) 98765-4321"},{"type":"work","value":"(11) 3456-7890"}]'
+    && bf.emails[0].value === 'joao@vcge.app' && bf.websites[0].value === 'www.herdofhelpers.com' && bf.street === 'Rua das Flores, 45 - Sala 12', JSON.stringify(bf));
+  const num = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.phones.map(p => p.value).join();
+  ok('reading: a Brazilian (11) or Mexican 2-4-4 number is never given a +1; US numbers still are',
+    num('Tel. (21) 3456-7890') === '(21) 3456-7890' && num('Tel.: 11) 3550-0107') === '(11) 3550-0107' && num('Tel. 55 1234 5678') === '55 1234 5678' && num('T 616.555.0140') === '+1 (616) 555-0140', JSON.stringify([num('Tel. (21) 3456-7890'), num('Tel. 55 1234 5678')]));
+  const sp = fm.buildFields(fm.classifyLines('Lucía Fernández\nDirectora\nCalle Peñascos 120, Piso 1')).fields;
+  ok('reading es: a street with its word first (Calle Peñascos 120) is the street', sp.street === 'Calle Peñascos 120, Piso 1', JSON.stringify(sp));
+  const lone = fm.classifyLines('Ana Ruiz\nMÓVIL\n555 222 3333').map(l => l.role).join();
+  ok('reading es: a label alone on its line (MÓVIL) types the number under it (the label line is dropped)', lone === 'name,phoneMobile', lone);
+  const esPack = (await import(`${R}/modules/mod01-shell/lang/es.js`)).default, ptPack = (await import(`${R}/modules/mod01-shell/lang/pt.js`)).default;
+  ok('reading: the Card reading setting has its Spanish and Portuguese', ['Card reading', 'Same as screens', 'English + Español', 'English + Português', 'Card reading languages'].every(l => i18n.translateLine(esPack, l) !== null && i18n.translateLine(ptPack, l) !== null));
+}
+// Handwritten mode reads with the AccuScan handwriting model (raven575's pick, 2026-12-03 21:17 UTC, after the bake-off)
+{
+  const hw = await import(`${R}/modules/mod04-ocr/handwritingLines.js`);
+  const fs = await import('node:fs');
+  const nodeCrypto = await import('node:crypto');
+  // A made-up page: paper 235, ink 20. Two lines of "letters" (blocks with gaps), a dot above the first line, a second
+  // column far to the right on line two, and a speck that must not count as a line.
+  const W = 600, H = 220, page = new Uint8Array(W * H).fill(235);
+  const fill = (x0, y0, x1, y1, v = 20) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) page[y * W + x] = v; };
+  for (let x = 40; x < 300; x += 22) fill(x, 40, x + 14, 80);       // line 1
+  fill(62, 28, 68, 33);                                                // the dot of an i, just above line 1
+  for (let x = 40; x < 200; x += 22) fill(x, 130, x + 14, 170);      // line 2, left
+  for (let x = 420; x < 560; x += 22) fill(x, 132, x + 14, 168);     // line 2, a second column far to the right
+  fill(580, 10, 582, 12);                                              // a speck
+  const boxes = hw.findHandwritingLines(page, W, H);
+  ok('handwriting lines: two lines, the second split into two columns, in reading order', boxes.length === 3
+    && boxes[0].y0 <= 28 && boxes[0].y1 >= 80 && boxes[0].x0 === 40
+    && boxes[1].y0 === 130 && boxes[1].x1 === 208 && boxes[2].x0 === 420, JSON.stringify(boxes));
+  ok('handwriting lines: an i\'s dot joins its line and a speck is dropped', boxes[0].y0 === 28 && boxes.every(b => !(b.x0 >= 570 && b.y1 <= 20)), JSON.stringify(boxes));
+  ok('handwriting lines: a blank page has none', hw.findHandwritingLines(new Uint8Array(W * H).fill(235), W, H).length === 0);
+  const inverted = page.map(v => 255 - v);
+  ok('handwriting lines: light writing on a dark page is found the same way', JSON.stringify(hw.findHandwritingLines(inverted, W, H)) === JSON.stringify(boxes));
+  ok('handwriting lines: Otsu splits paper from ink', (() => { const t = hw.otsuThreshold(page); return t >= 20 && t < 235; })());
+
+  const line = hw.prepareLine(page, W, H, hw.padBox(boxes[0], W, H));
+  const inkCount = line ? Array.from(line.data).filter(v => v > 0.5).length : 0;
+  ok('handwriting line shape: 64 px high, width a multiple of 4, paper -1 and ink +1', !!line && line.width % 4 === 0 && line.data.length === 64 * line.width
+    && Math.min(...line.data) >= -1 && Math.max(...line.data) <= 1 && line.data[0] === -1 && inkCount > 0, line && JSON.stringify({ w: line.width, inkCount }));
+  ok('handwriting line shape: about as wide as the ink, scaled to 64 high', !!line && Math.abs(line.width - Math.round((260 + 8) * 64 / (52 + 9))) <= 8, line && line.width);
+  const flipped = hw.prepareLine(inverted, W, H, hw.padBox(boxes[0], W, H));
+  ok('handwriting line shape: light-on-dark gives the same line', !!flipped && flipped.width === line.width && flipped.data.every((v, i) => Math.abs(v - line.data[i]) < 1e-6));
+  ok('handwriting line shape: a line with no contrast is skipped', hw.prepareLine(new Uint8Array(W * H).fill(200).map((v, i) => v + (i % 7)), W, H, { x0: 0, y0: 0, x1: 100, y1: 50 }) === null);
+
+  // CTC with the model's 96 classes: frames "A A blank B blank B blank" read "ABB" (class = character code - 31).
+  const C = 96, frames = [34, 34, 0, 35, 0, 35, 0];
+  const lp = new Float32Array(frames.length * C).fill(Math.log(1e-4));
+  frames.forEach((c, t) => { lp[t * C + c] = Math.log(0.9); });
+  const read = hw.ctcDecode(lp, frames.length, C);
+  ok('handwriting reader: repeats merge, blanks split, ASCII from the space up', read.text === 'ABB' && read.confidence === 90, JSON.stringify(read));
+  ok('handwriting reader: an all-blank line reads as nothing', hw.ctcDecode(new Float32Array(4 * C).map((_, i) => (i % C === 0 ? 0 : -9)), 4, C).text === '');
+  ok('handwriting reader: lines without a letter or digit, or a single character, are not shown', !hw.isReadableLine('I') && !hw.isReadableLine('-.') && hw.isReadableLine('Zoe') && hw.isReadableLine('67'));
+
+  // The model is pinned in the worker, and the worker locks its network before it loads the engine.
+  const workerCode = fs.readFileSync(`${R}/modules/mod04-ocr/handwritingWorker.js`, 'utf8');
+  const model = fs.readFileSync(`${R}/vendor/accuscan/model.onnx`);
+  ok('handwriting model pin: the worker pins the bundled model\'s sha256', (workerCode.match(/MODEL_SHA256 = '([0-9a-f]{64})'/) || [])[1] === nodeCrypto.createHash('sha256').update(model).digest('hex'));
+  ok('handwriting worker: the network lock comes before the engine is imported, and only same-origin files load',
+    workerCode.indexOf('self.fetch = function') > 0 && workerCode.indexOf('self.fetch = function') < workerCode.indexOf('await import(') && /isSameOrigin\(vendor\(''\)\)/.test(workerCode) && workerCode.includes("numThreads = 1"));
+  ok('handwriting files: model, engine and their licences are bundled', ['accuscan/model.onnx', 'accuscan/LICENSE', 'onnxruntime/ort.wasm.min.mjs', 'onnxruntime/ort-wasm-simd-threaded.mjs', 'onnxruntime/ort-wasm-simd-threaded.wasm', 'onnxruntime/LICENSE', 'onnxruntime/ThirdPartyNotices.txt'].every(f => fs.existsSync(`${R}/vendor/${f}`)));
+  const vendorScript = fs.readFileSync(new URL('../scripts/vendor.mjs', import.meta.url), 'utf8');
+  const viteConfig = fs.readFileSync(new URL('../vite.config.mjs', import.meta.url), 'utf8');
+  ok('handwriting files: npm run vendor keeps the AccuScan folder, and the build copies the worker and its helpers', /const KEEP = \['accuscan'\]/.test(vendorScript) && viteConfig.includes("['handwritingWorker.js', 'handwritingLines.js']"));
+
+  // The handwriting reader's lines as a scan result: every line to check, no icons, and it says which reader read it.
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const result = ocr.handwritingResult({ lines: [{ text: 'call Juniper', confidence: 80 }, { text: '555 0119', confidence: 60 }], boxes: [] });
+  ok('handwriting result: every line marked to check, confidence averaged, reader named', result.lowConfidence === true && result.reader === 'handwriting' && result.confidence === 70
+    && result.text === 'call Juniper\n555 0119' && result.lines.every(l => l.lowConfidence === true && l.icon === null && Array.isArray(l.alts)), JSON.stringify(result));
+}
+
+// Handwriting on real paper (raven575's phone tests, 2026-12-04; fix plan yes 2026-12-05 01:48 UTC): ruled and margin
+// lines come out before the lines of writing are found, the page is found inside a dark frame, lines whose tails touch
+// are cut apart, and a weak reading is tried turned a quarter.
+{
+  const hw = await import(`${R}/modules/mod04-ocr/handwritingLines.js`);
+  const ocr = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
+  const W = 800, H = 400;
+  const blank = (v = 235) => new Uint8Array(W * H).fill(v);
+  const fill = (pic, x0, y0, x1, y1, v = 20) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) pic[y * W + x] = v; };
+  const word = (pic, x0, x1, y0, y1) => { for (let x = x0; x < x1; x += 20) fill(pic, x, y0, x + 12, y1); };
+
+  // A legal pad: ruled lines every 60 px, tilted (1 px down every 120 px across), 2 px thick and dark enough to count as ink,
+  // a margin line down the page, and three lines of writing sitting on the ruled lines.
+  const pad = blank();
+  for (let r = 40; r < H; r += 60) for (let x = 0; x < W; x++) { const y = r + Math.floor(x / 120); if (y + 1 < H) { pad[y * W + x] = 90; pad[(y + 1) * W + x] = 90; } }
+  fill(pad, 100, 0, 102, H, 80);
+  word(pad, 130, 520, 72, 98); word(pad, 130, 420, 132, 158); word(pad, 130, 640, 192, 218);
+  const padLines = hw.findHandwritingLines(pad, W, H);
+  ok('lined paper: the ruled and margin lines are taken out and the three written lines found', padLines.length === 3
+    && padLines.every(b => b.x0 >= 120 && b.x1 <= 660 && b.y1 - b.y0 < 40), JSON.stringify(padLines));
+  const cleaned = hw.cleanPage(pad, W, H);
+  ok('lined paper: a ruled line between words is painted over with the paper, and the margin line is not ink', cleaned.gray[(160 + Math.floor(700 / 120)) * W + 700] > 200 && cleaned.ink[300 * W + 101] === 0,
+    `${cleaned.gray[(160 + Math.floor(700 / 120)) * W + 700]} ${cleaned.ink[300 * W + 101]}`);
+  const runs = hw.findRuledLines(hw.localInk(pad, W, H, hw.localMean(pad, W, H, 27)), W, H, { x0: 0, y0: 0, x1: W, y1: H });
+  ok('lined paper: a tilted ruled line is followed all the way across, the writing is not', runs[(40 + 6) * W + 790] === 1 && runs[85 * W + 135] === 0);
+
+  // A note photographed on a dark desk (or an iPad's frame): the page is found, and two lines of writing on it.
+  const desk = blank(30);
+  fill(desk, 150, 60, 650, 360, 235);
+  word(desk, 200, 560, 120, 150); word(desk, 200, 480, 200, 230);
+  const deskPage = hw.findPage(desk, W, H);
+  ok('dark frame: the page is found inside it', deskPage.found === true && Math.abs(deskPage.x0 - 150) <= 8 && Math.abs(deskPage.x1 - 650) <= 8 && Math.abs(deskPage.y0 - 60) <= 8, JSON.stringify(deskPage));
+  const deskLines = hw.findHandwritingLines(desk, W, H);
+  ok('dark frame: the two lines of writing are found, not the frame', deskLines.length === 2 && deskLines.every(b => b.x0 >= 190 && b.x1 <= 570), JSON.stringify(deskLines));
+
+  // Ink touching the page's edge (a corner of the frame inside a tilted page's box) is dropped; writing inside stays.
+  // A page lying inside the photo, 20 px in, with a corner of the frame in its box; and a page filling the photo, where
+  // writing that runs off the photo's edge stays.
+  const edge = new Uint8Array(W * H);
+  for (let y = 300; y < 380; y++) for (let x = 20; x < 400 - y; x++) edge[y * W + x] = 1;
+  for (let y = 300; y < 340; y++) edge[y * W + 700] = 1;
+  for (let x = 300; x < 340; x++) edge[150 * W + x] = 1;
+  const runOff = Uint8Array.from(edge);
+  hw.dropEdgeInk(edge, W, { x0: 20, y0: 20, x1: W - 20, y1: H - 20 });
+  ok('page edge: ink touching an edge of the page inside the photo is dropped, writing inside the page is kept', edge[379 * W + 20] === 0 && edge[320 * W + 50] === 0 && edge[150 * W + 320] === 1 && edge[320 * W + 700] === 1);
+  hw.dropEdgeInk(runOff, W, { x0: 20, y0: 0, x1: W, y1: H });
+  ok('page edge: a page edge at the photo\'s own edge is skipped (writing may run off it)', runOff[379 * W + 20] === 0 && runOff[150 * W + 320] === 1 && runOff[320 * W + 700] === 1);
+
+  // Two lines whose tails touch make one band that is cut apart at its faintest row; one tall line is not cut.
+  const tails = blank();
+  word(tails, 100, 600, 60, 100); word(tails, 100, 600, 108, 148); word(tails, 100, 600, 200, 240);
+  for (let x = 110; x < 600; x += 80) fill(tails, x, 100, x + 3, 108);
+  const tailLines = hw.findHandwritingLines(tails, W, H);
+  ok('touching lines: two lines joined by their tails are cut apart', tailLines.length === 3 && tailLines[0].y1 <= 104 && tailLines[1].y0 >= 100, JSON.stringify(tailLines));
+  const tall = blank();
+  word(tall, 100, 600, 60, 100); word(tall, 100, 600, 160, 216);
+  const tallLines = hw.findHandwritingLines(tall, W, H);
+  ok('touching lines: a taller line with no gap in it stays one line', tallLines.length === 2 && tallLines[1].y0 === 160 && tallLines[1].y1 === 216, JSON.stringify(tallLines));
+
+  // Quarter turns: a weak handwriting reading (nothing, one line, or unsure) is tried turned; a strong one is kept.
+  const strong = { lines: [{ text: 'Juniper Vale', confidence: 92 }, { text: '555 0119', confidence: 95 }], boxes: [] };
+  const unsure = { lines: [{ text: 'pe Ei', confidence: 40 }, { text: 'iatens', confidence: 45 }], boxes: [] };
+  ok('handwriting turns: the score counts letters and digits, weighted by sureness', Math.abs(ocr.handwritingScore(strong) - (11 * 0.92 + 7 * 0.95)) < 1e-9 && ocr.handwritingScore(null) === 0);
+  ok('handwriting turns: tried for nothing read, one line or an unsure reading, not for a strong one',
+    ocr.shouldTryHandwritingTurns(null) && ocr.shouldTryHandwritingTurns({ lines: [strong.lines[0]], boxes: [] }) && ocr.shouldTryHandwritingTurns(unsure) && !ocr.shouldTryHandwritingTurns(strong));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -19,7 +19,10 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   const main = read(ANDROID + 'main/AndroidManifest.xml');
   const perms = permissions(main);
   ok('Android: release manifest asks for no internet', !perms.includes('android.permission.INTERNET'), perms.join(','));
-  ok('Android: CAMERA is the only permission', perms.length === 1 && perms[0] === 'android.permission.CAMERA', perms.join(','));
+  // USE_BIOMETRIC (raven575 tap 15:18 UTC 2026-11-18, "Build fingerprint unlock into the Android app"): an install-time
+  // permission to show Android's own fingerprint prompt; the app never sees the fingerprint itself
+  ok('Android: CAMERA and USE_BIOMETRIC are the only permissions',
+    perms.length === 2 && perms[0] === 'android.permission.CAMERA' && perms[1] === 'android.permission.USE_BIOMETRIC', perms.join(','));
   ok('Android: a phone without a camera can still install it',
     /android:name="android\.hardware\.camera"\s+android:required="false"/.test(main));
   ok('Android: no app backup of settings', /android:allowBackup="false"/.test(main));
@@ -57,16 +60,82 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
       && /VERSION_CODES\.Q/.test(activity) && /IS_PENDING, 0/.test(activity) && !/WRITE_EXTERNAL_STORAGE/.test(main));
   ok('Android: Print opens Android\'s print screen for the page on the UI thread, named by the page',
     /fun print\(jobName: String\): Boolean/.test(activity) && /runOnUiThread/.test(activity) && /PrintManager/.test(activity) && /createPrintDocumentAdapter\(name\)/.test(activity));
-  ok('Android: Email with the .vcf tries mail apps first and falls back to the share menu when no mail app takes the pair (Play 562 phone test)',
+  // Play 0.8.1 phone test (raven575, 2026-12-01): Attach vCard under Email and Text opened the share menu, not the app
+  ok('Android: Email with the .vcf opens a mail app by name (no selector, which Android 14+ refuses), else a list of only mail apps',
     /fun emailFile\(vcard: String, fileName: String, subject: String, body: String\): Boolean/.test(activity)
-      && /Intent\(send\)\.apply \{ selector = Intent\(Intent\.ACTION_SENDTO,\s*Uri\.parse\("mailto:"\)\) \}/.test(activity)
-      && /launch\(mailOnly\)\s*\|\|\s*launch\(Intent\.createChooser\(send,\s*subject\)\)/.test(activity));
+      && !/selector\s*=/.test(activity)
+      && /openIn\(fileApps\(Uri\.parse\("mailto:"\), send\), send, "Email with"\)/.test(activity));
+  ok('Android: Text with the .vcf opens the default messaging app by name, else a list of only messaging apps',
+    /fun smsFile\(vcard: String, fileName: String, body: String\): Boolean/.test(activity)
+      && /fileApps\(Uri\.parse\("smsto:"\), send\)/.test(activity) && /getDefaultSmsPackage/.test(activity)
+      && /openIn\(defaultApp\.ifEmpty \{ apps \}, send, "Text with"\)/.test(activity));
+  ok('Android: attach targets are apps that answer the link AND take a .vcf through Send, one Send screen per app',
+    /queryIntentActivities\(Intent\(Intent\.ACTION_SENDTO, link\), 0\)/.test(activity) && /queryIntentActivities\(send, 0\)/.test(activity)
+      && /it\.exported && it\.packageName in linkApps/.test(activity) && /distinctBy \{ it\.packageName \}/.test(activity));
+  ok('Android: one app opens straight away; several get a pick list of only those apps (EXTRA_INITIAL_INTENTS)',
+    /if \(apps\.size == 1\) return launch\(first\)/.test(activity) && /EXTRA_INITIAL_INTENTS, rest/.test(activity));
+  ok('Android: the full share menu opens for Attach only when no app of that kind takes a .vcf, and its title says so',
+    /launch\(Intent\.createChooser\(send, "No email app takes the card\. Send it with"\)\)/.test(activity)
+      && /launch\(Intent\.createChooser\(send, "No messaging app takes the card\. Send it with"\)\)/.test(activity));
+  const queries = (main.match(/<queries>[\s\S]*?<\/queries>/) || [''])[0];
+  ok('Android: <queries> lets vCGE see mail apps, messaging apps and apps that take a .vcf (Android 11+ hides them otherwise)',
+    /SENDTO" \/>\s*<data android:scheme="mailto"/.test(queries) && /SENDTO" \/>\s*<data android:scheme="smsto"/.test(queries)
+      && /action\.SEND" \/>\s*<data android:mimeType="text\/x-vcard"/.test(queries));
+  ok('Android: <queries> adds no permission (the release manifest still asks only for CAMERA)',
+    !/uses-permission/.test(queries) && !/QUERY_ALL_PACKAGES/.test(main));
+  // raven575's Android run (2026-11-16): a PIN was set but no fingerprint option showed (the WebView has no WebAuthn)
+  ok('Android: fingerprint unlock signs with a session key in the Android Keystore that needs a strong biometric each time',
+    /fun fingerprintSetUp\(\): String/.test(activity) && /"AndroidKeyStore"/.test(activity) && /setUserAuthenticationRequired\(true\)/.test(activity)
+      && /setInvalidatedByBiometricEnrollment\(true\)/.test(activity) && /AUTH_BIOMETRIC_STRONG/.test(activity) && /ECGenParameterSpec\("secp256r1"\)/.test(activity));
+  ok('Android: the signature is made only inside the fingerprint prompt\'s CryptoObject, with "Use PIN" as the way out',
+    /fun fingerprintSign\(id: String, challenge: String, title: String\): Boolean/.test(activity) && /BiometricPrompt\.CryptoObject\(signer\)/.test(activity)
+      && /result\.cryptoObject\?\.signature/.test(activity) && /setNegativeButtonText\("Use PIN"\)/.test(activity) && /Authenticators\.BIOMETRIC_STRONG/.test(activity));
+  ok('Android: the fingerprint prompt is made in onCreate and the session key is deleted at every start and on clear',
+    /deleteFingerprintKey\(\)\s*fingerprintPrompt = BiometricPrompt\(this/.test(activity) && /fun fingerprintClear\(\)\s*\{\s*deleteFingerprintKey\(\)/.test(activity));
+  ok('Android: the answer goes back to the page with only an id, a status word and the signature',
+    /window\.__vcgeFingerprintDone\('\$safeId', '\$status', '\$signature'\)/.test(activity) && /replace\(Regex\("\[\^A-Za-z0-9_-\]"\), ""\)/.test(activity));
+  // Regression guard (raven575's Play run 0.8.1, 2026-12-01: "the biometric lock is missing again"; the bridge from
+  // 2026-11-18 sat in an unmerged branch, so Play builds shipped without it): every bridge call that biometric.js needs
+  // must be a @JavascriptInterface in MainActivity, or nativeFingerprint() finds no bridge and the Vault hides the row.
+  {
+    const bio = read('src/modules/mod02-vault/biometric.js');
+    const needed = (bio.match(/\[('fingerprint\w+'(?:,\s*'fingerprint\w+')*)\]\.every/) || ['', ''])[1].match(/fingerprint\w+/g) || [];
+    const exposed = [...activity.matchAll(/@JavascriptInterface\s+fun (fingerprint\w+)\(/g)].map(m => m[1]);
+    ok('Android: every fingerprint call biometric.js looks for is exposed by the app (the Vault shows "Face or fingerprint")',
+      needed.length === 4 && needed.every(f => exposed.includes(f)), `needed ${needed.join(',')} exposed ${exposed.join(',')}`);
+    ok('Android: biometricAvailable() asks the app bridge before WebAuthn (the WebView has none)',
+      /export async function biometricAvailable\(bridge = nativeFingerprint\(\)\)/.test(bio) && /bridge\.fingerprintStatus\(\) === 'ok'/.test(bio));
+  }
   ok('Android: the bridge still never loads a page or opens a web link (no ACTION_VIEW on http)', !/https?:\/\//.test(activity.replace(/\/\/.*$/gm, '')));
+  // Quick Scan (raven575, 2026-11-24): long-press shortcut, home-screen widget and pulldown tile all open MainActivity with
+  // one action; the page asks once (quickLaunch) or hears vcge-quick-scan; the hand-off is the phone's own Create contact.
+  const quick = read(ANDROID + 'main/java/app/vcge/vcge/QuickScan.kt');
+  const shortcuts = read(ANDROID + 'main/res/xml/shortcuts.xml');
+  const widgetInfo = read(ANDROID + 'main/res/xml/quick_scan_widget_info.xml');
+  ok('Android Quick Scan: the long-press shortcut opens MainActivity with the Quick Scan action',
+    /android:action="app\.vcge\.vcge\.QUICK_SCAN"/.test(shortcuts) && /android:targetClass="app\.vcge\.vcge\.MainActivity"/.test(shortcuts)
+      && /<meta-data android:name="android\.app\.shortcuts" android:resource="@xml\/shortcuts"/.test(main)
+      && /<action android:name="app\.vcge\.vcge\.QUICK_SCAN" \/>/.test(main) && /QUICK_SCAN_ACTION = "app\.vcge\.vcge\.QUICK_SCAN"/.test(quick));
+  ok('Android Quick Scan: the widget is one button that opens Quick Scan, never on a timer',
+    /<receiver\s+android:name="\.QuickScanWidget"/.test(main) && /android\.appwidget\.provider/.test(main) && /android:updatePeriodMillis="0"/.test(widgetInfo)
+      && /setOnClickPendingIntent\(R\.id\.quick_scan_button,\s*quickScanPendingIntent\(context\)\)/.test(quick) && /PendingIntent\.FLAG_IMMUTABLE/.test(quick));
+  ok('Android Quick Scan: the pulldown tile is bound only by the system and asks for the unlock on a locked phone',
+    /android:name="\.QuickScanTile"\s+[^>]*android:permission="android\.permission\.BIND_QUICK_SETTINGS_TILE"/.test(main)
+      && /if \(isLocked\) unlockAndRun \{ open\(\) \} else open\(\)/.test(quick));
+  ok('Android Quick Scan: the page is told once at start, or at once when vCGE is already open',
+    /quickPending = intent\?\.action == QUICK_SCAN_ACTION/.test(activity) && /fun quickLaunch\(\): Boolean/.test(activity)
+      && /override fun onNewIntent\(intent: Intent\)/.test(activity) && /dispatchEvent\(new Event\('vcge-quick-scan'\)\)/.test(activity));
+  ok('Android Quick Scan: the hand-off opens the phone\'s own Create contact screen (ACTION_INSERT, no contacts permission)',
+    /fun newContact\(json: String\): Boolean/.test(activity) && /Intent\(ContactsContract\.Intents\.Insert\.ACTION\)\.setType\(ContactsContract\.RawContacts\.CONTENT_TYPE\)/.test(activity)
+      && /ContactsContract\.Intents\.Insert\.DATA/.test(activity) && !/READ_CONTACTS|WRITE_CONTACTS/.test(main));
+  ok('Android Quick Scan: the widget\'s colours are fixed in the app (vCGE teal, the phone\'s own colours on Android 12+), no saved setting',
+    existsSync(ROOT + ANDROID + 'main/res/values-v31/quick_scan_colors.xml') && !/SharedPreferences|getSharedPreferences|dataStore/.test(quick));
   const paths = read(ANDROID + 'main/res/xml/file_paths.xml');
   ok('Android: the FileProvider shares the app cache, where the card is written', /<cache-path\s+name="[^"]+"\s+path="\."/.test(paths) && /\$\{applicationId\}\.fileprovider/.test(main));
   const gradle = read('src-tauri/gen/android/app/build.gradle.kts');
   ok('Android: release builds refuse cleartext traffic', /defaultConfig\s*\{[^}]*usesCleartextTraffic"\]\s*=\s*"false"/.test(gradle));
   ok('Android: package id matches the desktop identifier', /applicationId\s*=\s*"app\.vcge\.vcge"/.test(gradle));
+  ok('Android: the fingerprint prompt comes from androidx.biometric 1.1.0 (stable)', /implementation\("androidx\.biometric:biometric:1\.1\.0"\)/.test(gradle));
   ok('Android: no signing key or password in the repo', !/storePassword|keyPassword|storeFile/.test(gradle));
 
   for (const d of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
@@ -90,10 +159,27 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   ok('Tauri: installers for every desktop system', conf.bundle.active === true && conf.bundle.targets === 'all');
 
   const cap = JSON.parse(read('src-tauri/capabilities/default.json'));
-  ok('Tauri: only the two app permissions (old key delete, close window)',
-    JSON.stringify(cap.permissions) === JSON.stringify(['allow-delete-device-secret', 'core:window:allow-close']), JSON.stringify(cap.permissions));
+  ok('Tauri: only the three app permissions (old key delete, Quick Scan start-up question, close window)',
+    JSON.stringify(cap.permissions) === JSON.stringify(['allow-delete-device-secret', 'allow-quick-launch', 'core:window:allow-close']), JSON.stringify(cap.permissions));
   ok('Tauri: no plugins that reach out (http, updater, shell, opener)',
     !/tauri-plugin-(http|updater|shell|opener|websocket|upload)/.test(read('src-tauri/Cargo.toml')));
+}
+
+// --- Quick Scan on the desktop (raven575, 2026-11-24): a Start menu entry (Windows) and a right-click action (Linux) ---
+{
+  const conf = JSON.parse(read('src-tauri/tauri.conf.json'));
+  const nsh = read('src-tauri/' + conf.bundle.windows.nsis.installerHooks);
+  const desktop = read('src-tauri/' + conf.bundle.linux.deb.desktopTemplate);
+  const lib = read('src-tauri/src/lib.rs');
+  const caps = JSON.parse(read('src-tauri/capabilities/default.json'));
+  ok('Desktop Quick Scan: the Windows installer adds "vCGE Quick Scan" to the Start menu with --quick-scan, and removes it on uninstall',
+    /NSIS_HOOK_POSTINSTALL[\s\S]*CreateShortcut "\$SMPROGRAMS\\vCGE Quick Scan\.lnk" "\$INSTDIR\\\$\{MAINBINARYNAME\}\.exe" "--quick-scan"/.test(nsh)
+      && /NSIS_HOOK_POSTUNINSTALL[\s\S]*Delete "\$SMPROGRAMS\\vCGE Quick Scan\.lnk"/.test(nsh));
+  ok('Desktop Quick Scan: the Linux menu entry has a Quick Scan action (deb and rpm)',
+    conf.bundle.linux.rpm.desktopTemplate === conf.bundle.linux.deb.desktopTemplate && /Actions=quick-scan;/.test(desktop) && /\[Desktop Action quick-scan\]\s+Name=Quick Scan\s+Exec=\{\{exec\}\} --quick-scan/.test(desktop));
+  ok('Desktop Quick Scan: the page may ask quick_launch (declared and allowed), and it answers true only once',
+    /commands\(&\["delete_device_secret", "quick_launch"\]\)/.test(read('src-tauri/build.rs')) && caps.permissions.includes('allow-quick-launch')
+      && /fn quick_launch\(\) -> bool \{\s*QUICK_SCAN\.swap\(false, Ordering::SeqCst\)/.test(lib));
 }
 
 // --- macOS: the camera reason the bundler merges into vCGE.app (macOS stops an app that opens the camera without one) ---
@@ -141,6 +227,37 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
       && /name: vCGE-\$\{\{ steps\.names\.outputs\.tag \}\}/.test(ci) && /echo "tag=[^\n]*-\$\{P\}\$\{\{ github\.run_number \}\}" >> "\$GITHUB_OUTPUT"/.test(ci) && /-A\$\{\{ github\.run_number \}\}/.test(ci) && /--out "apk\/vCGE-\$TAG\.apk"/.test(ci) && /name: vCGE-\$\{\{ env\.APK_TAG \}\}/.test(ci));
 }
 
+// --- CI: browser install survives a slow package mirror (2026-11-23) ---
+{
+  const ci = read('.github/workflows/ci.yml');
+  const sh = read('scripts/install-browser.sh');
+  ok('CI: every browser job installs through the retrying script, with room for its three tries',
+    /run: bash scripts\/install-browser\.sh \$\{\{ matrix\.install \}\}\n\s+timeout-minutes: 50/.test(ci) && !/playwright install --with-deps \$\{\{ matrix/.test(ci));
+  ok('CI: the install script retries apt, limits each try, tidies apt between tries and falls back to archive.ubuntu.com',
+    /Acquire::Retries/.test(sh) && /Acquire::http::Timeout/.test(sh) && /timeout --kill-after=20s "\$LIMIT"/.test(sh)
+      && /dpkg --configure -a/.test(sh) && /archive\.ubuntu\.com/.test(sh) && /exit 1\s*$/.test(sh));
+  ok('CI: the install script never skips or filters tests', !/test:e2e|--grep|SKIP|skip/i.test(sh.replace(/^#.*$/gm, '')));
+}
+
+// --- CI: faster, steadier checks at $0 (raven575 tap 02:22 UTC 2026-12-06, "Yes, fixes 1 to 4") ---
+{
+  const ci = read('.github/workflows/ci.yml');
+  const legs = [...ci.matchAll(/^\s+- \{ name: ([^,]+), browser: (\w+),[^\n]*?(?:pass: (\w+))? \}$/gm)].map(m => ({ name: m[1], browser: m[2], pass: m[3] }));
+  const split = (n) => legs.filter(l => l.name.startsWith(n + ' (')).map(l => l.pass).sort().join(',');
+  ok('CI: pushes run CI only on main (branches run once, through their pull request); PRs and the Run button still run it',
+    /push:\n\s+branches: \['main'\]\n\s+pull_request:\n\s+workflow_dispatch:/.test(ci) && !/claude\/\*\*/.test(ci.replace(/^\s*#.*$/gm, '')));
+  ok('CI: WebKit and iPhone each run both passes, as two side-by-side jobs', split('WebKit') === 'build,source' && split('iPhone') === 'build,source', JSON.stringify(legs));
+  ok('CI: every other browser leg still runs both passes, and each pass step only skips on the other split leg',
+    legs.filter(l => !l.pass).length >= 5 && /if: matrix\.pass != 'build'\n\s+run: npm run test:e2e/.test(ci) && /if: matrix\.pass != 'source'\n\s+run: \|\n\s+npm run build\n\s+SERVE_DIR=dist npm run test:e2e/.test(ci));
+  const rr = read('.github/workflows/rerun-once.yml');
+  ok('CI: a failed CI run gets its failed jobs re-run once, never twice, and the robot runs no branch code',
+    /workflows: \[CI\]/.test(rr) && /conclusion == 'failure' && github\.event\.workflow_run\.run_attempt == 1/.test(rr)
+      && /rerun-failed-jobs/.test(rr) && !/actions\/checkout|npm |--grep|skip/i.test(rr.replace(/^\s*#.*$/gm, '')) && /permissions:\n\s+actions: write\n\n/.test(rr));
+  const dep = read('.github/dependabot.yml');
+  ok('CI: Dependabot updates GitHub Actions only, never Cargo or npm (DESKTOP DEPENDENCIES LOCK)',
+    [...dep.matchAll(/package-ecosystem: (\S+)/g)].map(m => m[1]).join() === 'github-actions');
+}
+
 // --- App stores: listing text (store/listing.json) and the privacy policy (PRIVACY.md) ---
 {
   const listing = JSON.parse(read('store/listing.json'));
@@ -164,9 +281,10 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   // The policy promises "camera only, no internet": hold it to the Android manifest it describes.
   const policy = read('PRIVACY.md');
   const perms = permissions(read(ANDROID + 'main/AndroidManifest.xml'));
-  ok('Store: the privacy policy says no internet and camera only, and the manifest agrees',
+  ok('Store: the privacy policy says no internet, names camera and fingerprint, and the manifest agrees',
     /does not even ask for the internet permission/.test(policy) && /No other permissions/.test(policy)
-      && perms.length === 1 && perms[0] === 'android.permission.CAMERA');
+      && /\*\*Camera\*\*/.test(policy) && /\*\*Fingerprint or face\*\*/.test(policy)
+      && perms.length === 2 && perms[0] === 'android.permission.CAMERA' && perms[1] === 'android.permission.USE_BIOMETRIC');
   // Google Play wants the policy inside the app too: Settings carries a built-in copy (no internet needed).
   const inApp = (/<details id="settingsPrivacy"[\s\S]*?<\/details>/.exec(read('index.html')) || [''])[0];
   const heads = [...policy.matchAll(/^## (.+)$/gm)].map(m => m[1]);
@@ -184,7 +302,7 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   const parts = [...bundled.matchAll(/^\| \[([^\]]+)\]/gm)].map(m => m[1]);
   const inApp = (/<details id="settingsLicences"[\s\S]*?<\/details>/.exec(read('index.html')) || [''])[0];
   // The npm data package for the reading model is named by its file in the app
-  const shown = (name) => inApp.includes(name === '@tesseract.js-data/eng' ? 'eng.traineddata' : name);
+  const shown = (name) => inApp.includes(/^@tesseract\.js-data\/(\w+)$/.test(name) ? `${name.split('/')[1]}.traineddata` : name);
   ok('Licences: Settings names every bundled part from THIRD_PARTY_NOTICES.md', parts.length >= 19 && parts.every(shown), JSON.stringify(parts.filter(p => !shown(p))));
   ok('Licences: the in-app list stays in English, names the MIT licence, AndroidX and the QR Code trademark, and its heading says so in Spanish',
     /<div class="vcge-privacy-body" lang="en" translate="no">/.test(inApp) && /under the MIT licence/.test(inApp) && /AndroidX/.test(inApp)
@@ -199,7 +317,7 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
     /LICENSE-\.\*\\\.txt/.test(vite) && /dist\/src\/vendor\/fonts/.test(vite) && vite.includes("['THIRD_PARTY_NOTICES.md', 'LICENSE.md']"));
   const prov = existsSync(ROOT + 'PROVENANCE.md') ? read('PROVENANCE.md') : '';
   const vendorDirs = readdirSync(ROOT + 'src/vendor');
-  ok('Provenance: PROVENANCE.md names every src/vendor folder, the one trained model and the v0 import',
+  ok('Provenance: PROVENANCE.md names every src/vendor folder, the trained models and the v0 import',
     vendorDirs.length >= 6 && vendorDirs.every(d => prov.includes(`src/vendor/${d}/`)) && /eng\.traineddata/.test(prov) && /archive\/v0-gemini-import/.test(prov),
     JSON.stringify(vendorDirs.filter(d => !prov.includes(`src/vendor/${d}/`))));
 }
@@ -250,8 +368,8 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
     !/<script/i.test(page) && /default-src 'none'; style-src 'self'; img-src 'self'/.test(page));
   const srcs = [...page.matchAll(/\s(?:src|href)="([^"]+)"/g)].map(m => m[1]);
   const away = srcs.filter(u => /^https?:/.test(u));
-  ok('Testers page: the only outside links are the tester group, the Play testing link and the web beta',
-    JSON.stringify([...away].sort()) === JSON.stringify(['https://groups.google.com/g/vcge-testers', 'https://play.google.com/apps/testing/app.vcge.vcge', 'https://real-raven575.github.io/vCGE-Master/']), away.join(' '));
+  ok('Testers page: the only outside links are the tester group, the Play testing link, the web beta and its Quick Scan page',
+    JSON.stringify([...away].sort()) === JSON.stringify(['https://groups.google.com/g/vcge-testers', 'https://play.google.com/apps/testing/app.vcge.vcge', 'https://real-raven575.github.io/vCGE-Master/', 'https://real-raven575.github.io/vCGE-Master/quick.html']), away.join(' '));
   // The same folder is mirrored at herdofhelpers.com/vcge/testers/ (HQ-0366/0367), so every file it uses sits inside it.
   const local = srcs.filter(u => !/^https?:/.test(u) && u !== '../' && u !== 'code/');
   ok('Testers page: every local file it uses is inside its own folder, so it works on any host',
@@ -262,6 +380,19 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   ok('Testers page: the banner has alt text naming the group', /class="banner"[^>]*alt="[^"]*groups\.google\.com\/g\/vcge-testers/.test(page.replace(/\n\s*/g, ' ')));
   ok('Testers page: no tagline until the trademark check (CASH-0053), and never "local contact management"',
     !/Never Lose Contact|Keep the person for good|local contact management/i.test(page));
+  // Tester update page (raven575 14:43 UTC 11-23): same rules, plus a share image for link previews.
+  const upd = read('site/testers/update.html');
+  ok('Tester update: no scripts, and the same CSP that loads nothing from another site',
+    !/<script/i.test(upd) && /default-src 'none'; style-src 'self'; img-src 'self'/.test(upd));
+  const usrcs = [...upd.matchAll(/\s(?:src|href)="([^"]+)"/g)].map(m => m[1]);
+  ok('Tester update: the only outside link is the Play testing link',
+    JSON.stringify(usrcs.filter(u => /^https?:/.test(u))) === JSON.stringify(['https://play.google.com/apps/testing/app.vcge.vcge']));
+  ok('Tester update: every local file it uses is inside the testers folder',
+    usrcs.filter(u => !/^https?:/.test(u)).every(u => !u.includes('/') && existsSync(ROOT + 'site/testers/' + u)));
+  ok('Tester update: link previews show the share image, and the tester page links to the update',
+    /property="og:image" content="https:\/\/real-raven575\.github\.io\/vCGE-Master\/testers\/update-share\.png"/.test(upd) && /href="update\.html"/.test(page));
+  ok('Tester update: no tagline (CASH-0053), no "local contact management", and no promise the app never goes online',
+    !/Never Lose Contact|Keep the person for good|local contact management|never goes online/i.test(upd));
 
   // The free-code guide (raven575 "Send and post", 2026-11-23): same CSP, no scripts, Herd header and banner from the folder above.
   const guide = read('site/testers/code/index.html');
@@ -277,6 +408,29 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   ok('Code guide: every local file it uses is in the testers folder', gLocal.every(u => existsSync(ROOT + 'site/testers/code/' + u)), gLocal.join(' '));
   const gCss = read('site/testers/code/code.css');
   ok('Code guide: system fonts only (nothing downloaded), and no draft banner', !/@import|@font-face|url\(\s*['"]?https?:/i.test(gCss) && !/Draft for/.test(guide));
+}
+
+// --- Terms of Service page (site/terms, public site only; raven575 14:53 UTC 2026-11-29 for the Play trader form) ---
+{
+  const terms = read('site/terms/index.html');
+  const pages = read('.github/workflows/pages.yml');
+  const vite = read('vite.config.mjs');
+  const listing = JSON.parse(read('store/listing.json'));
+  ok('Terms page: published by the Pages workflow after the build, never inside the app bundles, and named in listing.json',
+    /run: cp -r site\/terms dist\/terms/.test(pages) && pages.indexOf('cp -r site/terms') > pages.indexOf('npm run build') && !/site\/terms/.test(vite)
+      && listing.termsOfServiceUrl === 'https://real-raven575.github.io/vCGE-Master/terms/');
+  ok('Terms page: no scripts, no inline styles, and a CSP that loads nothing from another site',
+    !/<script|\sstyle=|<style/i.test(terms) && /default-src 'none'; style-src 'self'; img-src 'self'/.test(terms));
+  const tLinks = [...terms.matchAll(/\s(?:src|href)="([^"]+)"/g)].map(m => m[1]);
+  const tAway = [...new Set(tLinks.filter(u => /^https?:/.test(u)))].sort();
+  ok('Terms page: the only outside links are the privacy policy, the licence and the issues page',
+    JSON.stringify(tAway) === JSON.stringify(['https://github.com/real-raven575/vCGE-Master/blob/main/LICENSE.md', 'https://github.com/real-raven575/vCGE-Master/blob/main/PRIVACY.md', 'https://github.com/real-raven575/vCGE-Master/issues']), tAway.join(' '));
+  ok('Terms page: every local file it uses is inside its own folder, so it works on any host',
+    tLinks.filter(u => !/^https?:/.test(u) && u !== '../').every(u => !u.includes('/') && existsSync(ROOT + 'site/terms/' + u)));
+  ok('Terms page: matches the app (no internet, $0.99 store price, publisher, copyright), no tagline (CASH-0053), never "local contact management"',
+    /does not connect to the internet/.test(terms) && /\$0\.99 USD/.test(terms) && /<b>Publisher:<\/b> raven575/.test(terms)
+      && terms.includes('&copy; 2026 raven575, Herd of Helpers (claude) &amp; gemini')
+      && !/Never Lose Contact|Keep the person for good|local contact management/i.test(terms));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

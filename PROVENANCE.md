@@ -20,19 +20,36 @@ Every outside part is copied from a pinned npm package by `npm run vendor` (`scr
 | `src/vendor/zip-towns/` | US ZIP-code-to-town table, built from zipcodes 8.0.0 by `scripts/zip-towns.mjs` | BSD |
 | `src/vendor/icons/` | Tabler (MIT), Lucide (ISC), Simple Icons (CC0; brand logos are their owners' trademarks, used only to recognise them) and Noto Emoji animals (Apache-2.0) | as listed |
 | `src/vendor/fonts/` | 10 font families from Fontsource | SIL OFL 1.1 |
+| `src/vendor/onnxruntime/` | ONNX Runtime Web 1.31.1, WebAssembly build (runs the handwriting model in Handwritten mode) | MIT |
+| `src/vendor/accuscan/` | AccuScan handwriting line model (`model.onnx`), not an npm package: committed as-is from github.com/shashank11yadav/AccuScan and kept by `npm run vendor` | MIT |
 
 Left out on purpose: QRious, because it is GPL-3.0. The app uses no other code libraries, no network services and no analytics.
 
 ## Machine learning
 
-vCGE uses one trained model: Tesseract's English LSTM model (`eng.traineddata`, tessdata "best" `4.0.0_best_int`, Apache-2.0, Google / Tesseract OCR contributors), shipped as `src/vendor/tesseract/lang/eng.traineddata.gz`. It runs only on the device.
+vCGE uses these trained models, all run only on the device:
+
+- Tesseract's English LSTM model (`eng.traineddata`, tessdata "best" `4.0.0_best_int`, Apache-2.0, Google / Tesseract OCR contributors), shipped as `src/vendor/tesseract/lang/eng.traineddata.gz`. It reads every card.
+- Tesseract's Spanish (`spa.traineddata`, `src/vendor/tesseract/lang/spa.traineddata.gz`) and Portuguese (`por.traineddata`, `src/vendor/tesseract/lang/por.traineddata.gz`) models, the same build and licence, added 2026-12-01. Each loads only when Settings > Card reading includes it.
+- The AccuScan handwriting line model (a small CRNN, MIT, © 2026 Shashank Yadav, trained by its author on the GNHK dataset, CC BY 4.0, GoodNotes, and SIL OFL fonts), shipped as `src/vendor/accuscan/model.onnx`. It reads only when the user presses Handwritten (raven575's pick, 2026-12-03, after a bake-off on 2,381 real GNHK lines: 54.9% of characters right, against 28.2% for the English model). The app pins it by sha256 and loads it only then.
 
 Checksums (sha256) of the bundled engine and model as of 2026-11-22:
 
 ```
 45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91  src/vendor/tesseract/lang/eng.traineddata.gz
+40be52f97b5d4eb7460073dc1f94cd546b27150333c0bf854ed7e7132db6bceb  src/vendor/tesseract/lang/spa.traineddata.gz (added 2026-12-01)
+dacebc1386ddaaf8389f81094236cca0d690897cde693d48cbdaa881c86e2b4c  src/vendor/tesseract/lang/por.traineddata.gz (added 2026-12-01)
 8f04aa0cc81e7bde33f80e92fa01a7a665f0b4884d098acf5de9c7104a11dfaa  src/vendor/tesseract/core/tesseract-core-lstm.wasm.js
 ce20eda9533cbed1e6c2b4276fbae1e0adc61b6754b5513084be601787b457cf  src/vendor/tesseract/core/tesseract-core-simd-lstm.wasm.js
+```
+
+Added 2026-12-03 (Handwritten mode):
+
+```
+7ecd20c5721f8ee3b16ac89f252915a0d219d348e9f3747230debf661a1386f0  src/vendor/accuscan/model.onnx
+4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d  src/vendor/onnxruntime/ort-wasm-simd-threaded.wasm
+30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3  src/vendor/onnxruntime/ort-wasm-simd-threaded.mjs
+c21d9c326d453a4a61398270c804d5979e118540597cb0c07f7b3d64e6098234  src/vendor/onnxruntime/ort.wasm.min.mjs
 ```
 
 The icon finder, logo finder, reading-quality check and field mapper are hand-written rules and measurements. None of them is a trained model.
@@ -42,6 +59,7 @@ The icon finder, logo finder, reading-quality check and field mapper are hand-wr
 | Feature (module) | How it works | Public basis |
 |---|---|---|
 | Reading the card (MOD04) | Tesseract OCR on the device, with greyscale, contrast stretch and enlarging first | Tesseract (open source since 2005); standard image clean-up |
+| Handwritten mode (MOD04) | Lines of writing found from rows and columns of ink (Otsu threshold), each line read by a CNN + LSTM model with CTC decoding | Otsu, "A threshold selection method", 1979; Shi et al., CRNN, 2015; Graves et al., CTC, 2006 |
 | Blur check (MOD04) | No-reference blur score: how much one more blur changes the photo | Crete et al., "The blur effect", SPIE 2007 |
 | Icons beside lines (MOD04) | Histograms of edge direction compared with bundled icon outlines | HOG: Dalal and Triggs, CVPR 2005 |
 | Second guesses (MOD04) | The engine's own runner-up letters for unsure spots | Tesseract's `lstm_choice_mode` option |

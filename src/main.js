@@ -35,7 +35,7 @@ import { CropEditor, whenDrawable } from './modules/mod03-camera/cropEditor.js';
 import { executeOCRScan, shutdownOCREngine } from './modules/mod04-ocr/ocrWorker.js';
 import { guessLogo } from './modules/mod04-ocr/logoGuess.js';
 import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS } from './modules/mod04-ocr/readingQuality.js';
-import { readCardQr, withoutQr, parseQrPayload, withQrLines } from './modules/mod07-qr/qrReader.js';
+import { readCardQr, withoutQr, parseQrPayload, withQrLines, isFullQrContact } from './modules/mod07-qr/qrReader.js';
 import { readIndicator, readThumb, renderReviewRows, initReadCard, resetBlink, READER_UNAVAILABLE_MESSAGE, READER_STOPPED_MESSAGE } from './modules/mod04-ocr/readCard.js';
 import { ContactFormMapper, LINE_ROLES, PHONE_FORMATS } from './modules/mod05-form/formMapper.js';
 import { parseZipTowns } from './modules/mod05-form/zipTowns.js';
@@ -50,6 +50,7 @@ import { pictureSelect } from './modules/mod01-shell/pictureSelect.js';
 import { exportQrDialog, printChoiceDialog, sendChoiceDialog, renderOptions, cleanChoices, LOOK_SELECTS } from './modules/mod08-egress/exportDialogs.js';
 import { wireHatches, wireFalcon, flyFalcon, showReadyLights } from './modules/mod08-egress/airlockTouches.js';
 import { VaultStore, READINGS } from './modules/mod02-vault/vaultStore.js';
+import { initCheckIt, openCheckIt, closeCheckIt } from './modules/mod05-form/checkIt.js';
 
 const $ = (id) => document.getElementById(id);
 const IDLE_PURGE_SECONDS = 120;
@@ -704,7 +705,7 @@ function onActivity() {
 // handwriting-style font was called "too blurry"). OK stays, as Try again, so the same photo can be read once more
 // (raven575, 2026-10-22: "so you don't get stuck on that card").
 const BLURRY_NOTICE = 'This photo is too blurry or unclear to read. Retake it closer, in good light, and hold steady.';
-const LETTERING_NOTICE = 'The photo looks sharp, but the reader can\'t make out this card\'s lettering. Fancy or handwriting-style fonts are hard for it. Type the details in, or try another photo.';
+const LETTERING_NOTICE = 'The photo looks sharp, but the reader can\'t make out this card\'s lettering. Fancy or handwriting-style fonts are hard for it. If it is handwritten, press Handwritten and Try again. Or type the details in, or try another photo.';
 function showRetakePrompt(show, sharp = false) {
     $('ocrRetakeNotice').textContent = sharp ? LETTERING_NOTICE : BLURRY_NOTICE;
     $('ocrRetakeNotice').classList.toggle('hidden', !show);
@@ -811,6 +812,40 @@ function turnPhoto(direction, times) {
         step();
     });
 }
+// Handwritten choice (raven575's yes, 2026-12-01, handwriting plan step 4): read as handwriting, so a shaky reading is kept
+// with every line marked to check instead of being turned down. Held only in memory, off again when the app restarts.
+let handwritten = false;
+function setHandwritten(on) {
+    handwritten = !!on;
+    $('handwrittenBtn').setAttribute('aria-pressed', String(handwritten));
+}
+// A shaky or failed card read may be handwriting read by the card reader (raven575's phone test, 2026-12-04: a
+// handwritten note read with Handwritten off). The app offers to read the same photo again as handwriting.
+// Beside "One more photo?" (details missing from the first photo) it is offered even when the read looked sure: the
+// card reader can read a note's words with confidence and still miss what a card would have.
+const TRY_HANDWRITTEN_MESSAGE = 'Hard to read. If this is handwritten, read it again as handwriting.';
+const TRY_HANDWRITTEN_ASK = 'Is this handwritten? Read it again as handwriting.';
+function offerHandwritten(photo = null, message = TRY_HANDWRITTEN_MESSAGE) {
+    cardView.showToast(message, {
+        label: 'Try Handwritten',
+        onClick: () => {
+            setHandwritten(true);
+            // Offered beside "One more photo?": that prompt has already set this photo aside, so it is put back on the
+            // crop step and read from there (its shaky reading is dropped).
+            if (photo && !$('ocrMorePhotoModal').classList.contains('hidden')) {
+                $('ocrMorePhotoModal').classList.add('hidden');
+                forgetReadings();
+                $('reviewImage').addEventListener('load', () => setTimeout(() => { if (!$('runOcrBtn').disabled) runOcr(); }, 0), { once: true });
+                camera.capturedImageDataUrl = photo;
+                camera.lastSource = morePhotoSource;
+                camera.publishCapture(photo, 'TRY_HANDWRITTEN');
+                return;
+            }
+            backToPhoto();
+            runOcr();
+        }
+    });
+}
 async function runOcr(how) {
     if (!$('reviewImage').getAttribute('src')) return;
     if (how !== AUTO_TURN) turnsTried = 0;
@@ -834,7 +869,19 @@ async function runOcr(how) {
         // started after Cancel was left holding the next read until it timed out).
         if (ocrStoppedByUser || $('cropReviewModal').classList.contains('hidden')) throw Object.assign(new Error('Reading cancelled during the QR search'), { code: 'OCR_CANCELLED' });
         const qr = found ? found.data : null;
-        const { text, lines, boxes } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus });
+        // A QR code holding a whole contact (a vCard or MECARD with a name and a phone or email) fills the card by
+        // itself, so the text is not read at all; the logo is still looked for, on the photo with the code painted
+        // out (raven575, 2026-11-27, HQ-0427). Its contents are checked first: a link or a coupon code never skips the read.
+        if (isFullQrContact(parseQrPayload(qr))) {
+            offerLogoGuess(found.corners ? await withoutQr(photo, found.corners) : photo, []);
+            readIndicator.stop(); readIndicator.set(1); readIndicator.finish();
+            await new Promise(res => setTimeout(res, 250));
+            if ($('cropReviewModal').classList.contains('hidden')) return;
+            if (ocrStoppedByUser) { backToPhoto(); $('retakePhotoBtn').classList.remove('hidden'); return; }
+            openReviewFrom([...heldReadings(), []], photo, qr);
+            return;
+        }
+        const { text, lines, boxes, lowConfidence } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus, handwriting: handwritten });
         offerLogoGuess(photo, boxes);
         // Finished early: the wash fills up (and the owl closes its eyes) before the review step opens.
         readIndicator.stop(); readIndicator.set(1); readIndicator.finish();
@@ -847,10 +894,13 @@ async function runOcr(how) {
         const missing = missingParts(formMapper.classifyLines(mergeReadings(readings).filter(l => !l.unreadable)));
         if (missing.length && readings.length < MAX_PHOTOS) {
             ocrVault.put(READINGS[readings.length - 1], { lines: read, qr, at: Date.now() });
+            if (quickMode) { quickLookAgain(missing); return; }
             askForAnotherPhoto(missing, readings.length + 1);
+            if (!handwritten && readings.length === 1) offerHandwritten(photo, lowConfidence ? TRY_HANDWRITTEN_MESSAGE : TRY_HANDWRITTEN_ASK);
             return;
         }
         openReviewFrom(readings, photo, qr);
+        if (lowConfidence && !handwritten && readings.length === 1) offerHandwritten();
     } catch (e) {
         if (e && e.code === 'OCR_CANCELLED') {
             // Cancel: back to the photo on the Capture card, ready for OK again or a new one. A wipe already cleared everything.
@@ -870,6 +920,7 @@ async function runOcr(how) {
             if (turnsTried === 2) { turnsTried = 3; await turnPhoto(1, 1); }   // both turns failed: the photo goes back the way it was
             backToPhoto();
             showRetakePrompt(true, !!e.sharp);
+            if (!handwritten) offerHandwritten();
         } else if (e && e.code === 'OCR_TIMEOUT') {
             // The reader was restarted; the photo stays for Try Again.
             readIndicator.stop(); readIndicator.set(1);
@@ -944,6 +995,7 @@ function openReviewFrom(readings, photo = null, qr = null) {
     const unreadable = merged.filter(l => l.unreadable).map(l => ({ text: l.text, role: 'ignore', icon: l.icon || null, check: UNREADABLE_LINE_NOTE }));
     // A QR code's vCard, MECARD or web address is exact: its lines come first and win their fields (MOD07 qrReader.js).
     ocrReview = { lines: withQrLines([...formMapper.classifyLines(merged.filter(l => !l.unreadable)), ...unreadable], parseQrPayload(qrText)), fields: null };
+    if ((quickMode || (goMode && easyMode())) && quickHandOff()) return;
     renderOcrLines();
     $('ocrBackBtn').classList.toggle('hidden', !$('reviewImage').getAttribute('src'));
     readThumb.show(photo || reviewPhoto());
@@ -958,7 +1010,7 @@ let morePhotoSource = null;   // 'camera' or 'upload': the next photo comes the 
 function askForAnotherPhoto(missing, next) {
     morePhotoSource = camera.lastSource;
     camera.discardPhoto();
-    $('ocrMorePhotoText').textContent = `We got most of this card, but not ${describeMissing(missing)}. Can you take one more photo? Try a different angle or more light.`;
+    $('ocrMorePhotoText').textContent = `We got most of this card, but not ${describeMissing(missing)}. Can you take one more photo? If the card has a back, flip it over and scan that side; if not, try a different angle or more light.`;
     $('ocrMorePhotoCount').textContent = `This would be photo ${next} of ${MAX_PHOTOS}.`;
     $('ocrMorePhotoModal').classList.remove('hidden');
     $('ocrAnotherPhotoBtn').focus();
@@ -1034,6 +1086,85 @@ async function goExit(to) {
     await showCard(to);
 }
 
+// ---- Quick Scan (raven575, 17:38 UTC 11-24, plan https://claude.ai/artifact/YEBSqjcXcoVBdE9fuSNeo3, yes 18:17 UTC): one
+// press on a home-screen button, a long-press shortcut or ?quick opens the camera; the photo takes itself once the card
+// holds still (MOD03 autoScan), is cropped to the card and read; a reading that lacks the name or a phone or email takes
+// one more look by itself (MAX_PHOTOS in all, readings merged); then the contact goes straight to the phone's own new
+// contact screen through MOD08's one hatch, and this card is wiped. The phone's contact screen is the check step. Nothing
+// readable enough: the ordinary review opens instead, so an empty contact is never sent.
+const QUICK_WIPE_MS = 1500;    // the wipe waits this long after the hand-off, so the contact app has the card first
+const QUICK_DONE = 'Sent to Contacts: check it there and tap Save. vCGE wiped this card.';
+let quickMode = false;
+function setQuick(on) {
+    quickMode = !!on;
+    camera.autoScan = quickMode;
+    if (quickMode) document.documentElement.dataset.quick = 'on'; else delete document.documentElement.dataset.quick;
+}
+async function startQuickScan() {
+    // Never over a locked card or one being worked on: that card stays as it is.
+    if (vaultMode !== 'open' || hasWork()) { deckToast('Finish or wipe the card you have open, then press Quick Scan again.'); return false; }
+    if (tourOpen()) closeTour();
+    setGo(false);
+    setQuick(true);
+    await showCard('capture');
+    camera.discardPhoto();
+    camera.initCamera();
+    return true;
+}
+function quickLookAgain(missing) {
+    camera.discardPhoto();
+    backToPhoto();
+    showPhotoCount();
+    deckToast(`One more look for ${describeMissing(missing)}: hold the card still.`);
+    camera.initCamera();
+}
+// Check it (raven575, 2026-12-01): Quick Scan always, and Easy mode's Go, open the one-page check before anything leaves.
+const easyMode = () => document.documentElement.dataset.easymode === 'on';
+function quickHandOff() {
+    const { fields } = formMapper.buildFields(ocrReview.lines);
+    cardView.mergeContact(fields);
+    refresh();
+    if (!vcgeQREngine.hasDetails(cardView.getContact())) {
+        setQuick(false);
+        cardView.clear();
+        refresh();
+        deckToast('Not enough was read for a contact. Check the lines below.');
+        return false;
+    }
+    const lines = ocrReview.lines;   // closing the review drops ocrReview
+    closeReviewDialog();
+    openCheckIt(lines);
+    return true;
+}
+// Save to my phone on Check it: the contact goes to the phone's own new-contact screen through MOD08, then this card is wiped.
+function checkItSave() {
+    if (!vcgeQREngine.hasDetails(cardView.getContact())) { deckToast('There is nothing to save yet. Tap Scan again.'); return; }
+    setGo(false);
+    expectExternalApp();
+    const saved = egressController.newContact();
+    if (saved === 'failed') { setQuick(false); cardView.showToast('No app on this phone opens a contact card.'); showCard('share'); return true; }
+    flyFalcon();
+    setQuick(false);
+    setTimeout(() => wipeSession('quick scan', QUICK_DONE), QUICK_WIPE_MS);
+    return true;
+}
+// The ways in: ?quick on the address (the iPhone home-screen icon), the desktop app's --quick-scan, the Android app's launch word
+// (MainActivity.kt: vcgeAndroid.quickLaunch() once), and the vcge-quick-scan event for a press while vCGE is already open.
+function wireQuickScan() {
+    window.addEventListener('vcge-quick-scan', () => { startQuickScan(); });
+    const url = new URL(location.href);
+    const android = window.vcgeAndroid && typeof window.vcgeAndroid.quickLaunch === 'function' ? window.vcgeAndroid : null;
+    if (url.searchParams.has('quick') || (android && android.quickLaunch() === true)) {
+        url.searchParams.delete('quick');
+        history.replaceState(history.state, '', url.href);
+        startQuickScan();
+        return;
+    }
+    // The desktop app started with --quick-scan (lib.rs quick_launch, true once)
+    const invoke = window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function' ? window.__TAURI__.core.invoke : null;
+    if (invoke) invoke('quick_launch').then((quick) => { if (quick === true) startQuickScan(); }).catch(() => {});
+}
+
 // Opens the review step again with the last scan's lines (as last edited), without running OCR again.
 function reopenLastScan() {
     if (!lastScan) return;
@@ -1107,6 +1238,24 @@ function wireIntake() {
         e.preventDefault(); e.stopImmediatePropagation();
         $('welcomeGoBtn').click();
     }, true);
+    // Easy mode: Go is Quick Scan (the photo takes itself), and "Use a photo or screenshot" reads a picture from the device;
+    // both end on Check it.
+    $('welcomeGoBtn').addEventListener('click', async (e) => {
+        if (easyMode()) { e.stopImmediatePropagation(); startQuickScan(); }
+    }, true);
+    $('easyPhotoBtn').addEventListener('click', async () => {
+        if (vaultMode !== 'open' || hasWork()) { deckToast('Finish or wipe the card you have open first.'); return; }
+        setGo(true);
+        await showCard('capture');
+        $('imageUpload').click();
+    });
+    initCheckIt({
+        getContact: () => cardView.getContact(),
+        setContact: (c) => { cardView.setContact(c); refresh(); },
+        onSave: checkItSave,
+        onAgain: () => { setQuick(false); setGo(false); cardView.clear(); refresh(); if (easyMode()) startQuickScan(); else showCard('capture'); },
+        onClose: () => { setQuick(false); setGo(false); showCard('fields'); }
+    });
     $('welcomeGoBtn').addEventListener('click', async () => {
         setGo(true);
         await showCard('capture');
@@ -1122,6 +1271,7 @@ function wireIntake() {
     $('rotateLeftBtn').addEventListener('click', () => { showRetakePrompt(false); cropEditor.rotate(-1); });
     $('rotateRightBtn').addEventListener('click', () => { showRetakePrompt(false); cropEditor.rotate(1); });
     // Snap to card moves the handles only when it finds a card; otherwise it says so and leaves them alone.
+    $('handwrittenBtn').addEventListener('click', () => setHandwritten(!handwritten));
     $('snapCardBtn').addEventListener('click', () => { if (!cropEditor.snapToCard()) deckToast('No card edges found. Drag the corners onto the card yourself.'); });
     // Cancel on the crop step drops the photo: back to the viewfinder (Start the camera, or Photo).
     $('cancelReviewBtn').addEventListener('click', () => { showRetakePrompt(false); camera.discardPhoto(); if (heldReadings().length) openReviewFrom(heldReadings()); });
@@ -1163,14 +1313,14 @@ function wireIntake() {
         // before its pixels are ready to draw (iPhone CI, PR #65: a clear card in the photo, yet the snap found no edges).
         if (shot && shot.scan) $('reviewImage').addEventListener('load', () => whenDrawable($('reviewImage')).then(() => setTimeout(() => {
             if ($('runOcrBtn').disabled) return;
-            if (cropEditor.snapToCard()) runOcr();
+            if (cropEditor.snapToCard() || quickMode) runOcr();
             else deckToast(SCAN_NO_EDGES);
         }, 0)), { once: true });
         // Go: read the photo as soon as it is on the crop step (its whole frame, as OK would)
         else if (goMode) $('reviewImage').addEventListener('load', () => setTimeout(() => { if (goMode && !$('runOcrBtn').disabled) runOcr(); }, 0), { once: true });
     });
-    globalEventBus.subscribe(Events.VAULT_WIPED, () => setGo(false));
-    globalEventBus.subscribe(Events.MEMORY_PURGED, () => setGo(false));
+    globalEventBus.subscribe(Events.VAULT_WIPED, () => { setGo(false); setQuick(false); closeCheckIt(); });
+    globalEventBus.subscribe(Events.MEMORY_PURGED, () => { setGo(false); setQuick(false); });
 }
 
 // ---- Egress (MOD08 only) ---------------------------------------------------------------------------------------
@@ -1416,6 +1566,7 @@ function boot() {
     refresh();
     setVaultIndicator();
     updatePurgeCountdown();
+    wireQuickScan();
     biometricAvailable().then(ok => { biometricSupported = ok; setVaultIndicator(); });
 }
 
