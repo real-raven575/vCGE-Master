@@ -78,7 +78,9 @@ export function isGarbage({ text, confidence }) {
  */
 export function missingParts(lines) {
     const has = (test) => (lines || []).some(l => l.text && l.text.trim() && test(l.role));
-    return [...(has(r => r === 'name') ? [] : ['name']), ...(has(r => REACH_ROLES.has(r)) ? [] : ['reach'])];
+    // A company's own card (a branch office, no person on it: raven575's phone run, 2026-12-07) is complete with its
+    // company name read: another photo of it would not find a person's name either.
+    return [...(has(r => r === 'name' || r === 'organization') ? [] : ['name']), ...(has(r => REACH_ROLES.has(r)) ? [] : ['reach'])];
 }
 
 /** "the name", "a phone number or email", or both: for "We got most of this card, but not ..." */

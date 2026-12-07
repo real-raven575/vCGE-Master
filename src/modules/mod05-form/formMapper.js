@@ -16,6 +16,7 @@ import { NAME_PREFIXES, NAME_SUFFIXES, REGIONS, DEFAULT_COUNTRY, SOCIAL_HOSTS, s
 import { wordSwaps, guessesFor } from '../mod04-ocr/guesses.js';
 import { fixTown } from './zipTowns.js';
 import { isCommonFirstName } from './firstNames.js';
+import { findListLines, stripBullet, repairLogoLine, isCompanyWordsLine, repairCompanyWord, titleCaseCaps, splitTownOffStreet, fixZipByTown } from './cardSense.js';
 
 export class ContactFormMapper {
     constructor() {
@@ -71,14 +72,22 @@ export class ContactFormMapper {
             .map(l => {
                 const read = applySecondGuesses(String(l.text || ''), l.alts);
                 // (the words the reader nearly read otherwise, for the review's guess buttons: MOD04 guesses.js)
-                return { text: read.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim(), icon: l.icon || null, unsure: Array.isArray(l.unsure) && l.unsure.length > 0, low: l.lowConfidence === true, swaps: wordSwaps(read, l.alts), size: typeof l.size === 'number' ? l.size : null };
+                return { text: read.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim(), icon: l.icon || null, unsure: Array.isArray(l.unsure) && l.unsure.length > 0, low: l.lowConfidence === true, swaps: wordSwaps(read, l.alts), size: typeof l.size === 'number' ? l.size : null, column: typeof l.column === 'number' ? l.column : undefined };
             })
             .filter(l => l.text.length > 0)
-            .map(({ text, icon, unsure, low, swaps, size }) => {
+            .map(({ text, icon, unsure, low, swaps, size, column }) => {
                 const parsed = splitLabel(text);
-                return { text, icon, unsure, low, swaps, size, ...parsed, label: parsed.label || ICON_LABEL[icon] || null, role: null };
+                return { text, icon, unsure, low, swaps, size, column, ...parsed, label: parsed.label || ICON_LABEL[icon] || null, role: null };
             });
         const free = (line) => line.role === null;
+
+        // A printed list ("SERVICES INCLUDE: • Light Industrial • Office Services ...") is kept in Notes, never taken for
+        // the name or the company (raven575's phone run, 2026-12-07: "Light Industrial" was the name, "Office Services"
+        // the company). Its bullets were read as icons, so its lines lose their icons too (cardSense.js findListLines).
+        findListLines(lines).forEach(i => {
+            const t = stripBullet(lines[i].text);
+            Object.assign(lines[i], { role: 'notes', text: t, body: t, icon: null, label: null, listItem: true });
+        });
 
         // Label words printed on a line of their own ("MAIN", "MOBILE", "EMAIL" over or beside the details: raven575's
         // Play 695 run, 2026-11-24, MAIN phone came out as Fax). The reader often reads the label column apart from the
@@ -151,6 +160,19 @@ export class ContactFormMapper {
         // Address: City, ST ZIP (comma optional, state as code or full name, OCR slips repaired); street above it
         for (let i = 0; i < lines.length; i++) {
             if (!free(lines[i])) continue;
+            // "MI 49008" on its own, the town left at the end of the street line above ("3321 Stadium Drive Suite D
+            // Springfield"): the town moves down to make "Springfield, MI 49008" (raven575's phone run, 2026-12-07).
+            const bare = lines[i].text.match(/^([A-Za-z][A-Za-z\\|1!0]\.?)[,\s]+([\dOo]{5}(?:-\d{4})?)$/);
+            if (bare && normaliseState(bare[1])) {
+                for (let j = i - 1; j >= Math.max(0, i - 2); j--) {
+                    if (!free(lines[j])) continue;
+                    const split = splitTownOffStreet(lines[j].text);
+                    if (!split) continue;
+                    lines[j].text = lines[j].body = split.street;
+                    lines[i].text = lines[i].body = `${split.city}, ${normaliseState(bare[1])} ${bare[2]}`;
+                    break;
+                }
+            }
             const csz = findAddressLine(lines[i].text);
             if (!csz) continue;
             if (csz.street) { lines[i].role = 'address'; break; }
@@ -238,6 +260,11 @@ export class ContactFormMapper {
         let org = null;
         lines.forEach(line => {
             if (!free(line) || /[@]/.test(line.text) || isQuoted(line.text) || OCCASION.test(line.text)) return;
+            // A logo word whose first letters were art ("Press" on a card at expresspros.com) is spelled as the domain has it.
+            if (domain && isWordy(line.text) && !domainMatches(line.text, domain)) {
+                const grown = repairLogoLine(line.text, domain);
+                if (grown !== line.text && domainMatches(grown, domain)) line.text = line.body = grown;
+            }
             // OCR marks in a logo-set name ("Acme\Works'", "Acme*") fail the word check; without them the line is
             // used when it matches the domain, or (no domain to check) when only one or two marks were dropped.
             let clean = '';
@@ -257,6 +284,14 @@ export class ContactFormMapper {
         if (org && (org.score >= 2 || (!domain && org.score > 0))) {
             org.line.role = 'organization';
             if (org.clean) org.line.text = trimToDomain(org.clean, domain);
+            // The words set under the logo ("EMPLOYMENT PROFESSIONALS", "Staffing Partners") are part of the company's
+            // name: the next line, when it is only such words, joins it (its first letter put back if the reader lost it).
+            const at = lines.indexOf(org.line), next = lines[at + 1];
+            if (domain && domainMatches(org.line.text, domain) && next && free(next) && next.column === org.line.column && isCompanyWordsLine(next.text)) {
+                const words = next.text.split(' ').map(repairCompanyWord).join(' ');
+                org.line.text = `${org.line.text} ${/[a-z]/.test(org.line.text) ? titleCaseCaps(words) : words}`;
+                next.role = 'ignore'; next.lone = true;
+            }
         }
 
         // The card's slogan ("Your Technology Advisor") or a phrase in quotes is kept in Notes, not ignored (raven575,
@@ -276,6 +311,18 @@ export class ContactFormMapper {
 
         // The town as the ZIP code knows it: a town a letter or two off ("Potage" for "Portage", raven575's iPad run
         // 2026-11-20) takes the ZIP's own spelling, and the review box says so (zipTowns.js; the table loads after start).
+        // A ZIP code one digit off, its state and town read right ("Springfield, MI 43008" for 49008: raven575's phone
+        // run, 2026-12-07): the ZIP the town and state agree on, and the review box says so.
+        if (place.line && place.country === DEFAULT_COUNTRY && this.zipTowns && !zipFitsState(place.zip, state)) {
+            const z = fixZipByTown(this.zipTowns, place);
+            if (z.fixed) {
+                const swap = (t) => String(t || '').replace(place.zip, z.zip);
+                place.line.text = swap(place.line.text);
+                if (place.line.body) place.line.body = swap(place.line.body);
+                place.line.zipFixed = `ZIP read as ${place.zip}; ${z.zip} is the ${place.city}, ${state} ZIP code. Please check it.`;
+                place.zip = z.zip;
+            }
+        }
         if (place.line && place.country === DEFAULT_COUNTRY && this.zipTowns) {
             const { town, fixed } = fixTown(this.zipTowns, place);
             if (fixed) {
@@ -291,7 +338,7 @@ export class ContactFormMapper {
         // and lines with words the OCR was unsure of (MOD04 `unsure`). Phone numbers are checked by their own shape.
         if (place.line && place.country === DEFAULT_COUNTRY && !zipFitsState(place.zip, state)) {
             place.line.check = `${place.zip} is not a ${REGION_NAME[state] || state} ZIP code. Please check it.`;
-        }
+        } else if (place.line && place.line.zipFixed && !place.line.check) place.line.check = place.line.zipFixed;
         // A reading the reader was unsure of as a whole (MOD04 `lowConfidence`) has its lines checked, phone numbers too,
         // except a line the reader was sure of whose shape proves it (a whole phone number, an email or web address with a
         // known ending, a City/State/ZIP that fits): raven575's Play 695 run, 2026-11-24, "the things that it got right,
@@ -1029,6 +1076,8 @@ function findWebsite(text, labelled, joinPath = labelled) {
     for (let i = 0; i < tokens.length; i++) {
         const token = repairWww(tokens[i].replace(/^[^A-Za-z0-9]+/, '').replace(/[\\|,;)\]]+$/, '').replace(/\.$/, ''));
         if (token.includes('@') || token.length < 4) continue;
+        // A web address has letters in its name: "269.353.7113" next to a misread icon is a phone number.
+        if (!/[A-Za-z]/.test(token.replace(/^[a-z]+:\/\//i, '').split(/[/?#]/)[0])) continue;
         if (!WEB_RE.test(token) && !(labelled && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/i.test(token))) continue;
         const next = tokens.slice(i + 1);
         if (joinPath && next.length === 1 && /^[A-Za-z0-9-]{2,}$/.test(next[0]) && !token.includes('/')) return `${token}/${next[0]}`;
