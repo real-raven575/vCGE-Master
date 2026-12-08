@@ -1395,6 +1395,13 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
       same(ocr.unturnBox(cw, 1, W, H), up) && same(ocr.unturnBox(ccw, 3, W, H), up) && same(ocr.unturnBox(up, 0, W, H), up),
       JSON.stringify([ocr.unturnBox(cw, 1, W, H), ocr.unturnBox(ccw, 3, W, H)]));
   }
+  ok('12-07: a box read upside down is put back on the upright photo', JSON.stringify(ocr.unturnBox({ x0: 240, y0: 70, x1: 290, y1: 80 }, 2, 300, 100)) === JSON.stringify({ x0: 10, y0: 20, x1: 60, y1: 30 }));
+  ok('12-07: which turns are tried: none for a sure flat read; both quarters for words on end or a forced try; upside down too for a weak read',
+    ocr.turnsToTry(88, 12, 0).length === 0 && JSON.stringify(ocr.turnsToTry(88, 12, 0.8)) === '[1,3]' && JSON.stringify(ocr.turnsToTry(88, 12, 0, true)) === '[1,3]'
+    && JSON.stringify(ocr.turnsToTry(30, 1, 0)) === '[1,3,2]' && ocr.shouldTryTurns(88, 12, 0.7) && !ocr.shouldTryTurns(88, 12, 0.2));
+  ok('12-07: a flat turned reading beats a reading of words on end with as many words; a turn on end does not beat a flat one',
+    ocr.turnedWins({ confidence: 80, readableWords: 10, sideways: 0.9 }, { confidence: 78, readableWords: 10, sideways: 0 })
+    && !ocr.turnedWins({ confidence: 80, readableWords: 10, sideways: 0 }, { confidence: 80, readableWords: 10, sideways: 0.9 }));
   let evt = null; share.globalEventBus.subscribe(share.Events.OCR_TEXT_EXTRACTED, e => evt = e);
   const failure = (p) => p.then(() => null, e => e);
 
@@ -1543,7 +1550,26 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     reads = 0; seenParams = [];
     result = () => (++reads === 3 ? { text: 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com', confidence: 86, words: words(14, 90) } : { text: '~ |', confidence: 20, words: words(1, 30) });
     const turned = await ocr.executeOCRScan('data:image/png;base64,x');
-    ok('695: a sideways card is read turned a quarter and the turned reading kept', reads === 4 && turned.confidence === 86 && turned.lines.length === 4 && !('lowConfidence' in turned), JSON.stringify({ reads, c: turned.confidence }));
+    // (a weak upright reading is also tried upside down since 2026-12-07: 2 upright reads + 3 turns)
+    ok('695: a sideways card is read turned a quarter and the turned reading kept', reads === 5 && turned.confidence === 86 && turned.lines.length === 4 && turned.quarter === 1 && !('lowConfidence' in turned), JSON.stringify({ reads, c: turned.confidence, q: turned.quarter }));
+    // raven575's phone run (2026-12-07): a clear card shot sideways read "well enough" and was never turned. Words standing
+    // on end (taller than wide) now try the quarter turns even after a sure reading, and a flat reading wins.
+    {
+      const tall = (n) => Array.from({ length: n }, (_, i) => ({ text: `word${i}`, confidence: 80, bbox: { x0: 0, y0: 0, x1: 10, y1: 60 } }));
+      const flat = (n) => Array.from({ length: n }, (_, i) => ({ text: `word${i}`, confidence: 88, bbox: { x0: 0, y0: 0, x1: 60, y1: 10 } }));
+      reads = 0;
+      result = () => (++reads === 1 ? { text: 'Nexpoint\n616 555 0142', confidence: 80, words: tall(10) } : reads === 2 ? { text: 'Nexpoint Staffing\n616.555.0142\nhello@nexpointstaff.com', confidence: 88, words: flat(10) } : { text: '~', confidence: 30, words: words(1, 30) });
+      const upright = await ocr.executeOCRScan('data:image/png;base64,x');
+      ok('12-07: a sure reading whose words stand on end is read turned both quarter ways and the flat reading kept',
+        reads === 3 && upright.quarter === 1 && upright.confidence === 88, JSON.stringify({ reads, q: upright.quarter, c: upright.confidence }));
+      reads = 0;
+      result = () => { ++reads; return { text: 'Jane Doe\njane@example.com', confidence: 88, words: flat(8) }; };
+      const sure = await ocr.executeOCRScan('data:image/png;base64,x');
+      ok('12-07: a sure, flat reading is read once and says it was read upright', reads === 1 && sure.quarter === 0, JSON.stringify({ reads, q: sure.quarter }));
+      reads = 0;
+      const forced = await ocr.executeOCRScan('data:image/png;base64,x', { forceTurns: true });
+      ok('12-07: the app\'s second try (forceTurns) reads a sure card turned both quarter ways and keeps upright when no turn is better', reads === 3 && forced.quarter === 0, JSON.stringify({ reads, q: forced.quarter }));
+    }
     reads = 0;
     result = () => { if (++reads === 2) throw new Error('boom'); return { text: 'Jane Doe\nSales Manager', confidence: 70, words: words(12, 80) }; };
     const failedSecond = await ocr.executeOCRScan('data:image/png;base64,x');
@@ -1660,7 +1686,9 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     const classified = fm.classifyLines([{ text: 'Dana Quill' }, { text: 'dquill@peaklogicit.com' }]);
     ok('what is missing: nothing when the name and a phone or email are there; name and reach otherwise',
         rq.missingParts(classified).length === 0 && rq.missingParts(fm.classifyLines([{ text: 'dquill@peaklogicit.com' }])).join() === 'name'
-        && rq.missingParts(fm.classifyLines([{ text: 'Dana Quill' }, { text: 'Fax (616) 555-0141' }])).join() === 'reach' && rq.missingParts([]).join() === 'name,reach',
+        && rq.missingParts(fm.classifyLines([{ text: 'Dana Quill' }, { text: 'Fax (616) 555-0141' }])).join() === 'reach' && rq.missingParts([]).join() === 'name,reach'
+        // a company's own card (no person on it, 2026-12-07) is not sent back for a name
+        && rq.missingParts([{ text: 'Nexpoint Staffing Partners', role: 'organization' }, { text: '616.555.0142', role: 'phone' }]).length === 0,
         JSON.stringify(classified));
     ok('what is missing: said in words', rq.describeMissing(['name']) === 'the name' && rq.describeMissing(['name', 'reach']) === 'the name or a phone number or email');
     const first = [{ text: 'Rhtkp Qwxzt', confidence: 21 }, { text: 'dquill@peaklogicit.com', confidence: 80 }, { text: '(616) 555-0140', confidence: 85 }];
@@ -3637,6 +3665,69 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('handwriting turns: the score counts letters and digits, weighted by sureness', Math.abs(ocr.handwritingScore(strong) - (11 * 0.92 + 7 * 0.95)) < 1e-9 && ocr.handwritingScore(null) === 0);
   ok('handwriting turns: tried for nothing read, one line or an unsure reading, not for a strong one',
     ocr.shouldTryHandwritingTurns(null) && ocr.shouldTryHandwritingTurns({ lines: [strong.lines[0]], boxes: [] }) && ocr.shouldTryHandwritingTurns(unsure) && !ocr.shouldTryHandwritingTurns(strong));
+}
+
+// raven575's phone run (2026-12-07): a clear two-column staffing card (contact lines left, a bulleted services list right)
+// read almost word for word but filled the wrong fields. A made-up card in the same layout, with the same reading slips
+// (logo's first letters lost, a company word's first letter lost, phone beside a misread web icon, town left on the
+// street line, ZIP 9 read as 3). No real names, numbers or addresses.
+{
+  const order = await import(`${R}/modules/mod04-ocr/readingOrder.js`);
+  const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  const ln = (text, x0, y0, x1) => ({ text, bbox: box(x0, y0, x1, y0 + 20) });
+  // Tesseract hands the lines back row by row across both columns
+  const rows = [ln('Point', 20, 20, 300), ln('SERVICES INCLUDE:', 420, 20, 700), ln('TAFFING PARTNERS', 20, 60, 330), ln('Light Industrial', 440, 60, 640),
+    ln('616.555.0142', 60, 100, 260), ln('Temporary or Contract', 440, 100, 700), ln('grandrapidsmi@nexpointstaff.com', 60, 140, 380), ln('Evaluation Hire', 440, 140, 620),
+    ln('4410 Maple Court Suite B Grand Rapids', 60, 180, 390), ln('Direct Hire', 440, 180, 580), ln('MI 43503', 60, 220, 160), ln('Office Services', 440, 220, 620)];
+  const ordered = order.columnOrder(rows);
+  ok('12-07 reading order: two columns side by side are read one at a time, left first, each line marked with its column',
+    ordered.map(l => l.text).join('|') === 'Point|TAFFING PARTNERS|616.555.0142|grandrapidsmi@nexpointstaff.com|4410 Maple Court Suite B Grand Rapids|MI 43503|SERVICES INCLUDE:|Light Industrial|Temporary or Contract|Evaluation Hire|Direct Hire|Office Services'
+    && ordered.slice(0, 6).every(l => l.column === 0) && ordered.slice(6).every(l => l.column === 1), ordered.map(l => `${l.column}:${l.text}`).join(' | '));
+  const single = [ln('Jane Doe', 20, 20, 300), ln('Sales Manager', 20, 60, 280), ln('616.555.0140', 20, 100, 260), ln('jane@example.com', 20, 140, 330)];
+  ok('12-07 reading order: a card with one column keeps its order and no column marks', order.columnOrder(single).map(l => l.text).join('|') === single.map(l => l.text).join('|') && order.columnOrder(single).every(l => l.column === undefined));
+  const footer = [...rows.slice(0, 8), ln('4410 Maple Court, Grand Rapids, MI 49503 - open weekdays', 20, 400, 700)];
+  ok('12-07 reading order: a line across both columns stays below them', order.columnOrder(footer).pop().text.startsWith('4410 Maple Court, Grand'));
+  const wd = (w, h) => ({ text: 'word', bbox: box(0, 0, w, h) });
+  ok('12-07 direction: words taller than wide mean the text runs sideways; short marks do not count',
+    order.isSideways({ words: [wd(10, 50), wd(12, 60), wd(50, 10)] }) && !order.isSideways({ words: [wd(50, 10), wd(60, 12), { text: 'I', bbox: box(0, 0, 4, 20) }] }) && order.sidewaysShare({}) === 0);
+
+  const sense = await import(`${R}/modules/mod05-form/cardSense.js`);
+  const zt = await import(`${R}/modules/mod05-form/zipTowns.js`);
+  const { ContactFormMapper } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const fm = new ContactFormMapper();
+  fm.setZipTowns(zt.parseZipTowns(`Grand Rapids,MI\n${(49503).toString(36)}:0`));
+  const L = (text, column, icon = null) => ({ text, icon, column });
+  const card = [L('Point', 0), L('TAFFING PARTNERS', 0), L('616.555.0142', 0, 'web'), L('grandrapidsmi@nexpointstaff.com', 0, 'web'),
+    L('nexpointstaff.com/grandrapidsmi', 0), L('4410 Maple Court Suite B Grand Rapids', 0, 'fax'), L('MI 43503', 0),
+    L('SERVICES INCLUDE:', 1), L('Light Industrial', 1), L('Temporary or Contract', 1), L('Evaluation Hire', 1, 'fax'), L('Direct Hire', 1, 'fax'),
+    L('Office Services', 1, 'web'), L('Full-Time', 1), L('Professional', 1), L('Skilled Trades', 1)];
+  const read = fm.classifyLines(card);
+  const role = (t) => (read.find(l => l.text === t) || {}).role;
+  const { fields } = fm.buildFields(read);
+  ok('12-07 card: the services list goes to Notes, never to the name or the company', ['SERVICES INCLUDE:', 'Light Industrial', 'Office Services', 'Skilled Trades'].every(t => role(t) === 'notes') && !fields.firstName && !fields.lastName,
+    read.map(l => `${l.role}:${l.text}`).join(' | '));
+  ok('12-07 card: the company is the logo spelled as the domain has it, with the words under it ("Point" + "TAFFING PARTNERS")', fields.organization === 'Nexpoint Staffing Partners', fields.organization);
+  ok('12-07 card: a phone number beside a misread web icon is a phone, never a web address', JSON.stringify(fields.phones) === JSON.stringify([{ type: 'work', value: '+1 (616) 555-0142' }]) && fields.websites.length === 1 && fields.websites[0].value === 'nexpointstaff.com/grandrapidsmi', JSON.stringify([fields.phones, fields.websites]));
+  ok('12-07 card: the email keeps its own domain (never joined to the phone number)', fields.emails.length === 1 && fields.emails[0].value === 'grandrapidsmi@nexpointstaff.com', JSON.stringify(fields.emails));
+  ok('12-07 card: the town comes off the street line and the ZIP one digit off is put back by its town', fields.street === '4410 Maple Court' && fields.unitType === 'Suite' && fields.unitNumber === 'B'
+    && fields.city === 'Grand Rapids' && fields.state === 'MI' && fields.zip === '49503' && /ZIP read as 43503/.test((read.find(l => l.role === 'cityStateZip') || {}).check || ''), JSON.stringify(fields));
+  ok('12-07 card: the reading makes sense (score 100)', sense.readingSense(read).score === 100 && !sense.needsReread(read), JSON.stringify(sense.readingSense(read)));
+  // The same card read with no column marks but its bullets kept
+  const bullets = fm.classifyLines([L('Nexpoint'), L('616.555.0142', undefined, 'phone'), L('• Light Industrial'), L('• Direct Hire'), L('• Office Services'), L('hello@nexpointstaff.com')]);
+  ok('12-07 card: three or more bulleted lines are a list too, kept in Notes without their bullets', bullets.filter(l => l.role === 'notes').map(l => l.text).join('|') === 'Light Industrial|Direct Hire|Office Services', bullets.map(l => `${l.role}:${l.text}`).join(' | '));
+
+  ok('12-07 helpers: a lost first letter of a company word comes back in the line\'s case', sense.repairCompanyWord('MPLOYMENT') === 'EMPLOYMENT' && sense.repairCompanyWord('taffing') === 'staffing' && sense.repairCompanyWord('Partners') === 'Partners' && sense.repairCompanyWord('Maple') === 'Maple');
+  ok('12-07 helpers: a logo word grows only from the start of the domain, three letters at most', sense.growFromDomain('Point', 'nexpointstaff') === 'Nexpoint' && sense.growFromDomain('Staff', 'nexpointstaff') === 'Staff' && sense.growFromDomain('Point', 'point') === 'Point');
+  ok('12-07 helpers: the town is split off a street line only after its street word or unit',
+    JSON.stringify(sense.splitTownOffStreet('4410 Maple Court Suite B Grand Rapids')) === JSON.stringify({ street: '4410 Maple Court Suite B', city: 'Grand Rapids' })
+    && JSON.stringify(sense.splitTownOffStreet('12 Elm Street Springfield')) === JSON.stringify({ street: '12 Elm Street', city: 'Springfield' })
+    && sense.splitTownOffStreet('4410 Maple Court Suite B') === null && sense.splitTownOffStreet('Grand Rapids MI') === null);
+  const table = zt.parseZipTowns(`Grand Rapids,MI|Lakeview,OH\n${(43503).toString(36)}:1 ${(49503 - 43503).toString(36)}:0`);
+  ok('12-07 helpers: a ZIP is put back only when one slip fits both the state and the town',
+    JSON.stringify(sense.fixZipByTown(table, { city: 'Grand Rapids', state: 'MI', zip: '43503' })) === JSON.stringify({ zip: '49503', fixed: true })
+    && !sense.fixZipByTown(table, { city: 'Elsewhere', state: 'MI', zip: '43503' }).fixed && !sense.fixZipByTown(null, { city: 'Grand Rapids', state: 'MI', zip: '43503' }).fixed);
+  ok('12-07 sense: the phone run\'s mix-up scores low and asks for a second read', sense.needsReread([{ text: 'Light Industrial', role: 'name' }, { text: '616.555.0142', role: 'website' }, { text: 'Office Services', role: 'organization' }, { text: 'Temporary or Contract', role: 'ignore' }, { text: 'Evaluation Hire', role: 'ignore' }, { text: 'Skilled Trades', role: 'ignore' }]),
+    JSON.stringify(sense.readingSense([{ text: '616.555.0142', role: 'website' }])));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

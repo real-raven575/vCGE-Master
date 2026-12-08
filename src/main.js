@@ -33,6 +33,7 @@ import { syncLockFace, syncSetupFace, farewell } from './modules/mod02-vault/loc
 import { VCGEActiveCamera } from './modules/mod03-camera/camera.js';
 import { CropEditor, whenDrawable } from './modules/mod03-camera/cropEditor.js';
 import { executeOCRScan, shutdownOCREngine } from './modules/mod04-ocr/ocrWorker.js';
+import { readingSense, needsReread } from './modules/mod05-form/cardSense.js';
 import { guessLogo } from './modules/mod04-ocr/logoGuess.js';
 import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS } from './modules/mod04-ocr/readingQuality.js';
 import { readCardQr, withoutQr, parseQrPayload, withQrLines, isFullQrContact } from './modules/mod07-qr/qrReader.js';
@@ -855,6 +856,9 @@ async function runOcr(how) {
     showReviewStep('photo');
     $('cropReviewModal').classList.remove('hidden');
     showCard('read');
+    // No corner moved: OK snaps to the card's edges first, so only the card is read, straightened (raven575's phone run,
+    // 2026-12-07: "it should be able to pick up the edges by now"). No edges found: the whole photo is read, as before.
+    if (how !== AUTO_TURN && !cropEditor.touched) cropEditor.snapToCard();
     const photo = cropEditor.getCroppedImage();
     // A new card (no photo of it read yet) drops the last card's logo guess
     if (!heldReadings().length) ocrVault.clear('logoGuess');
@@ -881,8 +885,24 @@ async function runOcr(how) {
             openReviewFrom([...heldReadings(), []], photo, qr);
             return;
         }
-        const { text, lines, boxes, lowConfidence } = await executeOCRScan(found && found.corners ? await withoutQr(photo, found.corners) : photo, { onStatus, handwriting: handwritten });
+        const toRead = found && found.corners ? await withoutQr(photo, found.corners) : photo;
+        let { text, lines, boxes, lowConfidence, quarter } = await executeOCRScan(toRead, { onStatus, handwriting: handwritten });
+        // The card checks its own reading (raven575, 2026-12-07: "if it doesn't make sense, then it needs to go back and
+        // reread"): a first photo whose fields make no sense (no phone or email, a phone filed as something else, most
+        // lines left on Ignore...) is read once more, turned both quarter ways, and the reading that makes more sense is kept.
+        if (!handwritten && !heldReadings().length && lines && lines.length && needsReread(formMapper.classifyLines(lines))) {
+            const before = readingSense(formMapper.classifyLines(lines)).score;
+            readIndicator.status('again');
+            const again = await executeOCRScan(toRead, { onStatus: (status, fraction) => readIndicator.status(status === 'reading' ? 'again' : status, fraction), forceTurns: true })
+                .catch((e) => { if (e && e.code === 'OCR_CANCELLED') throw e; console.warn('[vCGE] Second read skipped:', e && e.message); return null; });
+            const after = again && again.lines && again.lines.length ? readingSense(formMapper.classifyLines(again.lines)).score : -1;
+            console.log(`[vCGE] Second read: sense ${before} -> ${after}`);
+            if (after > before) ({ text, lines, boxes, lowConfidence, quarter } = again);
+        }
+        // (the logo is looked for on the photo as it was read: the boxes of the text lines are on that photo)
         offerLogoGuess(photo, boxes);
+        // Read turned: the photo on the Capture card turns the same way, so the card is shown upright too (no Left or Right).
+        if (quarter && !$('cropReviewModal').classList.contains('hidden')) { await turnPhoto(quarter === 3 ? -1 : 1, quarter === 2 ? 2 : 1); cropEditor.snapToCard(); }
         // Finished early: the wash fills up (and the owl closes its eyes) before the review step opens.
         readIndicator.stop(); readIndicator.set(1); readIndicator.finish();
         await new Promise(res => setTimeout(res, 250));

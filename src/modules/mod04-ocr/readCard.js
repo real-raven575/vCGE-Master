@@ -110,7 +110,8 @@ export const readIndicator = {
         $('ocrProgress').classList.remove('hidden');
     },
     status(status, fraction = null) {
-        $('ocrProgressLabel').textContent = status === 'starting' ? startLabel(fraction) : 'Extracting…';
+        // 'again': the app reads the photo a second time because the first reading's fields made no sense (2026-12-07).
+        $('ocrProgressLabel').textContent = status === 'starting' ? startLabel(fraction) : status === 'again' ? 'Reading again so the details make sense…' : 'Extracting…';
         if (status !== 'reading' || this.timer) return;
         const started = Date.now();
         this.timer = setInterval(() => this.set(readProgress(Date.now() - started)), 100);

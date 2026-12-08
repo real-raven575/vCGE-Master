@@ -86,6 +86,28 @@ async function renderMirroredCard(page) {
   return { name: 'mirrored.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') };
 }
 
+// raven575's phone run (2026-12-07): a two-column staffing card (contact lines left, a bulleted services list right),
+// shot sideways on a grey desk. A made-up card: no real company, number or address.
+async function renderSidewaysListCard(page) {
+  const dataUrl = await page.evaluate(() => {
+    const card = document.createElement('canvas'); card.width = 1050; card.height = 600;
+    const x = card.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1050, 600); x.fillStyle = '#111';
+    const left = [['bold 64px Arial', 'Nexpoint', 95], ['bold 24px Arial', 'STAFFING PARTNERS', 140], ['30px Arial', '616.555.0142', 230],
+      ['26px Arial', 'grandrapidsmi@nexpointstaff.com', 300], ['26px Arial', 'nexpointstaff.com/grandrapidsmi', 340],
+      ['26px Arial', '4410 Maple Court Suite B Grand Rapids', 420], ['26px Arial', 'MI 49503', 460]];
+    for (const [f, t, y] of left) { x.font = f; x.fillText(t, 50, y); }
+    const right = [['bold 26px Arial', 'SERVICES INCLUDE:', 95], ['26px Arial', '• Light Industrial', 160], ['26px Arial', '• Direct Hire', 210],
+      ['26px Arial', '• Office Services', 260], ['26px Arial', '• Skilled Trades', 310]];
+    for (const [f, t, y] of right) { x.font = f; x.fillText(t, 680, y); }
+    // The photo: the card turned a quarter (sideways) on a grey desk, portrait like a phone holds it
+    const c = document.createElement('canvas'); c.width = 900; c.height = 1300;
+    const p = c.getContext('2d'); p.fillStyle = '#6b7280'; p.fillRect(0, 0, c.width, c.height);
+    p.translate(c.width / 2, c.height / 2); p.rotate(-Math.PI / 2); p.drawImage(card, -525, -300);
+    return c.toDataURL('image/png');
+  });
+  return { name: 'sideways-list.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') };
+}
+
 // Renders the same card rotated and sheared on a grey background (a crooked photo) and returns the card's corners.
 async function renderSkewedCard(page) {
   const { dataUrl, corners } = await page.evaluate(() => {
@@ -2939,6 +2961,27 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await proceed(p4);
     ok('sharp retake is read normally', (await rowValue(p4, 'email', 'work')) === 'maria.gonzalez@northwind.com', JSON.stringify(await rows(p4, 'email')));
     await ctx4.close();
+  });
+
+  // raven575's phone run (2026-12-07): "I shouldn't have to rotate that ... and if it doesn't make sense, then it needs to go
+  // back and reread". A sideways two-column card is snapped to, turned upright and read with no Left or Right, its
+  // services list kept in Notes, its phone a phone and the company found.
+  await rerunIfPageCrashed('sideways two-column card', async () => {
+    const ctx = await newContext();
+    const p = await ctx.newPage();
+    await p.goto(ORIGIN); await p.waitForTimeout(300);
+    await p.setInputFiles('#imageUpload', await renderSidewaysListCard(p)); await p.waitForTimeout(300);
+    await p.click('#runOcrBtn');
+    await readEnds(p);
+    const review = await p.evaluate(() => Array.from(document.querySelectorAll('#ocrLines select')).map((sel, i) => ({ role: sel.value, text: (document.getElementById(`ocrLineText${i}`) || {}).value || '' })));
+    const roleOf = (re) => (review.find(l => re.test(l.text)) || {}).role;
+    const shown = await p.evaluate(() => { const i = document.getElementById('reviewImage'); return { w: i.naturalWidth, h: i.naturalHeight }; });
+    ok('12-07 sideways card: read with no Left or Right, and the photo on the Capture card is turned upright to match', shown.w > shown.h, JSON.stringify(shown));
+    ok('12-07 sideways card: the phone number is a phone, the email an email', /^phone/.test(roleOf(/555/) || '') && roleOf(/@nexpointstaff/) === 'email', JSON.stringify(review));
+    ok('12-07 sideways card: the services list is kept in Notes, never the name or the company', ['Light Industrial', 'Office Services', 'Skilled Trades'].every(t => roleOf(new RegExp(t)) === 'notes') && !review.some(l => l.role === 'name'), JSON.stringify(review));
+    ok('12-07 sideways card: the company is the logo with the words under it', review.some(l => l.role === 'organization' && /Nexpoint Staffing Partners/i.test(l.text)), JSON.stringify(review));
+    ok('12-07 sideways card: the town comes off the street line', review.some(l => l.role === 'cityStateZip' && /Grand Rapids, MI 49503/.test(l.text)) && review.some(l => l.role === 'street' && l.text === '4410 Maple Court Suite B'), JSON.stringify(review));
+    await ctx.close();
   });
 
   // Sharp photo, lettering the reader can't read: say so (not "blurry") and offer Type it in (raven575, 2026-10-22)

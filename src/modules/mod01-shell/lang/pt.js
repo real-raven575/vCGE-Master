@@ -93,8 +93,8 @@ const strings = {
     'Top-right corner of the card': 'Canto superior direito do cartão',
     'Bottom-right corner of the card': 'Canto inferior direito do cartão',
     'Bottom-left corner of the card': 'Canto inferior esquerdo do cartão',
-    'The whole photo is read unless you move a corner. Drag the corners onto the card, or press Snap to card. Pinch the photo to zoom in. The photo stays on this device.':
-        'A foto inteira é lida, a menos que você mova um canto. Arraste os cantos sobre o cartão ou toque em Ajustar ao cartão. Faça pinça na foto para aproximar. A foto fica neste aparelho.',
+    "OK finds the card's edges and reads it upright. To choose the edges yourself, drag the corners onto the card. Pinch the photo to zoom in. The photo stays on this device.":
+        'OK encontra as bordas do cartão e o lê na posição certa. Para escolher as bordas você mesmo, arraste os cantos sobre o cartão. Faça pinça na foto para aproximar. A foto fica neste aparelho.',
     'This photo is too blurry or unclear to read. Retake it closer, in good light, and hold steady.': 'Esta foto está borrada ou pouco nítida demais para ler. Tire de novo mais perto, com boa luz e sem mexer.',
     'Left': 'Esquerda',
     'Right': 'Direita',
@@ -110,6 +110,7 @@ const strings = {
 
     // Read (Glyph)
     'Extracting…': 'Extraindo…',
+    'Reading again so the details make sense…': 'Lendo de novo para que os dados façam sentido…',
     'Reading the card': 'Lendo o cartão',
     'The photo being checked': 'A foto em revisão',
     'Fix anything misread and pick what each line is. Nothing fills in until you go on.': 'Corrija o que foi lido errado e escolha o que é cada linha. Nada é preenchido até você continuar.',

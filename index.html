@@ -191,9 +191,9 @@
                         </div>
                     </div>
                 </div>
-                <!-- Crop & straighten (MOD03): the handles start at the photo's full edge; Snap to card finds the edges on request -->
+                <!-- Crop & straighten (MOD03): the handles start at the photo's full edge; OK snaps to the card when no corner was moved (2026-12-07) -->
                 <div id="captureReview" class="hidden space-y-3">
-                    <p class="text-xs text-slate-500 dark:text-slate-400">The whole photo is read unless you move a corner. Drag the corners onto the card, or press Snap to card. Pinch the photo to zoom in. The photo stays on this device.</p>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">OK finds the card's edges and reads it upright. To choose the edges yourself, drag the corners onto the card. Pinch the photo to zoom in. The photo stays on this device.</p>
                     <!-- The stage is the full width, the photo centred in it; it clips the zoomed photo, and a pinch on it zooms the photo, not the page (cropEditor.js) -->
                     <div id="cropStage" class="crop-stage w-full select-none">
                         <div id="cropView" class="crop-view relative mx-auto w-fit max-w-full">
