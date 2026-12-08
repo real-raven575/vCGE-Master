@@ -219,6 +219,36 @@ export class EgressController {
     }
 
     /**
+     * The read report (MOD04 readReport.js) goes out the same hatch, only when the user presses Send read report: the
+     * share menu as a .json file, or as text where files can't be shared, or copied when the device has no share menu.
+     */
+    async shareReadReport(text, fileName) {
+        if (!text) return { success: false, reason: 'empty' };
+        if (navigator.share) {
+            try {
+                const file = new File([text], fileName, { type: 'application/json' });
+                if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                    await navigator.share({ title: 'vCGE read report', files: [file] });
+                    audit('read_report_file');
+                    return { success: true, method: 'file' };
+                }
+                await navigator.share({ title: 'vCGE read report', text });
+                audit('read_report_text');
+                return { success: true, method: 'text' };
+            } catch (error) {
+                if (error && error.name === 'AbortError') return { success: false, reason: 'cancelled' };
+            }
+        }
+        try {
+            await navigator.clipboard.writeText(text);
+            audit('read_report_copy');
+            return { success: true, method: 'copy' };
+        } catch (e) {
+            return { success: false, reason: 'share_unavailable' };
+        }
+    }
+
+    /**
      * Copies the vCard text to the system clipboard, only when the user taps Copy. The clipboard is outside the app,
      * so the wipe cannot clear it: the caller tells the user so.
      */

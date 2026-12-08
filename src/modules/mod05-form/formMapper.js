@@ -205,7 +205,10 @@ export class ContactFormMapper {
             // OCR debris after a name ("Jane Doe;", "Jane Doe a Bc") hid it from the name check, and the company step
             // took the line (Card Inbox, 2026-11-19): the leading words are the name. A company line is kept out by its
             // suffix or title words (below), not by the domain: a personal domain ("janedoe.com") matches the name too.
-            const trimmed = isNameShaped(line.text) ? '' : trimNameDebris(line.text);
+            // Marks the reader picked up at a line's edges ("{ Jane Doe |", "! Jane Doe &": real cards 12-08, every angle
+            // of one card lost its name to them) come off first.
+            const edged = edgeMarks(line.text);
+            const trimmed = isNameShaped(line.text) ? '' : edged !== line.text && isNameShaped(edged) ? edged : trimNameDebris(edged);
             if (!trimmed && !isNameShaped(line.text)) return;
             const core = splitNameAffixes(trimmed || line.text).core;
             const words = core.split(' ');
@@ -352,6 +355,16 @@ export class ContactFormMapper {
         // role, and email and web addresses with their OCR slips repaired. Lines with several numbers keep their labels.
         // An email domain one or two OCR slips away from the web address takes the web address's spelling.
         const site = repairCapitalIT((lines.map(l => l.role === 'website' && reviewText(l)).find(w => w && !websiteTypeFor(w))) || '');
+        // No web address on the card, but a company email: its domain is offered as the website, marked to check
+        // (raven575's Android test, 2026-11-16, item 8; real cards 12-08: 12 of 20 web addresses were never found).
+        if (!lines.some(l => l.role === 'website')) {
+            const mail = lines.find(l => l.role === 'email');
+            const host = mail ? (findEmail(reviewText(mail)) || '').split('@')[1] || '' : '';
+            if (companyDomain('', `x@${host}`).name) {
+                lines.push({ text: host.toLowerCase(), body: host.toLowerCase(), label: null, icon: null, role: 'website', fromEmail: true,
+                    check: 'Taken from the email address. Please check it is the website.' });
+            }
+        }
         // A line the reader was unsure of also offers two or three guesses from the letters it nearly read (step 3).
         return lines.map(line => {
             const read = line.role === 'email' ? matchEmailToWebsite(reviewText(line), site, true) : reviewText(line);
@@ -1072,7 +1085,7 @@ function findEmail(text) {
  * On a labelled web line, one word after a bare domain is its path: OCR reads "example.com/Chicago" as "example.com Chicago".
  */
 function findWebsite(text, labelled, joinPath = labelled) {
-    const tokens = repairSlash(repairAddressText(text)).split(' ');
+    const tokens = repairSlash(repairAddressText(repairWebSlips(text))).split(' ');
     for (let i = 0; i < tokens.length; i++) {
         const token = repairWww(tokens[i].replace(/^[^A-Za-z0-9]+/, '').replace(/[\\|,;)\]]+$/, '').replace(/\.$/, ''));
         if (token.includes('@') || token.length < 4) continue;
@@ -1092,6 +1105,17 @@ function findWebsite(text, labelled, joinPath = labelled) {
 }
 
 const PATH_TAIL = /^[A-Za-z0-9-]+[\\|!]*$/;
+
+/**
+ * Slips in a web address's ending that hid it from the web check (real cards 12-08): "acme.corn", "acme.c0m",
+ * "acme,com", "acme. com", "www acme.com". Only right after a domain-like word, so "Inc, com..." in a sentence stays.
+ */
+export function repairWebSlips(text) {
+    return String(text || '')
+        .replace(/\b(www)\s+(?=[a-z0-9-]+\.[a-z]{2,}\b)/gi, '$1.')
+        .replace(/([a-z0-9-]{2,})(?:\.\s|,|\s\.)(com|net|org|biz|info|co)\b/gi, '$1.$2')
+        .replace(/([a-z0-9-]{2,}\.)(?:corn|c0m|coin|cam)\b/gi, '$1com');
+}
 
 /**
  * "www." the reader cut short or misread ("w.", "ww.", "wow.", "vvw.") in front of a domain is "www." (font bench
@@ -1301,6 +1325,14 @@ function trimNameDebris(text) {
     return isNameShaped(name) ? name : '';
 }
 
+/**
+ * A line without the marks the reader picked up at its edges: "{ Jane Doe |" gives "Jane Doe", "! Acme &" gives "Acme".
+ * Marks inside the line, and a "(" or "+" that starts a phone number, stay.
+ */
+export function edgeMarks(text) {
+    return String(text || '').replace(/^[\s{}\[\]|!&~^*`\\<>_=#%]+/, '').replace(/[\s{}\[\]|!&~^*`\\<>_=#%;:,]+$/, '').trim();
+}
+
 /** A logo-set company name without the OCR marks in it: "Acme\Works'" gives "Acme Works". */
 function stripMarks(text) {
     return text.replace(/[\\|*!'"`~^]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1346,5 +1378,20 @@ function domainMatches(text, domain) {
     const line = squash(text), dom = squash(domain);
     if (!line || !dom) return false;
     const first = squash(text.split(' ')[0]);
-    return line === dom || line.startsWith(dom) || dom.startsWith(line) || (first.length >= 4 && dom.startsWith(first));
+    if (line === dom || line.startsWith(dom) || dom.startsWith(line) || (first.length >= 4 && dom.startsWith(first))) return true;
+    return initialsMatch(text, dom);
+}
+
+/**
+ * A domain made of the company's first letters, then the rest spelled out: "Second Wave Recovery" matches swrecovery
+ * and swr; "Blue Ridge Home Care" matches brhomecare (real cards 12-08: the company's own line was thrown away because
+ * its domain did not spell it). Two words at least, and the first letters only: "S Wave" never matches "swave".
+ */
+function initialsMatch(text, dom) {
+    const words = String(text).split(/[\s&+\-\/]+/).map(squashName).filter(Boolean);
+    if (words.length < 2 || dom.length < 2) return false;
+    for (let k = 2; k <= words.length; k++) {
+        if (words.slice(0, k).map(w => w[0]).join('') + words.slice(k).join('') === dom) return true;
+    }
+    return false;
 }

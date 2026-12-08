@@ -55,6 +55,10 @@ html[data-edition="plain"] #welcomeArt, html[data-edition="plain"] #welcomeTagli
 button.r2-reopen { align-self: center; min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--sh-surface); color: var(--sh-ink);
     box-shadow: 0 0 0 1px var(--sh-line), var(--sh-shadow); font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 
+/* The read report under Reopen last scan: the button, and the words switch under it */
+.r2-report:not(.hidden) { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.r2-report-words { display: flex; gap: 8px; align-items: center; font-size: 0.75rem; color: var(--sh-ink); }
+
 /* The viewfinder: nearly the full width, rounded, dark glass until the camera starts */
 #cardCapture .r2-finder { position: relative; flex: 1 1 auto; min-height: 120px; width: 100%; aspect-ratio: auto; max-height: none;
     border-radius: 28px; overflow: hidden; background: var(--r2-glass); }
