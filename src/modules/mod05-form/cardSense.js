@@ -163,7 +163,7 @@ export function zipSlips(zip) {
  */
 export function fixZipByTown(table, { city, state, zip }) {
     const read = String(zip || '');
-    if (!table || !city || !state || !/^\d{5}/.test(read)) return { zip: read, fixed: false };
+    if (table == null || !city || !state || !/^\d{5}/.test(read)) return { zip: read, fixed: false };
     const town = String(city).toLowerCase().replace(/[^a-z]/g, '');
     const hits = zipSlips(read).filter(z => {
         const hit = table.lookup(z);
