@@ -24,4 +24,4 @@ Everything a store form asks for, kept in one place. Listing text: [`listing.jso
 
 ## Google Play: release notes
 
-[`play-release-notes/en-US.txt`](play-release-notes/en-US.txt) is sent with every signed build that CI uploads to closed testing (`scripts/play-upload.mjs`). Write what changed **since the last build testers got**, in plain words testers will notice, up to 500 characters. Update it in the same pull request as the change; add another language as `<language>.txt` (for example `es-419.txt`).
+[`play-release-notes/en-US.txt`](play-release-notes/en-US.txt) is sent with every signed build that CI uploads to closed testing (`scripts/play-upload.mjs`). Write what changed **since the last build testers got**, in plain words testers will notice, up to 500 characters. A new upload replaces any draft not yet rolled out (Play keeps one draft per track), so keep earlier lines until testers get that build. Update it in the same pull request as the change; add another language as `<language>.txt` (for example `es-419.txt`).
