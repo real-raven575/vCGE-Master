@@ -411,18 +411,22 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   const real = readNotes(ROOT + NOTES_DIR);
   ok('Play notes: the repo has en-US release notes within Play\'s 500 characters',
     real.some(n => n.language === 'en-US') && real.every(n => [...n.text].length <= 500), real.map(n => n.language + ':' + [...n.text].length).join(' '));
-  ok('Play notes: CI checks out the notes folder with the upload script', /sparse-checkout: \|\n\s+scripts\/play-upload\.mjs\n\s+store\/play-release-notes\//.test(sign));
+  ok('Play notes: CI checks out the notes folder with the upload script', /sparse-checkout: \|\n\s+scripts\/play-upload\.mjs\n\s+store\/play-release-notes\/\n\s+src-tauri\/tauri\.conf\.json/.test(sign));
   const fakeDir = (files) => ({ exists: () => true, list: () => Object.keys(files), read: (f) => files[f.split('/').pop()] });
   let bad = 0;
   for (const files of [{ 'en-US.txt': 'x'.repeat(501) }, { 'en-US.txt': '  ' }, { 'english.txt': 'hi' }]) { try { readNotes('d', fakeDir(files)); } catch { bad++; } }
   ok('Play notes: over 500 characters, empty, or a badly named file stops the upload', bad === 3);
   ok('Play notes: no notes folder means an upload without notes', readNotes('d', { exists: () => false }).length === 0);
+  const { releaseName, appVersion } = await import(ROOT + 'scripts/play-upload.mjs');
+  const v = JSON.parse(read('src-tauri/tauri.conf.json')).version;
+  ok('Play name: releases are named like raven575\'s, "775 (0.8.1)", from the app version',
+    releaseName(775, '0.8.1') === '775 (0.8.1)' && appVersion((f) => read(f)) === v);
   calls.length = 0;
   await upload({ aab: 'x.aab', saJson: JSON.stringify(sa), fetch: fake, readFile: () => Buffer.from('aab'), log() {},
-    notes: [{ language: 'en-US', text: 'New: things' }] });
+    notes: [{ language: 'en-US', text: 'New: things' }], versionName: '0.8.1' });
   const withNotes = JSON.parse(calls.find(c => c.method === 'PUT').body).releases[1];
   ok('Play notes: the draft release carries the notes; the live release is left as it was',
-    withNotes.releaseNotes?.[0]?.language === 'en-US' && withNotes.releaseNotes[0].text === 'New: things'
+    withNotes.name === '777 (0.8.1)' && withNotes.releaseNotes?.[0]?.language === 'en-US' && withNotes.releaseNotes[0].text === 'New: things'
       && !JSON.parse(calls.find(c => c.method === 'PUT').body).releases[0].releaseNotes);
   let failed = '';
   try { await upload({ aab: 'x', saJson: JSON.stringify(sa), readFile: () => Buffer.from(''), log() {},

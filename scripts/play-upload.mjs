@@ -44,6 +44,10 @@ export function makeAssertion(sa, now = Math.floor(Date.now() / 1000)) {
   return `${head}.${body}.${sig}`;
 }
 
+// The release name raven575 uses in Play Console (e.g. "775 (0.8.1)"): version code, then the app version.
+export const releaseName = (versionCode, versionName) => versionName ? `${versionCode} (${versionName})` : String(versionCode);
+export const appVersion = (read = (f) => readFileSync(f, 'utf8')) => JSON.parse(read('src-tauri/tauri.conf.json')).version;
+
 export const NOTES_DIR = 'store/play-release-notes';
 export const NOTES_MAX = 500;
 
@@ -68,7 +72,7 @@ export function nextReleases(track, versionCode, name, notes = []) {
   return [...kept, draft];
 }
 
-export async function upload({ aab, track = 'alpha', saJson, notes = [], fetch = globalThis.fetch, readFile = readFileSync, log = console.log }) {
+export async function upload({ aab, track = 'alpha', saJson, notes = [], versionName = '', fetch = globalThis.fetch, readFile = readFileSync, log = console.log }) {
   checkTrack(track);
   const sa = readServiceAccount(saJson);
   const call = async (what, url, init = {}) => {
@@ -91,19 +95,19 @@ export async function upload({ aab, track = 'alpha', saJson, notes = [], fetch =
   });
   log(`Uploaded bundle: version code ${bundle.versionCode}`);
   const current = await call('Read track', `${API}/edits/${edit.id}/tracks/${track}`, { headers: auth });
-  const releases = nextReleases(current, bundle.versionCode, `A${bundle.versionCode}`, notes);
+  const releases = nextReleases(current, bundle.versionCode, releaseName(bundle.versionCode, versionName), notes);
   log(notes.length ? `Release notes: ${notes.map(n => n.language).join(', ')}` : 'No release notes (none in the repo).');
   await call('Set draft release', `${API}/edits/${edit.id}/tracks/${track}`, {
     method: 'PUT', headers: json, body: JSON.stringify({ track, releases }),
   });
   await call('Save edit', `${API}/edits/${edit.id}:commit`, { method: 'POST', headers: auth });
-  log(`Draft release A${bundle.versionCode} is on the ${track} track. Nothing reaches testers until it is reviewed and rolled out in Play Console.`);
+  log(`Draft release ${releaseName(bundle.versionCode, versionName)} is on the ${track} track. Nothing reaches testers until it is reviewed and rolled out in Play Console.`);
   return { versionCode: bundle.versionCode, releases };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [aab, track = 'alpha', notesDir = NOTES_DIR] = process.argv.slice(2);
   if (!aab) { console.error('Usage: node scripts/play-upload.mjs <file.aab> [track]'); process.exit(2); }
-  Promise.resolve().then(() => upload({ aab, track, saJson: process.env.PLAY_SERVICE_ACCOUNT_JSON, notes: readNotes(notesDir) }))
+  Promise.resolve().then(() => upload({ aab, track, saJson: process.env.PLAY_SERVICE_ACCOUNT_JSON, notes: readNotes(notesDir), versionName: appVersion() }))
     .catch(e => { console.error(e.message); process.exit(1); });
 }
