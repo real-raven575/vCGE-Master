@@ -47,6 +47,7 @@ import { CardView, PRESETS, PLAIN_PRESETS, THEMES, themeKeyOf, prepareLogo } fro
 import { initCardTabs } from './modules/mod06-gui/cardTabs.js';
 import { vcgeQREngine } from './modules/mod07-qr/qrGenerator.js';
 import { egressController, PRINT_QR_PX } from './modules/mod08-egress/egressController.js';
+import { readReport, reportFileName } from './modules/mod04-ocr/readReport.js';
 import { pictureSelect } from './modules/mod01-shell/pictureSelect.js';
 import { exportQrDialog, printChoiceDialog, sendChoiceDialog, renderOptions, cleanChoices, LOOK_SELECTS } from './modules/mod08-egress/exportDialogs.js';
 import { wireHatches, wireFalcon, flyFalcon, showReadyLights } from './modules/mod08-egress/airlockTouches.js';
@@ -731,6 +732,7 @@ const ICON_NAMES = {
 };
 let ocrReview = null;   // { lines: [{ text, role }], fields } while the review step is open
 let lastScan = null;    // the reviewed lines of the last filled scan, for "Reopen last scan" (memory only)
+let firstRead = null;   // the lines as the reader and mapper first gave them, for the read report (memory only)
 
 function showReviewStep(step) {
     $('ocrStepPhoto').classList.toggle('hidden', step !== 'photo');
@@ -1015,6 +1017,7 @@ function openReviewFrom(readings, photo = null, qr = null) {
     const unreadable = merged.filter(l => l.unreadable).map(l => ({ text: l.text, role: 'ignore', icon: l.icon || null, check: UNREADABLE_LINE_NOTE }));
     // A QR code's vCard, MECARD or web address is exact: its lines come first and win their fields (MOD07 qrReader.js).
     ocrReview = { lines: withQrLines([...formMapper.classifyLines(merged.filter(l => !l.unreadable)), ...unreadable], parseQrPayload(qrText)), fields: null };
+    firstRead = ocrReview.lines.map(line => ({ text: line.text, role: line.role }));
     if ((quickMode || (goMode && easyMode())) && quickHandOff()) return;
     renderOcrLines();
     $('ocrBackBtn').classList.toggle('hidden', !$('reviewImage').getAttribute('src'));
@@ -1077,6 +1080,7 @@ async function applyOcrReview() {
         const { fields, lines } = ocrReview;
         lastScan = lines.map(line => ({ ...line }));
         $('reopenScanBtn').classList.remove('hidden');
+        $('readReportBox').classList.toggle('hidden', !firstRead);
         await showCard('fields');
         if (!ocrReview) return;
         closeReviewDialog();
@@ -1197,9 +1201,22 @@ function reopenLastScan() {
     showCard('read');
 }
 
+// Send read report (raven575 12-08): the first reading against the lines as the user fixed them, through MOD08's hatch.
+async function sendReadReport() {
+    if (!firstRead || !lastScan) return;
+    const at = new Date().toISOString();
+    const report = readReport(firstRead, lastScan, { words: $('readReportWords').checked, at });
+    const sent = await egressController.shareReadReport(JSON.stringify(report, null, 1), reportFileName(at));
+    if (sent.success) cardView.showToast(sent.method === 'copy' ? 'Read report copied: paste it where you want to send it.' : 'Read report ready to send.');
+    else if (sent.reason !== 'cancelled') cardView.showToast('This device could not share or copy the read report.');
+}
+
 function forgetLastScan() {
     lastScan = null;
+    firstRead = null;
     $('reopenScanBtn').classList.add('hidden');
+    $('readReportBox').classList.add('hidden');
+    $('readReportWords').checked = false;
 }
 
 // What a quick lock keeps of the scan in progress: the photo, the open review step (the crop step on the Capture card
@@ -1210,7 +1227,7 @@ function scanSnapshot() {
     const review = open ? { lines: ocrReview && !$('ocrStepText').classList.contains('hidden') ? ocrReview.lines.map(line => ({ ...line })) : null } : null;
     const readings = READINGS.map(slot => ocrVault.get(slot));
     if (!review && !lastScan && !readings.some(Boolean)) return null;
-    return { photo, review, lastScan, readings };
+    return { photo, review, lastScan, firstRead, readings };
 }
 
 
@@ -1222,9 +1239,12 @@ function restoreScan(scan) {
         camera.capturedImageDataUrl = scan.photo;
         camera.openReview(scan.photo);
     }
+    // The first reading comes back whether the lock caught the review still open or the form already filled.
+    firstRead = scan.firstRead || null;
     if (scan.lastScan) {
         lastScan = scan.lastScan;
         $('reopenScanBtn').classList.remove('hidden');
+        $('readReportBox').classList.toggle('hidden', !firstRead);
     }
     (scan.readings || []).forEach((reading, i) => { if (reading) ocrVault.put(READINGS[i], reading); });
     showPhotoCount();
@@ -1316,6 +1336,7 @@ function wireIntake() {
         onPhoneStyle: (style) => { formMapper.phoneStyle = style; for (let i = 0; i < $('phoneList').children.length; i++) cardView.tidyListValue('phones', i); } });
     initCardTabs();   // the card maker's Colour / Logo / Style / Paper buttons and the mini card (MOD06)
     $('reopenScanBtn').addEventListener('click', reopenLastScan);
+    $('readReportBtn').addEventListener('click', sendReadReport);
     // Retake: a camera shot opens the camera again; an upload opens the picker again (on phones it also offers the camera).
     $('retakePhotoBtn').addEventListener('click', () => {
         showRetakePrompt(false);

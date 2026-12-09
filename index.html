@@ -141,6 +141,11 @@
                 <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Scan a business card</h2>
                 <p id="photoCountNote" class="hidden r2-note" role="status"></p>
                 <button id="reopenScanBtn" type="button" class="hidden r2-reopen"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#history"></use></svg>Reopen last scan (fix lines and fill again, no new OCR)</button>
+                <!-- The read report (MOD04 readReport.js, raven575 12-08): how well the last scan was read, sent only on a press. -->
+                <div id="readReportBox" class="hidden r2-report">
+                    <button id="readReportBtn" type="button" class="r2-reopen"><span aria-hidden="true">📤</span> Send read report (how well this card was read)</button>
+                    <label class="r2-report-words"><input id="readReportWords" type="checkbox"> Include the card's words (off: only right/wrong marks and letter shapes go)</label>
+                </div>
                 <!-- Capture (0.8 redo R2, CRTV-0020 mock-up; MOD03 Iris): the viewfinder first, nearly full width, with card-shaped
                      corners that turn green when a card is in them, the hint and the zoom chips; under it the shutter in the middle
                      (a red ring that turns green) with Photo (upload) and Flip camera either side. It fits one screen: the

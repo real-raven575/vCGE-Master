@@ -111,6 +111,8 @@ const strings = {
     // Read (Glyph)
     'Extracting…': 'Extrayendo…',
     'Reading again so the details make sense…': 'Leyendo de nuevo para que los datos tengan sentido…',
+    'Send read report (how well this card was read)': 'Enviar informe de lectura (qué tan bien se leyó esta tarjeta)',
+    "Include the card's words (off: only right/wrong marks and letter shapes go)": 'Incluir las palabras de la tarjeta (apagado: solo marcas de bien/mal y formas de letras)',
     'Reading the card': 'Leyendo la tarjeta',
     'The photo being checked': 'La foto que se revisa',
     'Fix anything misread and pick what each line is. Nothing fills in until you go on.': 'Corrige lo que se leyó mal y elige qué es cada línea. Nada se rellena hasta que sigas.',

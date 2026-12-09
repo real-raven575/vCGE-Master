@@ -1792,13 +1792,28 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await idle();
     await unlockPin();
     ok('after Fill form, the PIN brings back "Reopen last scan" (dialog stays closed)', await onScreen(p10, '#reopenScanBtn') && !(await p10.isVisible('#cropReviewModal')) && (await p10.inputValue('#firstName')) === 'Mariah');
+    // Send read report (raven575 12-08): shapes only unless the words switch is on; it goes out only on the press.
+    ok('after a PIN unlock "Send read report" is offered with the words switch off', await onScreen(p10, '#readReportBtn') && !(await p10.isChecked('#readReportWords')));
+    await p10.evaluate(() => { window.__report = null; Object.defineProperty(navigator, 'share', { value: undefined, configurable: true });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: (t) => { window.__report = t; return Promise.resolve(); } }, configurable: true }); });
+    await p10.click('#readReportBtn');
+    await p10.waitForFunction(() => window.__report, null, { timeout: 5000 });
+    const report10 = JSON.parse(await p10.evaluate(() => window.__report));
+    const name10 = report10.fields.find(f => f.field === 'name') || {};
+    ok('read report: the name fixed by hand counts as a miss, written as shapes with no words of the card', report10.kind === 'vcge-read-report' && name10.result !== 'right' && name10.shapeFixed === 'Aaaaaa Aaaaaaaa'
+      && !/Mariah|Gonzalez|northwind/i.test(JSON.stringify(report10)), JSON.stringify(report10));
+    await p10.check('#readReportWords');
+    await p10.evaluate(() => { window.__report = null; });
+    await p10.click('#readReportBtn');
+    await p10.waitForFunction(() => window.__report, null, { timeout: 5000 });
+    ok('read report: with the words switch on, the fixed name is in it', JSON.parse(await p10.evaluate(() => window.__report)).fields.some(f => f.field === 'name' && f.fixed === 'Mariah Gonzalez'));
     await p10.click('#reopenScanBtn');
     ok('reopened scan after a PIN unlock shows the edited lines', (await p10.inputValue(`#ocrLineText${roles10.indexOf('name')}`)) === 'Mariah Gonzalez');
     await p10.click('#ocrCancelBtn');
 
     await idle();
     await fastForward(p10, 421000); await p10.waitForTimeout(300);
-    ok('7 minutes after the lock wipe the card and the kept scan', !(await p10.isVisible('#vaultModal')) && !(await p10.isVisible('#reopenScanBtn')) && !(await p10.isVisible('#cropReviewModal')) && (await p10.inputValue('#firstName')) === '');
+    ok('7 minutes after the lock wipe the card and the kept scan', !(await p10.isVisible('#vaultModal')) && !(await p10.isVisible('#reopenScanBtn')) && !(await p10.isVisible('#readReportBtn')) && !(await p10.isVisible('#cropReviewModal')) && (await p10.inputValue('#firstName')) === '');
     ok('kept scan: no page errors', errors10.length === 0, errors10.join(' | '));
     await ctx10.close();
   });

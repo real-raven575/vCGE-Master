@@ -731,7 +731,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     // A reading the reader was unsure of as a whole (MOD04 lowConfidence): lines are flagged, except a whole phone
     // number, an email or web address, or a fitting City/State/ZIP that the reader was sure of (raven575, Play 695 run)
     const low = fm.classifyLines([{ text: 'Jo Smith', lowConfidence: true }, { text: 'T 616.555.0140', lowConfidence: true }, { text: 'jo@acme.com', lowConfidence: true }, { text: '12 Main Street', lowConfidence: true }, { text: 'Portage, MI 42024', lowConfidence: true }]);
-    ok('a low-confidence reading flags name and street; a whole phone number and an email stay unflagged', low.length === 5 && ['name', 'street'].every(r => low.find(l => l.role === r).check === LOW_CONFIDENCE_NOTE) && ['phoneWork', 'email'].every(r => !low.find(l => l.role === r).check), JSON.stringify(low));
+    ok('a low-confidence reading flags name and street; a whole phone number and an email stay unflagged (the website offered from the email is the 6th line)', low.length === 6 && low[5].role === 'website' && ['name', 'street'].every(r => low.find(l => l.role === r).check === LOW_CONFIDENCE_NOTE) && ['phoneWork', 'email'].every(r => !low.find(l => l.role === r).check), JSON.stringify(low));
     ok('a wrong ZIP code keeps its own, more exact note', low.find(l => l.role === 'cityStateZip').check === '42024 is not a Michigan ZIP code. Please check it.', JSON.stringify(low));
     ok('lines of a sure reading get no low-confidence note', fm.classifyLines([{ text: 'Jo Smith' }, { text: 'T 616.555.0140' }]).every(l => !('check' in l)));
   }
@@ -3202,7 +3202,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('mapping: a phone number with a comma slip is found and repaired', comma[0].role === 'phoneMobile' && fm.buildFields(comma).fields.phones.map(p => p.type + p.value.replace(/\D/g, '')).join() === 'mobile16165550187,work13125550100' && comma[0].text === '616.555.0187', JSON.stringify(fm.buildFields(comma).fields.phones));
   const marks = fm.classifyLines('Dana Whitlock\nBrightpath\\Tw\'\ndana@brightpath.com');
   ok('mapping: a company with OCR marks that matches the domain is the company, trimmed to the domain', marks[1].role === 'organization' && marks[1].text === 'Brightpath', JSON.stringify(marks[1]));
-  ok('mapping: logo debris without a domain match stays out', fm.classifyLines('Dana Whitlock\nya\\O/|*!\ndana@brightpath.com').map(l => l.role).join() === 'name,email');
+  ok('mapping: logo debris without a domain match stays out', fm.classifyLines('Dana Whitlock\nya\\O/|*!\ndana@brightpath.com').map(l => l.role).join() === 'name,email,website');
   const handle = fm.classifyLines('Dana Whitlock\n@brightpathtech\ndana@brightpath.com');
   ok('mapping: a bare @handle line is the social profile (website)', handle[1].role === 'website' && fm.buildFields(handle).fields.websites.some(w => w.value === '@brightpathtech'), JSON.stringify(fm.buildFields(handle).fields.websites));
   // raven575's phone run (2026-11-20), made-up card in the same shape: "Owner" read as "Ower" with a stray T in front
@@ -3728,6 +3728,58 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     && !sense.fixZipByTown(table, { city: 'Elsewhere', state: 'MI', zip: '43503' }).fixed && !sense.fixZipByTown(null, { city: 'Grand Rapids', state: 'MI', zip: '43503' }).fixed);
   ok('12-07 sense: the phone run\'s mix-up scores low and asks for a second read', sense.needsReread([{ text: 'Light Industrial', role: 'name' }, { text: '616.555.0142', role: 'website' }, { text: 'Office Services', role: 'organization' }, { text: 'Temporary or Contract', role: 'ignore' }, { text: 'Evaluation Hire', role: 'ignore' }, { text: 'Skilled Trades', role: 'ignore' }]),
     JSON.stringify(sense.readingSense([{ text: '616.555.0142', role: 'website' }])));
+}
+
+{
+  // Real cards in the lab's Card Inbox, 12-08 (made-up stand-ins): names lost to marks at the line's edges, a company
+  // whose domain is its first letters, web endings misread, and no web address printed at all.
+  const fm = new (await import(`${R}/modules/mod05-form/formMapper.js`)).ContactFormMapper();
+  const m = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const L = (text) => ({ text, icon: null });
+  const roleOf = (read, t) => (read.find(l => l.text === t) || {}).role;
+  ok('12-08: marks at a line\'s edges come off; a phone number\'s "(" and marks inside stay',
+    m.edgeMarks('{ Dana Whitlock |') === 'Dana Whitlock' && m.edgeMarks('! Dana Whitlock &') === 'Dana Whitlock' && m.edgeMarks('(616) 555-0101') === '(616) 555-0101' && m.edgeMarks('Acme\\Works') === 'Acme\\Works');
+  for (const raw of ['{ Dana Whitlock |', '! Dana Whitlock &', '| Dana Whitlock', 'Dana Whitlock }']) {
+    const read = fm.classifyLines([L('Care Coordinator'), L(raw), L('dana@brhomecare.com')]);
+    ok(`12-08: a name wrapped in marks ("${raw}") is the name`, read.some(l => l.role === 'name' && l.text === 'Dana Whitlock'), read.map(l => `${l.role}:${l.text}`).join(' | '));
+  }
+  const acro = fm.classifyLines([L('Dana Whitlock'), L('Blue Ridge Home Care'), L('dana@brhomecare.com')]);
+  ok('12-08: a company whose domain is its first letters then the rest ("Blue Ridge Home Care", brhomecare) is the company', roleOf(acro, 'Blue Ridge Home Care') === 'organization', acro.map(l => `${l.role}:${l.text}`).join(' | '));
+  const acro2 = fm.classifyLines([L('Dana Whitlock'), L('Second Wave Recovery'), L('info@swr.org')]);
+  ok('12-08: a company whose domain is only its first letters (swr) is the company', roleOf(acro2, 'Second Wave Recovery') === 'organization', acro2.map(l => `${l.role}:${l.text}`).join(' | '));
+  const no = fm.classifyLines([L('Dana Whitlock'), L('Open Every Day'), L('dana@brhomecare.com')]);
+  ok('12-08: a line whose first letters do not spell the domain stays out of the company', roleOf(no, 'Open Every Day') !== 'organization', no.map(l => `${l.role}:${l.text}`).join(' | '));
+  ok('12-08: web endings the reader slipped on are put back',
+    m.repairWebSlips('brhomecare.corn') === 'brhomecare.com' && m.repairWebSlips('brhomecare.c0m') === 'brhomecare.com' && m.repairWebSlips('www brhomecare.com') === 'www.brhomecare.com'
+    && m.repairWebSlips('brhomecare,com') === 'brhomecare.com' && m.repairWebSlips('brhomecare. com') === 'brhomecare.com' && m.repairWebSlips('Acme Inc, comes') === 'Acme Inc, comes');
+  const slip = fm.buildFields(fm.classifyLines([L('Dana Whitlock'), L('www.brhomecare.corn')])).fields;
+  ok('12-08: a web address read as ".corn" is the website', slip.websites.length === 1 && slip.websites[0].value === 'www.brhomecare.com', JSON.stringify(slip.websites));
+  const offered = fm.classifyLines([L('Dana Whitlock'), L('dana@brhomecare.com')]);
+  const site = offered.find(l => l.role === 'website');
+  ok('12-08: no web address printed: the email\'s company domain is offered as the website, marked to check', site && site.text === 'brhomecare.com' && /email address/.test(site.check || ''), JSON.stringify(offered));
+  ok('12-08: a free mail domain (gmail) is never offered as a website', !fm.classifyLines([L('Dana Whitlock'), L('dana@gmail.com')]).some(l => l.role === 'website'));
+  ok('12-08: a printed web address is kept and nothing is added', fm.classifyLines([L('dana@brhomecare.com'), L('brhomecare.com/team')]).filter(l => l.role === 'website').length === 1);
+}
+
+{
+  // The read report (raven575 12-08): what the first reading made of a made-up card against the lines as fixed.
+  const rr = await import(`${R}/modules/mod04-ocr/readReport.js`);
+  const first = [{ text: '{ Dana Whitlock |', role: 'ignore' }, { text: 'Blue Ridge Home Care', role: 'organization' }, { text: '616.555.0101', role: 'website' },
+    { text: 'dana@brhornecare.com', role: 'email' }, { text: 'Open Every Day', role: 'jobTitle' }];
+  const fixed = [{ text: 'Dana Whitlock', role: 'name' }, { text: 'Blue Ridge Home Care', role: 'organization' }, { text: '616.555.0101', role: 'phoneWork' },
+    { text: 'dana@brhomecare.com', role: 'email' }, { text: 'brhomecare.com', role: 'website' }];
+  const rep = rr.readReport(first, fixed, { at: '2026-12-08T22:00:00Z' });
+  const by = Object.fromEntries(rep.fields.map(f => [f.field, f]));
+  ok('read report: right, wrong box, off by N characters, missing and cleared, field by field',
+    by.company.result === 'right' && by.phone.result === 'wrongBox' && by.phone.readAs === 'website' && by.email.result === 'off' && by.email.charsOff === 2
+    && by.name.result === 'wrongBoxOff' && by.name.readAs === 'ignore' && by.web.result === 'missing' && rep.cleared.length === 1 && rep.cleared[0].field === 'title'
+    && rep.summary.fields === 5 && rep.summary.right === 1 && rep.summary.allRight === false, JSON.stringify(rep));
+  const text = JSON.stringify(rep);
+  ok('read report: without the words switch no word of the card is in it (shapes only)', !/Dana|Whitlock|Ridge|brhomecare|555|Every/i.test(text) && by.email.shapeFixed === 'aaaa@aaaaaaaaaa.aaa' && by.phone.shapeFixed === '999.999.9999', text);
+  const withWords = rr.readReport(first, fixed, { words: true });
+  ok('read report: with the words switch the card\'s words are in it', withWords.words === true && withWords.fields.find(f => f.field === 'email').read === 'dana@brhornecare.com');
+  ok('read report: a card read fully right says so', rr.readReport([{ text: 'Dana Whitlock', role: 'name' }], [{ text: 'Dana Whitlock', role: 'name' }]).summary.allRight === true);
+  ok('read report: the file name holds the time only', rr.reportFileName('2026-12-08T22:00:00.000Z') === 'vcge-read-report-2026-12-08-22-00-00.json');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
