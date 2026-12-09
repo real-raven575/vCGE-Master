@@ -21,3 +21,7 @@ Everything a store form asks for, kept in one place. Listing text: [`listing.jso
 ## Google Play: other forms
 
 - **Sign in details (was App access):** answer **Yes** (Google's Yes list names QR codes, PINs and biometrics), name "No sign-in needed", no username or password, and this note (445 of 500 characters): "No account, sign-in or network access. Every feature works right after install. The PIN and fingerprint lock are optional and off until the user turns them on in the Vault: skip them, or set any 4-digit PIN to test. QR codes are made by the app from the scanned card; nothing needs scanning from elsewhere. To test without a camera, tap \"Play with sample fields\" on the first screen, or tap Photo and pick any picture of a made-up business card."
+
+## Google Play: release notes
+
+[`play-release-notes/en-US.txt`](play-release-notes/en-US.txt) is sent with every signed build that CI uploads to closed testing (`scripts/play-upload.mjs`). Write what changed **since the last build testers got**, in plain words testers will notice, up to 500 characters. Update it in the same pull request as the change; add another language as `<language>.txt` (for example `es-419.txt`).

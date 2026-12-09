@@ -9,9 +9,12 @@
 //   which this file never calls), so the closed-test streak and tester list stay as they were;
 // - the service account key is read from an environment variable and never printed.
 //
-// Usage: PLAY_SERVICE_ACCOUNT_JSON=... node scripts/play-upload.mjs <file.aab> [track]
+// Release notes (raven575 2026-12-09): store/play-release-notes/<language>.txt, e.g. en-US.txt, go with every upload.
+// Each file says what changed since the last build testers got; Play allows 500 characters per language.
+//
+// Usage: PLAY_SERVICE_ACCOUNT_JSON=... node scripts/play-upload.mjs <file.aab> [track] [notes folder]
 import { createSign } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 
 export const PACKAGE = 'app.vcge.vcge';
 export const ALLOWED_TRACKS = ['alpha', 'beta', 'internal'];
@@ -41,13 +44,31 @@ export function makeAssertion(sa, now = Math.floor(Date.now() / 1000)) {
   return `${head}.${body}.${sig}`;
 }
 
-// Keeps every release on the track except an old draft, then adds the new draft.
-export function nextReleases(track, versionCode, name) {
-  const kept = (track?.releases || []).filter(r => r.status !== 'draft');
-  return [...kept, { name, versionCodes: [String(versionCode)], status: 'draft' }];
+export const NOTES_DIR = 'store/play-release-notes';
+export const NOTES_MAX = 500;
+
+// Reads <language>.txt files into Play's releaseNotes list. A missing folder means no notes; a bad file stops the upload.
+export function readNotes(dir, { exists = existsSync, list = readdirSync, read = (f) => readFileSync(f, 'utf8') } = {}) {
+  if (!exists(dir)) return [];
+  return list(dir).filter(f => f.endsWith('.txt')).sort().map(f => {
+    const language = f.slice(0, -4);
+    if (!/^[a-z]{2,3}(-[A-Z]{2})?$/.test(language)) throw new Error(`Release notes file "${f}" must be named like en-US.txt.`);
+    const text = read(`${dir}/${f}`).trim();
+    if (!text) throw new Error(`Release notes ${f} is empty.`);
+    if ([...text].length > NOTES_MAX) throw new Error(`Release notes ${f} is ${[...text].length} characters; Play allows ${NOTES_MAX}.`);
+    return { language, text };
+  });
 }
 
-export async function upload({ aab, track = 'alpha', saJson, fetch = globalThis.fetch, readFile = readFileSync, log = console.log }) {
+// Keeps every release on the track except an old draft, then adds the new draft.
+export function nextReleases(track, versionCode, name, notes = []) {
+  const kept = (track?.releases || []).filter(r => r.status !== 'draft');
+  const draft = { name, versionCodes: [String(versionCode)], status: 'draft' };
+  if (notes.length) draft.releaseNotes = notes;
+  return [...kept, draft];
+}
+
+export async function upload({ aab, track = 'alpha', saJson, notes = [], fetch = globalThis.fetch, readFile = readFileSync, log = console.log }) {
   checkTrack(track);
   const sa = readServiceAccount(saJson);
   const call = async (what, url, init = {}) => {
@@ -70,7 +91,8 @@ export async function upload({ aab, track = 'alpha', saJson, fetch = globalThis.
   });
   log(`Uploaded bundle: version code ${bundle.versionCode}`);
   const current = await call('Read track', `${API}/edits/${edit.id}/tracks/${track}`, { headers: auth });
-  const releases = nextReleases(current, bundle.versionCode, `A${bundle.versionCode}`);
+  const releases = nextReleases(current, bundle.versionCode, `A${bundle.versionCode}`, notes);
+  log(notes.length ? `Release notes: ${notes.map(n => n.language).join(', ')}` : 'No release notes (none in the repo).');
   await call('Set draft release', `${API}/edits/${edit.id}/tracks/${track}`, {
     method: 'PUT', headers: json, body: JSON.stringify({ track, releases }),
   });
@@ -80,8 +102,8 @@ export async function upload({ aab, track = 'alpha', saJson, fetch = globalThis.
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [aab, track = 'alpha'] = process.argv.slice(2);
+  const [aab, track = 'alpha', notesDir = NOTES_DIR] = process.argv.slice(2);
   if (!aab) { console.error('Usage: node scripts/play-upload.mjs <file.aab> [track]'); process.exit(2); }
-  upload({ aab, track, saJson: process.env.PLAY_SERVICE_ACCOUNT_JSON })
+  Promise.resolve().then(() => upload({ aab, track, saJson: process.env.PLAY_SERVICE_ACCOUNT_JSON, notes: readNotes(notesDir) }))
     .catch(e => { console.error(e.message); process.exit(1); });
 }
