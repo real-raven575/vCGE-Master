@@ -3519,7 +3519,8 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const card = 'Lucía Fernández\nDirectora Comercial\nGrupo Ejemplo\nTel. 55 1234 5678\nCel: 55 8765 4321\nCorreo: lucia@ejemplo.com.mx\nSitio web: www.ejemplo.com.mx';
   const roles = fm.classifyLines(card).map(l => l.role).join();
   ok('reading es: Tel., Cel:, Correo: and Sitio web: set the line kinds; an accented name and a Spanish job title are found',
-    roles === 'name,jobTitle,ignore,phoneWork,phoneMobile,email,website', roles);
+    // "Grupo Ejemplo" was left on Ignore before 12-09; it is the company, now offered marked to check
+    roles === 'name,jobTitle,organization,phoneWork,phoneMobile,email,website', roles);
   const f = fm.buildFields(fm.classifyLines(card)).fields;
   ok('reading es: the name keeps its accents and the email and web address fill in', f.firstName === 'Lucía' && f.lastName === 'Fernández' && f.jobTitle === 'Directora Comercial' && f.emails[0].value === 'lucia@ejemplo.com.mx', JSON.stringify(f));
   const atFix = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.emails.map(e => e.value).join();
@@ -3748,7 +3749,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const acro2 = fm.classifyLines([L('Dana Whitlock'), L('Second Wave Recovery'), L('info@swr.org')]);
   ok('12-08: a company whose domain is only its first letters (swr) is the company', roleOf(acro2, 'Second Wave Recovery') === 'organization', acro2.map(l => `${l.role}:${l.text}`).join(' | '));
   const no = fm.classifyLines([L('Dana Whitlock'), L('Open Every Day'), L('dana@brhomecare.com')]);
-  ok('12-08: a line whose first letters do not spell the domain stays out of the company', roleOf(no, 'Open Every Day') !== 'organization', no.map(l => `${l.role}:${l.text}`).join(' | '));
+  ok('12-08: a line whose first letters do not spell the domain stays out of the company (12-09: and "Open ..." is never offered as one)', roleOf(no, 'Open Every Day') !== 'organization', no.map(l => `${l.role}:${l.text}`).join(' | '));
   ok('12-08: web endings the reader slipped on are put back',
     m.repairWebSlips('brhomecare.corn') === 'brhomecare.com' && m.repairWebSlips('brhomecare.c0m') === 'brhomecare.com' && m.repairWebSlips('www brhomecare.com') === 'www.brhomecare.com'
     && m.repairWebSlips('brhomecare,com') === 'brhomecare.com' && m.repairWebSlips('brhomecare. com') === 'brhomecare.com' && m.repairWebSlips('Acme Inc, comes') === 'Acme Inc, comes');
@@ -3780,6 +3781,31 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('read report: with the words switch the card\'s words are in it', withWords.words === true && withWords.fields.find(f => f.field === 'email').read === 'dana@brhornecare.com');
   ok('read report: a card read fully right says so', rr.readReport([{ text: 'Dana Whitlock', role: 'name' }], [{ text: 'Dana Whitlock', role: 'name' }]).summary.allRight === true);
   ok('read report: the file name holds the time only', rr.reportFileName('2026-12-08T22:00:00.000Z') === 'vcge-read-report-2026-12-08-22-00-00.json');
+}
+
+{
+  // Round 2 from the 12-08 miss shapes (made-up stand-ins): credentials after a name, a company that is not its domain,
+  // a capitals name low on a busy card, and handles whose @ was misread. Bird photo (no company) must stay without one.
+  const m = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const fm = new m.ContactFormMapper();
+  const L = (text, size) => ({ text, icon: null, size });
+  const show = (r) => r.map(l => `${l.role}:${l.text}`).join(' | ');
+  const cred = fm.classifyLines([L('{ Dana Whitlock, MA, LPC, NCC !'), L('(616) 555-0101'), L('dana@calmminds.org')]);
+  const credFields = fm.buildFields(cred).fields;
+  ok('12-09: a name with credentials after a comma is the name, credentials kept as the suffix',
+    cred[0].role === 'name' && cred[0].text === 'Dana Whitlock, MA, LPC, NCC' && credFields.firstName === 'Dana' && credFields.lastName === 'Whitlock' && credFields.nameSuffix === 'MA, LPC, NCC', show(cred) + JSON.stringify(credFields).slice(0, 160));
+  ok('12-09: "Jane Roe, PhD" and a plain "Jane Roe" still parse as before', fm.buildFields(fm.classifyLines([L('Jane Roe, PhD')])).fields.nameSuffix === 'PhD' && fm.buildFields(fm.classifyLines([L('Jane Roe')])).fields.lastName === 'Roe');
+  const co = fm.classifyLines([L('Calm Minds Counseling', 30), L('Dana Whitlock', 20), L('Open Every Day', 10), L('(616) 555-0101', 10), L('dana@cmhealth.org', 10)]);
+  const coLine = co.find(l => l.role === 'organization');
+  ok('12-09: a company line that is not its domain is offered (largest plain line), marked to check', coLine && coLine.text === 'Calm Minds Counseling' && /company/.test(coLine.check || ''), show(co));
+  const noSize = fm.classifyLines([L('Dana Whitlock'), L('Calm Minds'), L('dana@cmhealth.org')]);
+  ok('12-09: without sizes the first plain word line left is offered as the company', (noSize.find(l => l.role === 'organization') || {}).text === 'Calm Minds', show(noSize));
+  const bird = fm.classifyLines([L('Dana Whitlock'), L('(616) 555-0101'), L('dana.w@gmail.com')]);
+  ok('12-09: a card with no company domain gets no company offered (Bird photo has none)', !bird.some(l => l.role === 'organization'), show(bird));
+  const busy = [L('CALM'), L('MINDS'), L('Counseling for families'), L('Open Monday to Friday'), L('Walk-ins welcome'), L('Parking at the back'), L('Main office'), L('(616) 555-0101'), L('dana@calmminds.org'), L('calmminds.org'), L('DANA WHITLOCK')];
+  const busyRead = fm.classifyLines(busy);
+  ok('12-09: a capitals name low on a busy card is still the name', (busyRead.find(l => l.role === 'name') || {}).text === 'DANA WHITLOCK', show(busyRead));
+  ok('12-09: a handle with its @ misread (©, (@, "@ ") is the website', ['©Jane__Doe', '(@Jane__Doe', '@ Jane__Doe'].every(t => (fm.classifyLines([L('Dana Whitlock'), L(t)]).find(l => l.role === 'website') || {}).text === '@Jane__Doe') && m.repairHandle('(@ana') === '@ana');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

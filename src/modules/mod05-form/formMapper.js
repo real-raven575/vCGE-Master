@@ -122,6 +122,8 @@ export class ContactFormMapper {
             else if (SOCIAL_HOSTS[line.icon] && socialProfileUrl(line.icon, line.body)) line.role = 'website';
             // A handle on its own line ("@studiocraft"), no logo beside it, is still the card's social profile.
             else if (BARE_HANDLE.test(line.text)) line.role = 'website';
+            // The same handle with its @ misread ("©jane__doe", "(@jane__doe", "@ jane__doe": real cards 12-08).
+            else if (/^(?:[©®]|\(@|@\s)/.test(line.text) && BARE_HANDLE.test(repairHandle(line.text))) { line.text = line.body = repairHandle(line.text); line.role = 'website'; }
         }
         // No email, but a "web address" that is the card's web address with a user name stuck on: its @ was read as a letter.
         if (!email) {
@@ -212,7 +214,8 @@ export class ContactFormMapper {
             if (!trimmed && !isNameShaped(line.text)) return;
             const core = splitNameAffixes(trimmed || line.text).core;
             const words = core.split(' ');
-            let score = 1 - index * 0.05;
+            // Lower on the card is a weaker clue, but never so weak that a name low on a busy card can't win (12-08: Trevone).
+            let score = 1 - Math.min(index, 8) * 0.05;
             if (local) {
                 const first = words[0].toLowerCase().replace(/[^a-z]/g, ''), last = words[words.length - 1].toLowerCase().replace(/[^a-z]/g, '');
                 if ((last.length > 1 && local.includes(last)) || (first.length > 2 && local.includes(first))) score += 3;
@@ -294,6 +297,26 @@ export class ContactFormMapper {
                 const words = next.text.split(' ').map(repairCompanyWord).join(' ');
                 org.line.text = `${org.line.text} ${/[a-z]/.test(org.line.text) ? titleCaseCaps(words) : words}`;
                 next.role = 'ignore'; next.lone = true;
+            }
+        }
+
+        // No line convincing as the company, but the card has a company web or email domain: the company's own line is
+        // often read right and still dropped, because its name is not the domain and has no Inc or LLC (real cards 12-08:
+        // 7 of 16). The line printed largest of the plain word lines left (or, with no sizes, the first of them) is
+        // offered, marked to check. Cards without a company domain get nothing (Bird photo has no company: raven575).
+        if (domain && !lines.some(l => l.role === 'organization')) {
+            const sizes = lines.map(l => l.size).filter(n => typeof n === 'number').sort((a, b) => a - b);
+            const median = sizes.length ? sizes[Math.floor(sizes.length / 2)] : null;
+            const pick = lines.map((line, index) => ({ line, index })).filter(({ line }) => {
+                const words = line.text.split(' ');
+                return free(line) && isWordy(line.text) && words.length <= 4 && !/[@\d]/.test(line.text) && !titleLike(line.text)
+                    && !isQuoted(line.text) && !NOT_A_COMPANY.test(line.text) && !TAGLINE_START.test(line.text) && !SLOGAN_START.test(line.text) && !OCCASION.test(line.text)
+                    && words.every(w => /^[A-Z&]/.test(w) || /^(?:of|and|the|for|&)$/i.test(w));
+            }).map(c => ({ ...c, score: median && typeof c.line.size === 'number' ? c.line.size / median : 1 - c.index * 0.01 }))
+                .sort((a, b) => b.score - a.score)[0];
+            if (pick && (!median || typeof pick.line.size !== 'number' || pick.line.size >= median)) {
+                pick.line.role = 'organization';
+                pick.line.check = 'Is this the company? It did not match the web or email address.';
             }
         }
 
@@ -1251,6 +1274,21 @@ function looksLikeStreet(text, nextToCityLine) {
 const affix = (list) => new RegExp(`^(?:${list.map(a => a.replace(/\./g, '')).join('|')})\\.?$`, 'i');
 const PREFIX_RE = affix(NAME_PREFIXES), SUFFIX_RE = affix(NAME_SUFFIXES);
 
+/**
+ * The credentials at the end of comma-split words ([..., ',', 'MA', ',', 'LPC']): each 2-6 letters, capitals (dots
+ * and one small letter allowed: "PhD", "M.Ed"), at least one, after 2-3 name words. null when the line has none.
+ */
+function credentialTail(words) {
+    const out = [];
+    let i = words.length - 1;
+    while (i >= 2 && words[i - 1] === ',' && /^(?=(?:[^a-z]*[a-z]){0,2}[^a-z]*$)[A-Z][A-Za-z.]{1,6}$/.test(words[i]) && /[A-Z].*[A-Z]|^[A-Z][a-z][A-Z]/.test(words[i].replace(/\./g, ''))) {
+        out.unshift(words[i]); i -= 2;
+    }
+    if (!out.length) return null;
+    const rest = words.slice(0, i + 1).filter(w => w !== ',');
+    return rest.length >= 2 && rest.length <= 4 ? out : null;
+}
+
 /** "Dr. Jane Q. Roe, PhD" -> { prefix: 'Dr.', core: 'Jane Q. Roe', suffix: 'PhD' } (prefix/suffix written as listed). */
 function splitNameAffixes(text) {
     let words = text.replace(/,/g, ' , ').split(' ').filter(Boolean);
@@ -1258,7 +1296,10 @@ function splitNameAffixes(text) {
     const canonical = (word, list) => list.find(a => a.replace(/\./g, '').toLowerCase() === word.replace(/\./g, '').toLowerCase()) || word;
     if (words.length > 2 && PREFIX_RE.test(words[0])) prefix = canonical(words.shift(), NAME_PREFIXES);
     while (words.length && words[words.length - 1] === ',') words.pop();
-    if (words.length > 2 && SUFFIX_RE.test(words[words.length - 1])) suffix = canonical(words.pop(), NAME_SUFFIXES);
+    // Credentials after a comma ("Jane Smith, MA, LPC, NCC": real cards 12-08) are the suffix, all of them.
+    const creds = credentialTail(words);
+    if (creds) { suffix = creds.join(', '); words = words.slice(0, words.length - creds.length * 2); }
+    else if (words.length > 2 && SUFFIX_RE.test(words[words.length - 1])) suffix = canonical(words.pop(), NAME_SUFFIXES);
     words = words.filter(w => w !== ',');
     return { prefix, core: words.join(' '), suffix };
 }
@@ -1297,6 +1338,14 @@ function isNameShaped(text) {
     // Any alphabet's capitals and small letters, so "Lucía Fernández" and "JOSÉ NÚÑEZ" are names too
     const capitals = named.every(w => /^\p{Lu}[\p{Lu}.'\-]+$/u.test(w) || /^\p{Lu}\.?$/u.test(w)) && named.some(w => w.replace(/\P{Lu}/gu, '').length > 1);
     return capitals || named.every(w => /^\p{Lu}[\p{L}.'\-]*$/u.test(w) && /\p{Ll}/u.test(w) || /^\p{Lu}\.?$/u.test(w));
+}
+
+/** Lines that tell you what to do or when ("Open Every Day", "Call Today"): never offered as the company. */
+const NOT_A_COMPANY = /^(?:open|call|visit|walk|book|text|email|follow|find|free|now|by appointment|hours|mon|tue|wed|thu|fri|sat|sun)\b/i;
+
+/** A handle whose @ the reader misread: "©jane__doe" or "(@jane__doe" or "@ jane__doe" gives "@jane__doe". */
+export function repairHandle(text) {
+    return String(text || '').replace(/^(?:[©®]\s?|\(@\s?|@\s+)/, '@');
 }
 
 /** "@studiocraft" alone on a line (no dots: "@acme.com" is an email whose name the reader lost). */
