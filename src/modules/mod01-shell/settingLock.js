@@ -13,9 +13,10 @@
  * I was trying to scroll"). Built first for the camera sounds (HQ-0479 g11, 🐈 Iris); 🐢 Shutout extends it to every
  * Settings group.
  *
- * Markup: a group `.r5-lockable` holding a `.r5-padlock` button and its controls. Locked (data-locked="1", the start),
- * every control in the group is disabled, so a finger scrolling past it, a mouse wheel or a key can't change it. A tap
- * on the padlock unlocks the group; it locks again by itself after LOCK_IDLE_MS with no change in it, or on lockAll().
+ * raven575 picked "Padlock per control" (21:59:58 UTC 2026-12-10): each switch or slider row is its own `.r5-lockable`.
+ * Markup: a row `.r5-lockable` holding a `.r5-padlock` button and its control. Locked (data-locked="1", the start),
+ * the row's control is disabled, so a finger scrolling past it, a mouse wheel or a key can't change it. A tap
+ * on the padlock unlocks that row only; it locks again by itself after LOCK_IDLE_MS with no change in it, or on lockAll().
  */
 
 export const LOCK_IDLE_MS = 30000;

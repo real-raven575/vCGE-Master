@@ -786,14 +786,17 @@
                         <input id="splashToggle" type="checkbox" role="switch" class="r5-toggle" checked>
                     </div>
                     <!-- Camera sounds (HQ-0479 g11, raven575 14:30-14:31 UTC 2026-12-10): the chime and the paper slide can be switched off
-                         and turned down; the shutter click can't. Locked until the padlock is tapped (raven575 21:46 UTC 2026-12-10). -->
-                    <div id="soundsGroup" class="r5-lockable" data-locked="1">
-                        <div class="r5-sw-row">
+                         and turned down; the shutter click can't. Each control has its own padlock (raven575 21:46 UTC, "Padlock per control" 21:59:58 UTC 2026-12-10). -->
+                    <div id="soundsGroup" class="r5-sounds">
+                        <div id="soundsLock" class="r5-sw-row r5-lockable" data-locked="1">
                             <label class="r5-lbl" for="soundsToggle"><b>Camera sounds</b><small>A soft chime when the card is found, a paper slide when the photo is taken</small></label>
-                            <button type="button" class="r5-padlock" aria-controls="soundsGroup" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
+                            <button type="button" class="r5-padlock" aria-controls="soundsToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                             <input id="soundsToggle" type="checkbox" role="switch" class="r5-toggle" checked>
                         </div>
-                        <div class="r5-range"><span class="r5-a-small" aria-hidden="true">🔈</span><input id="soundVol" type="range" min="0" max="10" step="1" value="5" aria-label="Camera sounds volume" aria-describedby="soundNote"><span class="r5-a-big" aria-hidden="true">🔊</span></div>
+                        <div id="soundVolLock" class="r5-lock-row r5-lockable" data-locked="1">
+                            <div class="r5-range"><span class="r5-a-small" aria-hidden="true">🔈</span><input id="soundVol" type="range" min="0" max="10" step="1" value="5" aria-label="Camera sounds volume" aria-describedby="soundNote"><span class="r5-a-big" aria-hidden="true">🔊</span></div>
+                            <button type="button" class="r5-padlock" aria-controls="soundVol" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
+                        </div>
                         <p id="soundNote" class="r5-note r5-note-in">The camera click can't be turned off. Some countries require a shutter sound when a phone takes a photo.</p>
                     </div>
                     <!-- Plain look: live in the Herd build (starts vCGE fresh in the Plain look); on and fixed in the Plain download -->
