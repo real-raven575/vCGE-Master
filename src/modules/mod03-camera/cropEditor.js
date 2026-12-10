@@ -19,6 +19,7 @@
  * not the page; one finger pans it while zoomed; a double tap goes back to the whole photo. The handles keep their size
  * at any zoom. The zoom is only a view: it never changes what is read.
  */
+import { isBlobUrl, photoAsDataUrl, releasePhotoUrl, toPhotoUrl } from './photoUrl.js';
 import { quadOutputSize, warpPerspective } from './perspective.js';
 import { findCardQuad } from './cardFinder.js';
 import { tween } from './viewfinder.js';
@@ -290,7 +291,9 @@ export class CropEditor {
         if (direction < 0) { ctx.translate(0, canvas.height); ctx.rotate(-Math.PI / 2); }
         else { ctx.translate(canvas.width, 0); ctx.rotate(Math.PI / 2); }
         ctx.drawImage(img, 0, 0);
-        img.src = canvas.toDataURL('image/png');
+        const old = img.getAttribute('src');
+        img.src = toPhotoUrl(canvas.toDataURL('image/png'));   // held as binary (HQ-0479 f1); the unturned one is let go of
+        releasePhotoUrl(old);
         canvas.width = canvas.height = 0;        // no copy of the photo left behind
     }
 
@@ -305,7 +308,8 @@ export class CropEditor {
         const fit = (w, h) => { const k = maxSide > 0 ? Math.min(1, maxSide / Math.max(w, h)) : 1; return { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) }; };
         if (!this.touched) {
             const { width, height } = fit(img.naturalWidth, img.naturalHeight);
-            if (width === img.naturalWidth && height === img.naturalHeight) return img.src;
+            // a held blob: URL is the crop step's own (released when the photo goes), so readers get a copy as text
+            if (width === img.naturalWidth && height === img.naturalHeight) return isBlobUrl(img.src) ? photoAsDataUrl(img) : img.src;
             const small = document.createElement('canvas');
             small.width = width; small.height = height;
             small.getContext('2d').drawImage(img, 0, 0, width, height);
