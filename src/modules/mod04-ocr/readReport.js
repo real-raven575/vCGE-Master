@@ -6,7 +6,8 @@
  *
  * By default it holds no words from the card: each miss is written as its shape (letters A/a, digits 9, marks kept),
  * so "Dana Whitlock" vs "Dana Whitiock" is "Aaaa Aaaaaaaa" vs the same shape, plus how many characters differ. The
- * card's own words go in only when the user ticks "Include the card's words".
+ * card's own words go in only when the user ticks "Include the card's words". With `capture` it also carries the photo
+ * meter (HQ-0479 m1/m2): the card's size in pixels and dpi, how the photo was made and how long the read took.
  */
 
 // The fields the lab scores (vcge-lab bench/www/setrun.js FIELDS), by MOD05 line role.
@@ -53,7 +54,7 @@ export function charsOff(a, b) {
  * read but put in another field or Ignore), off (right field, N characters off) or missing (not read at all). Also the
  * fields the first reading filled that the user cleared. words: include the card's words (the user's choice).
  */
-export function readReport(firstRead, fixed, { words = false, at = new Date().toISOString(), app = '' } = {}) {
+export function readReport(firstRead, fixed, { words = false, at = new Date().toISOString(), app = '', capture = null } = {}) {
     const first = (firstRead || []).filter(l => norm(l.text)).map(l => ({ text: norm(l.text), field: FIELD_OF[l.role] || 'other', role: l.role || 'ignore' }));
     const kept = (fixed || []).filter(l => norm(l.text) && FIELD_OF[l.role]).map(l => ({ text: norm(l.text), field: FIELD_OF[l.role] }));
     const used = new Set();
@@ -86,7 +87,9 @@ export function readReport(firstRead, fixed, { words = false, at = new Date().to
     return {
         kind: 'vcge-read-report', version: 1, at, app, words: !!words,
         summary: { fields: fields.length, right, allRight: fields.length > 0 && right === fields.length && cleared.length === 0, cleared: cleared.length },
-        fields, cleared
+        fields, cleared,
+        // How sharp the photo was and how long it took (HQ-0479 m1/m2, MOD03 photoMeter.js): numbers only, no words
+        ...(capture && typeof capture === 'object' ? { capture } : {})
     };
 }
 
