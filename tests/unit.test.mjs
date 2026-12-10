@@ -930,6 +930,13 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('tween: under reduce motion the end value applies at once', instant.length === 1 && instant[0] === 3 && timers.length === 0);
   // 0.8 Capture (R2): the corners turn green only after two looks in a row find a card, and back after two misses
   const { nextSeen, chipFor, FOUND_RUN } = await import(`${R}/modules/mod03-camera/viewfinder.js`);
+  {
+    const { cardReach, quadLongSide, DPI_TARGET, CLOSE_FILL } = await import(`${R}/modules/mod03-camera/viewfinder.js`);
+    const q = (a) => [{ x: 0, y: 0 }, { x: a, y: 0 }, { x: a, y: a / 1.75 }, { x: 0, y: a / 1.75 }];
+    ok('reach p2/p3: a card 120 px long on a 240 px look of a 1080 px window is about 154 dpi, too far', quadLongSide(q(120)) === 120 && cardReach(q(120), 240, 1080, 0.5).dpi === 154 && !cardReach(q(120), 240, 1080, 0.5).close);
+    ok('reach p2/p3: 300 dpi, or filling 80% of the corners on a weak camera, counts as close', DPI_TARGET === 300 && CLOSE_FILL === 0.8 && cardReach(q(234), 240, 1080, 0.7).close && cardReach(q(200), 240, 640, 0.85).close && !cardReach(q(200), 240, 640, 0.6).close);
+    ok('reach p2/p3: once close, a small wobble back does not flip it (10% to leave)', cardReach(q(220), 240, 1080, 0.6, true).close && !cardReach(q(220), 240, 1080, 0.6, false).close && !cardReach(q(200), 240, 1080, 0.6, true).close);
+  }
   const run = (hits) => hits.reduce((st, h) => nextSeen(st, h), { found: false, run: 0 }).found;
   ok('card watch: one look that finds a card is not enough; two in a row turn the corners green', FOUND_RUN === 2 && !run([true]) && run([true, true]) && !run([true, false, true]));
   ok('card watch: once found, one miss keeps it green and two misses turn it back (no flicker)', run([true, true, false]) && !run([true, true, false, false]) && run([true, true, false, true, false]));
@@ -958,6 +965,14 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('smart burst: flat grey has no sharpness, stripes are sharp', sb.sharpness(img(20, 20, () => 128), 20, 20) === 0 && sb.sharpness(img(20, 20, x => (x % 2 ? 0 : 255)), 20, 20) > 1000);
   const crisp = img(40, 20, x => (x % 8 < 4 ? 0 : 255)), soft = img(40, 20, x => 128 + 127 * Math.sin((x / 8) * 2 * Math.PI));
   ok('smart burst: a blurred frame scores well under a crisp one', sb.sharpness(crisp, 40, 20) > sb.sharpness(soft, 40, 20) * 5);
+  // HQ-0479 s1: only the card is scored. A crisp desk edge outside the card can't beat a soft card, and shine off the card doesn't count.
+  const scene = img(60, 40, (x, y) => (x < 10 ? (x % 2 ? 0 : 255) : (x >= 20 && x < 50 && y >= 10 && y < 30 ? 128 + 40 * Math.sin(x / 3) : 90)));
+  const box = sb.cardBox([{ x: 10, y: 5 }, { x: 25, y: 5 }, { x: 25, y: 15 }, { x: 10, y: 15 }], 30, 20, 60, 40);
+  ok('smart burst s1: the card box scales the look\'s corners to the score copy and pulls them in', JSON.stringify(box) === JSON.stringify({ x0: 22, y0: 11, x1: 48, y1: 29 }), JSON.stringify(box));
+  ok('smart burst s1: a sharp desk edge raises the whole-frame score but not the card-only score', sb.sharpness(scene, 60, 40) > 1000 && sb.sharpness(scene, 60, 40, box) < 300, `${sb.sharpness(scene, 60, 40)} ${sb.sharpness(scene, 60, 40, box)}`);
+  ok('smart burst s1: no card, or a card too small to score, falls back to the whole frame', sb.cardBox(null, 30, 20, 60, 40) === null && sb.cardBox([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 0, y: 1 }], 30, 20, 60, 40) === null && sb.sharpness(scene, 60, 40, null) === sb.sharpness(scene, 60, 40));
+  const shineOff = img(10, 10, (x, y) => (y < 2 ? 255 : 120));
+  ok('smart burst s1: shine off the card does not count against it', sb.glareShare(shineOff) === 0.2 && sb.glareIn(shineOff, 10, { x0: 0, y0: 4, x1: 10, y1: 10 }) === 0 && sb.glareIn(shineOff, 10, null) === 0.2);
   ok('smart burst: glare counts blown-out pixels only', sb.glareShare(img(10, 10, (x, y) => (y < 2 ? 255 : 200))) === 0.2 && sb.glareShare(img(10, 10, () => 249)) === 0);
   ok('smart burst: shine pulls a frame\'s score down', sb.frameScore(100, 0) === 100 && sb.frameScore(100, 0.1) <= 50 && sb.frameScore(100, 0.02) < sb.frameScore(100, 0.01));
   let kept = []; const dropped = [];
@@ -1016,6 +1031,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   cam2.activeStream = null; cam2.captureFrame();
   cam2.starting = true; cam2.captureFrame();
   ok('shutter with the camera off starts the camera (once, not again while it starts) and takes no photo', started === 1 && cam2.capturedImageDataUrl === null, String(started));
+  cam2.reach = { dpi: 160, fill: 0.5, close: false };
+  cam2.showFound(true);
+  ok('card found but far (HQ-0479 p2/p3): the hint and the label say Move closer, the shutter stays red', cam2.hint.textContent === 'Move closer: fill the corners with the card' && cam2.shutterLabel.textContent === 'Move closer', `${cam2.hint.textContent} | ${cam2.shutterLabel.textContent}`);
+  cam2.reach = { dpi: 310, fill: 0.7, close: true };
   cam2.showFound(true);
   ok('card found: the hint and the shutter label say so in words', cam2.hint.textContent === 'Hold still, then tap the shutter' && cam2.shutterLabel.textContent === 'Card found');
   cam2.stopWatch();

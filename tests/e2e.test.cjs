@@ -686,6 +686,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     new MutationObserver(() => { window.__blink.opacities.push(step.style.opacity); if (step.classList.contains('hidden') && window.__blink.cardAtClear === null) window.__blink.cardAtClear = document.documentElement.dataset.card; })
       .observe(step, { attributes: true, attributeFilter: ['style', 'class'] });
   });
+  const photoSize = () => page.evaluate(() => { const i = document.getElementById('reviewImage'); return { w: i.naturalWidth, h: i.naturalHeight, len: (i.getAttribute('src') || '').length }; });
+  const photoBefore = await photoSize();
   const popsBefore = Number(await page.getAttribute('#fieldsForm', 'data-pops') || 0);   // (the dock's earlier visits to Details counted too)
   await proceed(page);
   const blink = await page.evaluate(() => window.__blink);
@@ -696,6 +698,32 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   ok('real OCR extracts phone, email, website', got.phoneWork === '+1 (312) 555-0147' && got.email === 'maria.gonzalez@northwind.com' && got.website === 'https://northwind.com', JSON.stringify(got));
   ok('real OCR extracts street, city, state, zip', got.street === '233 South Wacker Drive' && got.city === 'Chicago' && got.state === 'IL' && got.zip === '60606', JSON.stringify(got));
   ok('user told the form was filled', (await text('toastMessage')).includes('Form filled'));
+  await page.waitForFunction((n) => { const i = document.getElementById('reviewImage'); return i.complete && i.naturalWidth && (i.getAttribute('src') || '').length !== n; }, photoBefore.len, { timeout: 5000 }).catch(() => {});
+  const photoAfter = await photoSize();
+  ok('HQ-0479 f3: after Fill details the photo kept is never bigger than before, nor than the reader uses (1800 px)', photoAfter.w && Math.max(photoAfter.w, photoAfter.h) <= 1800
+    && photoAfter.w * photoAfter.h <= photoBefore.w * photoBefore.h, JSON.stringify({ photoBefore, photoAfter }));
+  if (!process.env.SERVE_DIR) {
+    // The same rule on a big photo with desk around the card: right-sized as it is, and only the card once the corners are on it
+    const f3 = await page.evaluate(async () => {
+      const { CropEditor } = await import('/src/modules/mod03-camera/cropEditor.js');
+      const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-9999px;top:0;width:400px;height:300px';
+      box.innerHTML = '<div class="s"><div class="v"><img><svg><path></path><polygon></polygon></svg><button data-corner="0"></button><button data-corner="1"></button><button data-corner="2"></button><button data-corner="3"></button></div></div>';
+      document.body.append(box);
+      const c = document.createElement('canvas'); c.width = 2600; c.height = 1600; const x = c.getContext('2d');
+      x.fillStyle = '#222'; x.fillRect(0, 0, 2600, 1600); x.fillStyle = '#fff'; x.fillRect(600, 400, 1400, 800);
+      const img = box.querySelector('img');
+      const ed = new CropEditor({ image: img, stage: box.querySelector('.s'), view: box.querySelector('.v'), overlay: box.querySelector('svg'), polygon: box.querySelector('polygon'), shade: box.querySelector('path') });
+      await new Promise(r => { img.onload = r; img.src = c.toDataURL('image/png'); });
+      const size = (url) => new Promise(r => { const i = new Image(); i.onload = () => r([i.naturalWidth, i.naturalHeight]); i.src = url; });
+      const whole = await size(ed.getCroppedImage({ maxSide: 1800 }));
+      const same = ed.getCroppedImage() === img.src;
+      ed.setCorners([{ x: 600, y: 400 }, { x: 2000, y: 400 }, { x: 2000, y: 1200 }, { x: 600, y: 1200 }]);
+      const card = await size(ed.getCroppedImage({ maxSide: 1800 }));
+      box.remove();
+      return { whole, same, card };
+    });
+    ok('HQ-0479 f3: a 2600 px photo is brought down to 1800 px; with the corners on the card only the card is kept (1400 x 800); no size asked = unchanged', f3.whole.join() === '1800,1108' && f3.same && f3.card.join() === '1400,800', JSON.stringify(f3));
+  }
   ok('Fields card: the form popped in once on the hand-off (all boxes together, after the text was in them)', Number(await page.getAttribute('#fieldsForm', 'data-pops')) === popsBefore + 1, popsBefore + ' -> ' + await page.getAttribute('#fieldsForm', 'data-pops'));
   if (!process.env.SERVE_DIR) {
     const seen = await page.evaluate(() => window.__busSeen);

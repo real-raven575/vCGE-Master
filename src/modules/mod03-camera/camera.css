@@ -191,3 +191,7 @@ html:not([data-edition="plain"]) .cap-shutter[data-pressed] .cap-shutter-check {
     border-radius: 999px; background: #fff; color: var(--cap-green-deep); --vcge-icon-stroke: 2.5;
 }
 html[data-cb="1"]:not([data-edition="plain"]) .cap-shutter[data-pressed] .cap-shutter-check { color: #0f172a; }
+
+/* HQ-0479 p2/p3: a card in view but too far to read well keeps amber, dashed corners (a shape cue, not colour alone)
+   until it fills the corners or reaches about 300 dpi; then they turn green as before (camera.js showFound) */
+#cardCapture .r2-finder.far .cap-corner { border-color: #ffd166; border-style: dashed; }
