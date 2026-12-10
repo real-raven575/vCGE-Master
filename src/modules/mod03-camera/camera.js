@@ -18,7 +18,7 @@ import { visibleSourceRect, cardFrameRect, tween, nextSeen, steadyRun, STEADY_LO
 import { tipSeen, rememberTipSeen } from '../mod01-shell/settings.js';
 import { findCardQuad, SMALL_SIDE } from './cardFinder.js';
 import { readyClick, playShutterClick } from './shutterClick.js';
-import { toPhotoUrl, releasePhotoUrl } from './photoUrl.js';
+import { isPhotoUrl, toPhotoUrl, releasePhotoUrl } from './photoUrl.js';
 import {
     BURST_MS, SCORE_WIDTH, KEEP, WASH_LEVEL, toLuma, sharpness, glareShare, glareIn, cardBox, frameScore, keepBest,
     alignShift, pickAligned, medianBlend, shouldBlend, meanLuma, glareAdvice,
@@ -723,6 +723,7 @@ export class VCGEActiveCamera {
     // The photo is held as a blob: URL (photoUrl.js); the one it replaces is let go of.
     openReview(src) {
         const url = toPhotoUrl(src);
+        if (!isPhotoUrl(url)) return;                       // only this page's own pictures: a blob: URL or a data: image
         const old = this.reviewImage ? this.reviewImage.getAttribute('src') : null;
         if (old && old !== url) releasePhotoUrl(old);
         if (this.capturedImageDataUrl && this.capturedImageDataUrl !== url && this.capturedImageDataUrl !== old) releasePhotoUrl(this.capturedImageDataUrl);

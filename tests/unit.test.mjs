@@ -3829,7 +3829,8 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
 
 // The held photo as binary (HQ-0479 f1, MOD03 photoUrl.js)
 {
-  const { isBlobUrl, dataUrlToBlob, toPhotoUrl, releasePhotoUrl } = await import(`${R}/modules/mod03-camera/photoUrl.js`);
+  const { isBlobUrl, isPhotoUrl, dataUrlToBlob, toPhotoUrl, releasePhotoUrl } = await import(`${R}/modules/mod03-camera/photoUrl.js`);
+  ok('f1: the crop step shows only blob: URLs and data: images (no web address, script or markup)', isPhotoUrl('blob:http://x/1') && isPhotoUrl('data:image/png;base64,AA') && !isPhotoUrl('javascript:alert(1)') && !isPhotoUrl('https://example.com/a.png') && !isPhotoUrl('data:text/html,<b>') && !isPhotoUrl(null));
   const png = 'data:image/png;base64,' + Buffer.from([137, 80, 78, 71, 1, 2, 3]).toString('base64');
   const blob = dataUrlToBlob(png);
   const bytes = new Uint8Array(await blob.arrayBuffer());

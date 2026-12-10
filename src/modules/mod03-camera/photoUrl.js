@@ -22,6 +22,11 @@ export function isBlobUrl(url) {
     return typeof url === 'string' && url.startsWith('blob:');
 }
 
+/** True for a picture the crop step may show: a blob: URL or a data: image (never a web address or markup). */
+export function isPhotoUrl(url) {
+    return typeof url === 'string' && /^(blob:|data:image\/)/.test(url);
+}
+
 /** A Blob with the bytes of a data: URL (base64 or plain), without a fetch (CSP connect-src stays 'self'). */
 export function dataUrlToBlob(dataUrl) {
     const comma = dataUrl.indexOf(',');
