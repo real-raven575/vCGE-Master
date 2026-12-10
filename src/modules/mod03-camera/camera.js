@@ -567,10 +567,12 @@ export class VCGEActiveCamera {
             this.toast('That photo is over 10 MB. Choose a smaller one.');
             return;
         }
-        // The file itself backs the photo (a blob: URL, HQ-0479 f1): it is never read into memory as text
         this.lastSource = 'upload';
         this.shot = { source: 'upload' };
-        this.publishCapture(URL.createObjectURL(file), 'GALLERY_IMPORT');
+        // The photo is held as binary (a blob: URL, HQ-0479 f1), never as text: its bytes go into a Blob of our own
+        file.arrayBuffer().then(bytes => {
+            this.publishCapture(URL.createObjectURL(new Blob([bytes], { type: file.type })), 'GALLERY_IMPORT');
+        }).catch(() => this.toast('That photo could not be opened. Choose another.'));
     }
 
     // The shot is the window of the sensor frame the viewfinder showed (object-fit: cover plus the digital zoom), so
