@@ -15,9 +15,10 @@
 import { globalEventBus, Events } from '../../share/eventBus.js';
 import { isShelved } from '../mod01-shell/edition.js';
 import { visibleSourceRect, cardFrameRect, tween, nextSeen, steadyRun, STEADY_LOOKS, chipFor, quadToView, quadOrientation, outlinePoints, cardReach, quadLongSide } from './viewfinder.js';
-import { tipSeen, rememberTipSeen } from '../mod01-shell/settings.js';
+import { tipSeen, rememberTipSeen, optionalSoundLevel } from '../mod01-shell/settings.js';
 import { findCardQuad, SMALL_SIDE } from './cardFinder.js';
 import { readyClick, playShutterClick } from './shutterClick.js';
+import { playLockChime, playPaperSlide } from './cameraSounds.js';
 import { isPhotoUrl, toPhotoUrl, releasePhotoUrl } from './photoUrl.js';
 import {
     BURST_MS, SCORE_WIDTH, KEEP, WASH_LEVEL, toLuma, sharpness, glareShare, glareIn, cardBox, frameScore, keepBest,
@@ -120,6 +121,7 @@ export class VCGEActiveCamera {
             this.activeStream.getTracks().forEach(track => track.stop());
         }
         if (this.cameraPanel) this.cameraPanel.classList.remove('hidden');
+        readyClick();                                       // the press that opens the camera readies its sounds
         this.layoutFrame();
         this.starting = true;
 
@@ -481,6 +483,7 @@ export class VCGEActiveCamera {
         this.liveQuad = null;
         this.watchQuad = null;
         this.reach = { dpi: 0, fill: 0, close: false };
+        this.wasNear = false;
         if (this.frameTurn) { this.frameTurn = null; this.layoutFrame(); }
         this.showFound(false);
     }
@@ -489,6 +492,9 @@ export class VCGEActiveCamera {
     // the corners amber (.far) and says "Move closer". The hint and the shutter's label say the same in words.
     showFound(on) {
         const near = on && this.reach.close, far = on && !near;
+        // The lock chime (HQ-0479 g11): once as the card locks in, again only after it was lost or too far
+        if (near && !this.wasNear) playLockChime(readyClick(), optionalSoundLevel());
+        this.wasNear = near;
         if (this.viewfinderArea) {
             this.viewfinderArea.classList[near ? 'add' : 'remove']('found');
             this.viewfinderArea.classList[far ? 'add' : 'remove']('far');
@@ -709,6 +715,7 @@ export class VCGEActiveCamera {
             free();
             this.lastSource = 'camera';
             this.closeCamera();                                 // the shot is taken; Retake opens the camera again
+            playPaperSlide(readyClick(), optionalSoundLevel());   // the photo slides onto the crop step (HQ-0479 g11)
             this.publishCapture(this.capturedImageDataUrl, `${scan ? 'SCAN' : 'SMART_BURST'}: ${used > 1 ? `${used} frames blended of ${frames}` : `best of ${frames} frames`}`, { scan });
             if (advice) this.toast(advice.kind === 'light-on' || advice.kind === 'light-off' ? `${advice.text} Tap Retake, then the light button.` : advice.text);
         };

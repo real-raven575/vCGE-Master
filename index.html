@@ -785,6 +785,17 @@
                         <label class="r5-lbl" for="splashToggle"><b>Logo at start</b><small>Shows the vCGE logo for 2 seconds when it opens</small></label>
                         <input id="splashToggle" type="checkbox" role="switch" class="r5-toggle" checked>
                     </div>
+                    <!-- Camera sounds (HQ-0479 g11, raven575 14:30-14:31 UTC 2026-12-10): the chime and the paper slide can be switched off
+                         and turned down; the shutter click can't. Locked until the padlock is tapped (raven575 21:46 UTC 2026-12-10). -->
+                    <div id="soundsGroup" class="r5-lockable" data-locked="1">
+                        <div class="r5-sw-row">
+                            <label class="r5-lbl" for="soundsToggle"><b>Camera sounds</b><small>A soft chime when the card is found, a paper slide when the photo is taken</small></label>
+                            <button type="button" class="r5-padlock" aria-controls="soundsGroup" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
+                            <input id="soundsToggle" type="checkbox" role="switch" class="r5-toggle" checked>
+                        </div>
+                        <div class="r5-range"><span class="r5-a-small" aria-hidden="true">🔈</span><input id="soundVol" type="range" min="0" max="10" step="1" value="5" aria-label="Camera sounds volume" aria-describedby="soundNote"><span class="r5-a-big" aria-hidden="true">🔊</span></div>
+                        <p id="soundNote" class="r5-note r5-note-in">The camera click can't be turned off. Some countries require a shutter sound when a phone takes a photo.</p>
+                    </div>
                     <!-- Plain look: live in the Herd build (starts vCGE fresh in the Plain look); on and fixed in the Plain download -->
                     <div class="r5-sw-row r5-plain-row">
                         <label class="r5-lbl" for="plainToggle"><b>Plain look</b><small id="plainNote">No animal characters or pictures. vCGE restarts to switch</small></label>
