@@ -9,7 +9,9 @@ const { chromium } = require('playwright');
 const ROOT = path.resolve(__dirname, '..');
 const NM = path.join(ROOT, 'node_modules');
 const PORT = String(20000 + Math.floor(Math.random() * 2000));
-const read = (f) => fs.readFileSync(path.join(NM, f), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/currentColor/g, '#111');
+/** Drops every <!-- ... --> comment, repeating until none is left (one pass can join halves into a new one). */
+const stripComments = (s) => { let prev; do { prev = s; s = s.replace(/<!--[\s\S]*?-->/g, ''); } while (s !== prev); return s; };
+const read = (f) => stripComments(fs.readFileSync(path.join(NM, f), 'utf8')).replace(/currentColor/g, '#111');
 const M = (n) => ['@material-design-icons/svg/filled/' + n, '@material-design-icons/svg/outlined/' + n];
 const TB = (n) => ['@tabler/icons/icons/outline/' + n].concat(fs.existsSync(path.join(NM, '@tabler/icons/icons/filled/' + n)) ? ['@tabler/icons/icons/filled/' + n] : []);
 const FA = (...f) => f.map(x => '@fortawesome/fontawesome-free/svgs/' + x);

@@ -16,6 +16,7 @@ import { NAME_PREFIXES, NAME_SUFFIXES, REGIONS, DEFAULT_COUNTRY, SOCIAL_HOSTS, s
 import { wordSwaps, guessesFor } from '../mod04-ocr/guesses.js';
 import { fixTown } from './zipTowns.js';
 import { isCommonFirstName } from './firstNames.js';
+import { findListLines, stripBullet, repairLogoLine, isCompanyWordsLine, repairCompanyWord, titleCaseCaps, splitTownOffStreet, fixZipByTown } from './cardSense.js';
 
 export class ContactFormMapper {
     constructor() {
@@ -71,14 +72,22 @@ export class ContactFormMapper {
             .map(l => {
                 const read = applySecondGuesses(String(l.text || ''), l.alts);
                 // (the words the reader nearly read otherwise, for the review's guess buttons: MOD04 guesses.js)
-                return { text: read.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim(), icon: l.icon || null, unsure: Array.isArray(l.unsure) && l.unsure.length > 0, low: l.lowConfidence === true, swaps: wordSwaps(read, l.alts), size: typeof l.size === 'number' ? l.size : null };
+                return { text: read.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim(), icon: l.icon || null, unsure: Array.isArray(l.unsure) && l.unsure.length > 0, low: l.lowConfidence === true, swaps: wordSwaps(read, l.alts), size: typeof l.size === 'number' ? l.size : null, column: typeof l.column === 'number' ? l.column : undefined };
             })
             .filter(l => l.text.length > 0)
-            .map(({ text, icon, unsure, low, swaps, size }) => {
+            .map(({ text, icon, unsure, low, swaps, size, column }) => {
                 const parsed = splitLabel(text);
-                return { text, icon, unsure, low, swaps, size, ...parsed, label: parsed.label || ICON_LABEL[icon] || null, role: null };
+                return { text, icon, unsure, low, swaps, size, column, ...parsed, label: parsed.label || ICON_LABEL[icon] || null, role: null };
             });
         const free = (line) => line.role === null;
+
+        // A printed list ("SERVICES INCLUDE: • Light Industrial • Office Services ...") is kept in Notes, never taken for
+        // the name or the company (raven575's phone run, 2026-12-07: "Light Industrial" was the name, "Office Services"
+        // the company). Its bullets were read as icons, so its lines lose their icons too (cardSense.js findListLines).
+        findListLines(lines).forEach(i => {
+            const t = stripBullet(lines[i].text);
+            Object.assign(lines[i], { role: 'notes', text: t, body: t, icon: null, label: null, listItem: true });
+        });
 
         // Label words printed on a line of their own ("MAIN", "MOBILE", "EMAIL" over or beside the details: raven575's
         // Play 695 run, 2026-11-24, MAIN phone came out as Fax). The reader often reads the label column apart from the
@@ -113,6 +122,8 @@ export class ContactFormMapper {
             else if (SOCIAL_HOSTS[line.icon] && socialProfileUrl(line.icon, line.body)) line.role = 'website';
             // A handle on its own line ("@studiocraft"), no logo beside it, is still the card's social profile.
             else if (BARE_HANDLE.test(line.text)) line.role = 'website';
+            // The same handle with its @ misread ("©jane__doe", "(@jane__doe", "@ jane__doe": real cards 12-08).
+            else if (/^(?:[©®]|\(@|@\s)/.test(line.text) && BARE_HANDLE.test(repairHandle(line.text))) { line.text = line.body = repairHandle(line.text); line.role = 'website'; }
         }
         // No email, but a "web address" that is the card's web address with a user name stuck on: its @ was read as a letter.
         if (!email) {
@@ -151,6 +162,19 @@ export class ContactFormMapper {
         // Address: City, ST ZIP (comma optional, state as code or full name, OCR slips repaired); street above it
         for (let i = 0; i < lines.length; i++) {
             if (!free(lines[i])) continue;
+            // "MI 49008" on its own, the town left at the end of the street line above ("3321 Stadium Drive Suite D
+            // Springfield"): the town moves down to make "Springfield, MI 49008" (raven575's phone run, 2026-12-07).
+            const bare = lines[i].text.match(/^([A-Za-z][A-Za-z\\|1!0]\.?)[,\s]+([\dOo]{5}(?:-\d{4})?)$/);
+            if (bare && normaliseState(bare[1])) {
+                for (let j = i - 1; j >= Math.max(0, i - 2); j--) {
+                    if (!free(lines[j])) continue;
+                    const split = splitTownOffStreet(lines[j].text);
+                    if (!split) continue;
+                    lines[j].text = lines[j].body = split.street;
+                    lines[i].text = lines[i].body = `${split.city}, ${normaliseState(bare[1])} ${bare[2]}`;
+                    break;
+                }
+            }
             const csz = findAddressLine(lines[i].text);
             if (!csz) continue;
             if (csz.street) { lines[i].role = 'address'; break; }
@@ -183,11 +207,15 @@ export class ContactFormMapper {
             // OCR debris after a name ("Jane Doe;", "Jane Doe a Bc") hid it from the name check, and the company step
             // took the line (Card Inbox, 2026-11-19): the leading words are the name. A company line is kept out by its
             // suffix or title words (below), not by the domain: a personal domain ("janedoe.com") matches the name too.
-            const trimmed = isNameShaped(line.text) ? '' : trimNameDebris(line.text);
+            // Marks the reader picked up at a line's edges ("{ Jane Doe |", "! Jane Doe &": real cards 12-08, every angle
+            // of one card lost its name to them) come off first.
+            const edged = edgeMarks(line.text);
+            const trimmed = isNameShaped(line.text) ? '' : edged !== line.text && isNameShaped(edged) ? edged : trimNameDebris(edged);
             if (!trimmed && !isNameShaped(line.text)) return;
             const core = splitNameAffixes(trimmed || line.text).core;
             const words = core.split(' ');
-            let score = 1 - index * 0.05;
+            // Lower on the card is a weaker clue, but never so weak that a name low on a busy card can't win (12-08: Trevone).
+            let score = 1 - Math.min(index, 8) * 0.05;
             if (local) {
                 const first = words[0].toLowerCase().replace(/[^a-z]/g, ''), last = words[words.length - 1].toLowerCase().replace(/[^a-z]/g, '');
                 if ((last.length > 1 && local.includes(last)) || (first.length > 2 && local.includes(first))) score += 3;
@@ -238,6 +266,11 @@ export class ContactFormMapper {
         let org = null;
         lines.forEach(line => {
             if (!free(line) || /[@]/.test(line.text) || isQuoted(line.text) || OCCASION.test(line.text)) return;
+            // A logo word whose first letters were art ("Press" on a card at expresspros.com) is spelled as the domain has it.
+            if (domain && isWordy(line.text) && !domainMatches(line.text, domain)) {
+                const grown = repairLogoLine(line.text, domain);
+                if (grown !== line.text && domainMatches(grown, domain)) line.text = line.body = grown;
+            }
             // OCR marks in a logo-set name ("Acme\Works'", "Acme*") fail the word check; without them the line is
             // used when it matches the domain, or (no domain to check) when only one or two marks were dropped.
             let clean = '';
@@ -257,6 +290,34 @@ export class ContactFormMapper {
         if (org && (org.score >= 2 || (!domain && org.score > 0))) {
             org.line.role = 'organization';
             if (org.clean) org.line.text = trimToDomain(org.clean, domain);
+            // The words set under the logo ("EMPLOYMENT PROFESSIONALS", "Staffing Partners") are part of the company's
+            // name: the next line, when it is only such words, joins it (its first letter put back if the reader lost it).
+            const at = lines.indexOf(org.line), next = lines[at + 1];
+            if (domain && domainMatches(org.line.text, domain) && next && free(next) && next.column === org.line.column && isCompanyWordsLine(next.text)) {
+                const words = next.text.split(' ').map(repairCompanyWord).join(' ');
+                org.line.text = `${org.line.text} ${/[a-z]/.test(org.line.text) ? titleCaseCaps(words) : words}`;
+                next.role = 'ignore'; next.lone = true;
+            }
+        }
+
+        // No line convincing as the company, but the card has a company web or email domain: the company's own line is
+        // often read right and still dropped, because its name is not the domain and has no Inc or LLC (real cards 12-08:
+        // 7 of 16). The line printed largest of the plain word lines left (or, with no sizes, the first of them) is
+        // offered, marked to check. Cards without a company domain get nothing (Bird photo has no company: raven575).
+        if (domain && !lines.some(l => l.role === 'organization')) {
+            const sizes = lines.map(l => l.size).filter(n => typeof n === 'number').sort((a, b) => a - b);
+            const median = sizes.length ? sizes[Math.floor(sizes.length / 2)] : null;
+            const pick = lines.map((line, index) => ({ line, index })).filter(({ line }) => {
+                const words = line.text.split(' ');
+                return free(line) && isWordy(line.text) && words.length <= 4 && !/[@\d]/.test(line.text) && !titleLike(line.text)
+                    && !isQuoted(line.text) && !NOT_A_COMPANY.test(line.text) && !TAGLINE_START.test(line.text) && !SLOGAN_START.test(line.text) && !OCCASION.test(line.text)
+                    && words.every(w => /^[A-Z&]/.test(w) || /^(?:of|and|the|for|&)$/i.test(w));
+            }).map(c => ({ ...c, score: median && typeof c.line.size === 'number' ? c.line.size / median : 1 - c.index * 0.01 }))
+                .sort((a, b) => b.score - a.score)[0];
+            if (pick && (!median || typeof pick.line.size !== 'number' || pick.line.size >= median)) {
+                pick.line.role = 'organization';
+                pick.line.check = 'Is this the company? It did not match the web or email address.';
+            }
         }
 
         // The card's slogan ("Your Technology Advisor") or a phrase in quotes is kept in Notes, not ignored (raven575,
@@ -276,6 +337,18 @@ export class ContactFormMapper {
 
         // The town as the ZIP code knows it: a town a letter or two off ("Potage" for "Portage", raven575's iPad run
         // 2026-11-20) takes the ZIP's own spelling, and the review box says so (zipTowns.js; the table loads after start).
+        // A ZIP code one digit off, its state and town read right ("Springfield, MI 43008" for 49008: raven575's phone
+        // run, 2026-12-07): the ZIP the town and state agree on, and the review box says so.
+        if (place.line && place.country === DEFAULT_COUNTRY && this.zipTowns && !zipFitsState(place.zip, state)) {
+            const z = fixZipByTown(this.zipTowns, place);
+            if (z.fixed) {
+                const swap = (t) => String(t || '').replace(place.zip, z.zip);
+                place.line.text = swap(place.line.text);
+                if (place.line.body) place.line.body = swap(place.line.body);
+                place.line.zipFixed = `ZIP read as ${place.zip}; ${z.zip} is the ${place.city}, ${state} ZIP code. Please check it.`;
+                place.zip = z.zip;
+            }
+        }
         if (place.line && place.country === DEFAULT_COUNTRY && this.zipTowns) {
             const { town, fixed } = fixTown(this.zipTowns, place);
             if (fixed) {
@@ -291,7 +364,7 @@ export class ContactFormMapper {
         // and lines with words the OCR was unsure of (MOD04 `unsure`). Phone numbers are checked by their own shape.
         if (place.line && place.country === DEFAULT_COUNTRY && !zipFitsState(place.zip, state)) {
             place.line.check = `${place.zip} is not a ${REGION_NAME[state] || state} ZIP code. Please check it.`;
-        }
+        } else if (place.line && place.line.zipFixed && !place.line.check) place.line.check = place.line.zipFixed;
         // A reading the reader was unsure of as a whole (MOD04 `lowConfidence`) has its lines checked, phone numbers too,
         // except a line the reader was sure of whose shape proves it (a whole phone number, an email or web address with a
         // known ending, a City/State/ZIP that fits): raven575's Play 695 run, 2026-11-24, "the things that it got right,
@@ -305,6 +378,16 @@ export class ContactFormMapper {
         // role, and email and web addresses with their OCR slips repaired. Lines with several numbers keep their labels.
         // An email domain one or two OCR slips away from the web address takes the web address's spelling.
         const site = repairCapitalIT((lines.map(l => l.role === 'website' && reviewText(l)).find(w => w && !websiteTypeFor(w))) || '');
+        // No web address on the card, but a company email: its domain is offered as the website, marked to check
+        // (raven575's Android test, 2026-11-16, item 8; real cards 12-08: 12 of 20 web addresses were never found).
+        if (!lines.some(l => l.role === 'website')) {
+            const mail = lines.find(l => l.role === 'email');
+            const host = mail ? (findEmail(reviewText(mail)) || '').split('@')[1] || '' : '';
+            if (companyDomain('', `x@${host}`).name) {
+                lines.push({ text: host.toLowerCase(), body: host.toLowerCase(), label: null, icon: null, role: 'website', fromEmail: true,
+                    check: 'Taken from the email address. Please check it is the website.' });
+            }
+        }
         // A line the reader was unsure of also offers two or three guesses from the letters it nearly read (step 3).
         return lines.map(line => {
             const read = line.role === 'email' ? matchEmailToWebsite(reviewText(line), site, true) : reviewText(line);
@@ -603,10 +686,14 @@ const PO_BOX = /^(?:p\.?\s?o\.?\s?box|post office box)\s*\d+/i;
 // US states and Canadian provinces come from the shared region lists (share/contactOptions.js).
 const US_STATES = Object.fromEntries(REGIONS['United States'].regions.map(([code, name]) => [code, name.toLowerCase()]));
 const STATE_BY_NAME = Object.fromEntries(Object.entries(US_STATES).map(([code, name]) => [name, code]));
-const STATE_NAMES_RE = Object.values(US_STATES).sort((a, b) => b.length - a.length).map(n => n.replace(/\./g, '\\.')).join('|');
+/** Text made safe to sit inside a RegExp: every pattern character (not only dots) is escaped. */
+export function escapeRegExp(text) {
+    return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+const STATE_NAMES_RE = Object.values(US_STATES).sort((a, b) => b.length - a.length).map(escapeRegExp).join('|');
 const CA_PROVINCES = Object.fromEntries(REGIONS['Canada'].regions.map(([code, name]) => [code, name.toLowerCase()]));
 const PROVINCE_BY_NAME = Object.fromEntries(Object.entries(CA_PROVINCES).map(([code, name]) => [name, code]));
-const PROVINCE_NAMES_RE = Object.values(CA_PROVINCES).sort((a, b) => b.length - a.length).join('|');
+const PROVINCE_NAMES_RE = Object.values(CA_PROVINCES).sort((a, b) => b.length - a.length).map(escapeRegExp).join('|');
 // Personal mail providers: their domain says nothing about the company.
 const FREE_MAIL = /^(?:gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|aol|icloud|me|mac|protonmail|proton|gmx|mail|comcast|att|sbcglobal|verizon|charter|cox|zoho|yandex)$/i;
 
@@ -1021,10 +1108,12 @@ function findEmail(text) {
  * On a labelled web line, one word after a bare domain is its path: OCR reads "example.com/Chicago" as "example.com Chicago".
  */
 function findWebsite(text, labelled, joinPath = labelled) {
-    const tokens = repairSlash(repairAddressText(text)).split(' ');
+    const tokens = repairSlash(repairAddressText(repairWebSlips(text))).split(' ');
     for (let i = 0; i < tokens.length; i++) {
         const token = repairWww(tokens[i].replace(/^[^A-Za-z0-9]+/, '').replace(/[\\|,;)\]]+$/, '').replace(/\.$/, ''));
         if (token.includes('@') || token.length < 4) continue;
+        // A web address has letters in its name: "269.353.7113" next to a misread icon is a phone number.
+        if (!/[A-Za-z]/.test(token.replace(/^[a-z]+:\/\//i, '').split(/[/?#]/)[0])) continue;
         if (!WEB_RE.test(token) && !(labelled && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/i.test(token))) continue;
         const next = tokens.slice(i + 1);
         if (joinPath && next.length === 1 && /^[A-Za-z0-9-]{2,}$/.test(next[0]) && !token.includes('/')) return `${token}/${next[0]}`;
@@ -1039,6 +1128,17 @@ function findWebsite(text, labelled, joinPath = labelled) {
 }
 
 const PATH_TAIL = /^[A-Za-z0-9-]+[\\|!]*$/;
+
+/**
+ * Slips in a web address's ending that hid it from the web check (real cards 12-08): "acme.corn", "acme.c0m",
+ * "acme,com", "acme. com", "www acme.com". Only right after a domain-like word, so "Inc, com..." in a sentence stays.
+ */
+export function repairWebSlips(text) {
+    return String(text || '')
+        .replace(/\b(www)\s+(?=[a-z0-9-]+\.[a-z]{2,}\b)/gi, '$1.')
+        .replace(/([a-z0-9-]{2,})(?:\.\s|,|\s\.)(com|net|org|biz|info|co)\b/gi, '$1.$2')
+        .replace(/([a-z0-9-]{2,}\.)(?:corn|c0m|coin|cam)\b/gi, '$1com');
+}
 
 /**
  * "www." the reader cut short or misread ("w.", "ww.", "wow.", "vvw.") in front of a domain is "www." (font bench
@@ -1174,6 +1274,21 @@ function looksLikeStreet(text, nextToCityLine) {
 const affix = (list) => new RegExp(`^(?:${list.map(a => a.replace(/\./g, '')).join('|')})\\.?$`, 'i');
 const PREFIX_RE = affix(NAME_PREFIXES), SUFFIX_RE = affix(NAME_SUFFIXES);
 
+/**
+ * The credentials at the end of comma-split words ([..., ',', 'MA', ',', 'LPC']): each 2-6 letters, capitals (dots
+ * and one small letter allowed: "PhD", "M.Ed"), at least one, after 2-3 name words. null when the line has none.
+ */
+function credentialTail(words) {
+    const out = [];
+    let i = words.length - 1;
+    while (i >= 2 && words[i - 1] === ',' && /^(?=(?:[^a-z]*[a-z]){0,2}[^a-z]*$)[A-Z][A-Za-z.]{1,6}$/.test(words[i]) && /[A-Z].*[A-Z]|^[A-Z][a-z][A-Z]/.test(words[i].replace(/\./g, ''))) {
+        out.unshift(words[i]); i -= 2;
+    }
+    if (!out.length) return null;
+    const rest = words.slice(0, i + 1).filter(w => w !== ',');
+    return rest.length >= 2 && rest.length <= 4 ? out : null;
+}
+
 /** "Dr. Jane Q. Roe, PhD" -> { prefix: 'Dr.', core: 'Jane Q. Roe', suffix: 'PhD' } (prefix/suffix written as listed). */
 function splitNameAffixes(text) {
     let words = text.replace(/,/g, ' , ').split(' ').filter(Boolean);
@@ -1181,7 +1296,10 @@ function splitNameAffixes(text) {
     const canonical = (word, list) => list.find(a => a.replace(/\./g, '').toLowerCase() === word.replace(/\./g, '').toLowerCase()) || word;
     if (words.length > 2 && PREFIX_RE.test(words[0])) prefix = canonical(words.shift(), NAME_PREFIXES);
     while (words.length && words[words.length - 1] === ',') words.pop();
-    if (words.length > 2 && SUFFIX_RE.test(words[words.length - 1])) suffix = canonical(words.pop(), NAME_SUFFIXES);
+    // Credentials after a comma ("Jane Smith, MA, LPC, NCC": real cards 12-08) are the suffix, all of them.
+    const creds = credentialTail(words);
+    if (creds) { suffix = creds.join(', '); words = words.slice(0, words.length - creds.length * 2); }
+    else if (words.length > 2 && SUFFIX_RE.test(words[words.length - 1])) suffix = canonical(words.pop(), NAME_SUFFIXES);
     words = words.filter(w => w !== ',');
     return { prefix, core: words.join(' '), suffix };
 }
@@ -1222,6 +1340,14 @@ function isNameShaped(text) {
     return capitals || named.every(w => /^\p{Lu}[\p{L}.'\-]*$/u.test(w) && /\p{Ll}/u.test(w) || /^\p{Lu}\.?$/u.test(w));
 }
 
+/** Lines that tell you what to do or when ("Open Every Day", "Call Today"): never offered as the company. */
+const NOT_A_COMPANY = /^(?:open|call|visit|walk|book|text|email|follow|find|free|now|by appointment|hours|mon|tue|wed|thu|fri|sat|sun)\b/i;
+
+/** A handle whose @ the reader misread: "©jane__doe" or "(@jane__doe" or "@ jane__doe" gives "@jane__doe". */
+export function repairHandle(text) {
+    return String(text || '').replace(/^(?:[©®]\s?|\(@\s?|@\s+)/, '@');
+}
+
 /** "@studiocraft" alone on a line (no dots: "@acme.com" is an email whose name the reader lost). */
 const BARE_HANDLE = /^@[A-Za-z0-9_]{2,30}$/;
 
@@ -1246,6 +1372,14 @@ function trimNameDebris(text) {
     if (rest.length > 2 || (rest.length && !/^(?:[a-z]{1,2}|[^A-Za-z0-9]+)$/.test(rest[0]))) return '';
     const name = words.slice(0, n).join(' ').replace(/[;:,!*'"]+$/, '');
     return isNameShaped(name) ? name : '';
+}
+
+/**
+ * A line without the marks the reader picked up at its edges: "{ Jane Doe |" gives "Jane Doe", "! Acme &" gives "Acme".
+ * Marks inside the line, and a "(" or "+" that starts a phone number, stay.
+ */
+export function edgeMarks(text) {
+    return String(text || '').replace(/^[\s{}\[\]|!&~^*`\\<>_=#%]+/, '').replace(/[\s{}\[\]|!&~^*`\\<>_=#%;:,]+$/, '').trim();
 }
 
 /** A logo-set company name without the OCR marks in it: "Acme\Works'" gives "Acme Works". */
@@ -1293,5 +1427,20 @@ function domainMatches(text, domain) {
     const line = squash(text), dom = squash(domain);
     if (!line || !dom) return false;
     const first = squash(text.split(' ')[0]);
-    return line === dom || line.startsWith(dom) || dom.startsWith(line) || (first.length >= 4 && dom.startsWith(first));
+    if (line === dom || line.startsWith(dom) || dom.startsWith(line) || (first.length >= 4 && dom.startsWith(first))) return true;
+    return initialsMatch(text, dom);
+}
+
+/**
+ * A domain made of the company's first letters, then the rest spelled out: "Second Wave Recovery" matches swrecovery
+ * and swr; "Blue Ridge Home Care" matches brhomecare (real cards 12-08: the company's own line was thrown away because
+ * its domain did not spell it). Two words at least, and the first letters only: "S Wave" never matches "swave".
+ */
+function initialsMatch(text, dom) {
+    const words = String(text).split(/[\s&+\-\/]+/).map(squashName).filter(Boolean);
+    if (words.length < 2 || dom.length < 2) return false;
+    for (let k = 2; k <= words.length; k++) {
+        if (words.slice(0, k).map(w => w[0]).join('') + words.slice(k).join('') === dom) return true;
+    }
+    return false;
 }

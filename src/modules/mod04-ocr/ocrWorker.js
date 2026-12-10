@@ -10,6 +10,7 @@
 import { globalEventBus, Events } from '../../share/eventBus.js';
 import { loadIconTemplates, grayFromDataUrl, detectLineIcons } from './iconDetector.js';
 import { refineLines, altsForText } from './glyphChoices.js';
+import { columnOrder, sidewaysShare, SIDEWAYS_SHARE } from './readingOrder.js';
 import { findFaintBands, usualLineHeight, trimStripText } from './faintLines.js';
 import { findColourBands, bandStrip } from './colourBands.js';
 import { readHandwriting, shutdownHandwritingReader } from './handwritingReader.js';
@@ -876,11 +877,12 @@ export function lineSize(line, usual) {
  * re-read (secondLookTarget) and `digits` what a digits look would (digitsLookTarget); both dropped before the lines are returned.
  */
 async function linesWithIcons(processedImage, data) {
-    const lines = refineLines(data.lines || []);
+    // Two columns side by side are read one at a time, left first (readingOrder.js; raven575's phone run 2026-12-07).
+    const lines = columnOrder(refineLines(data.lines || []));
     const usual = usualLineHeight(data.lines);
     if (!lines.length) return String(data.text || '').split('\n').map(text => ({ text: text.trim(), icon: null, alts: [], unsure: [] })).filter(l => l.text);
     const withAlts = (found) => found.map((l, i) => {
-        const out = { text: l.text, icon: l.icon, alts: altsForText(l.text, lines[i].words), unsure: unsureWords(l.text, lines[i].words), confidence: meanConfidence(lines[i].words), y: lines[i].bbox ? lines[i].bbox.y0 : undefined, ...lineSize(lines[i], usual) };
+        const out = { text: l.text, icon: l.icon, alts: altsForText(l.text, lines[i].words), unsure: unsureWords(l.text, lines[i].words), confidence: meanConfidence(lines[i].words), y: lines[i].bbox ? lines[i].bbox.y0 : undefined, ...lineSize(lines[i], usual), ...(lines[i].column !== undefined ? { column: lines[i].column } : {}) };
         const look = secondLookTarget(lines[i], out.unsure), digits = digitsLookTarget(lines[i]);
         return { ...out, ...(look ? { look } : {}), ...(digits ? { digits } : {}) };
     }).filter(l => l.text);
@@ -909,7 +911,7 @@ async function linesWithIcons(processedImage, data) {
  * `gate: false` (lab use only) returns a reading that failed the unreadable check instead of rejecting it, with
  * `failedGate: { confidence, readableWords, sharp }`, so the lab can score what that check throws away.
  */
-export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOUT_MS, readTimeoutMs = OCR_READ_TIMEOUT_MS, onStatus = () => {}, gate = true, handwriting = false } = {}) {
+export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOUT_MS, readTimeoutMs = OCR_READ_TIMEOUT_MS, onStatus = () => {}, gate = true, handwriting = false, forceTurns = false } = {}) {
     console.log(`[${MODULE_ID}] Starting OCR extraction pipeline...`);
     const started = generation;
     resetLookWins();
@@ -918,13 +920,13 @@ export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOU
     cancelled.catch(() => {});
     cancelRunning = cancel;
     try {
-        return await Promise.race([scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting), cancelled]);
+        return await Promise.race([scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting, forceTurns), cancelled]);
     } finally {
         if (cancelRunning === cancel) cancelRunning = null;
     }
 }
 
-async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting) {
+async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting, forceTurns) {
     // Preparing the photo counts as start-up: a photo the browser never finishes decoding ends at the same time limit.
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new OcrUnavailableError(`preparing the photo took longer than ${Math.round(initTimeoutMs / 1000)} s`)), initTimeoutMs); });
@@ -975,8 +977,9 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     }
     if (generation !== started) throw new OcrCancelledError();
     if (Math.round(result.data.confidence || 0) < SECOND_BINARIZE_BELOW) result = await secondBinarize(worker, processedImage, result, readTimeoutMs, started);
-    // A card held the other way reads as near nothing: the photo is read turned a quarter each way and the best kept.
-    const turn = await tryTurns(worker, processedImage, result, readTimeoutMs, started);
+    // A card held the other way reads as near nothing, or as words standing on end: the photo is read turned and the
+    // best kept. `forceTurns` (the app's second try when the fields made no sense) reads it turned whatever the first read.
+    const turn = await tryTurns(worker, processedImage, result, readTimeoutMs, started, forceTurns);
     if (generation !== started) throw new OcrCancelledError();
     processedImage = turn.image;
     result = turn.result;
@@ -1024,8 +1027,10 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
         .map(l => ({ text: String(l.text).trim(), confidence: Math.round(l.confidence || 0), bbox: unturnBox({ x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1 }, turn.quarter, turn.width, turn.height) }));
     // A signal only: the text itself is contact data and goes back to the caller, never onto the bus.
     globalEventBus.publish(Events.OCR_TEXT_EXTRACTED, { sourceModule: MODULE_ID, confidence, icons: lines.filter(l => l.icon).length, timestamp: Date.now() });
-    if (failedGate) return { text, confidence, lines, boxes, failedGate };
-    return lowConfidence ? { text, confidence, lines, boxes, lowConfidence } : { text, confidence, lines, boxes };
+    // `quarter`: the quarter turns clockwise (0 to 3) the photo was read at, so the app can show the card upright too.
+    const quarter = turn.quarter || 0;
+    if (failedGate) return { text, confidence, lines, boxes, quarter, failedGate };
+    return lowConfidence ? { text, confidence, lines, boxes, quarter, lowConfidence } : { text, confidence, lines, boxes, quarter };
 }
 
 /**
@@ -1126,13 +1131,29 @@ export function readableWordCount(data) {
  * once). A card held the other way (portrait in a landscape frame, or the reverse) reads
  * as near nothing (raven575's Play 695 test, 2026-11-24: "It needs to work out which way the card is turned").
  */
-export function shouldTryTurns(confidence, readableWords) {
-    return confidence < OCR_MIN_CONFIDENCE || readableWords < OCR_MIN_READABLE_WORDS;
+export function shouldTryTurns(confidence, readableWords, sideways = 0) {
+    return confidence < OCR_MIN_CONFIDENCE || readableWords < OCR_MIN_READABLE_WORDS || sideways >= SIDEWAYS_SHARE;
 }
 
-/** Whether a turned reading beats the upright one: at least 2 more readable words, and no less sure overall. */
+/**
+ * The quarter turns to try: both quarter turns, and upside down too when the upright reading was weak (a card shot the
+ * wrong way up reads as nonsense, not as words on end). `force` tries both quarter turns even after a sure reading.
+ */
+export function turnsToTry(confidence, readableWords, sideways = 0, force = false) {
+    const weak = confidence < OCR_MIN_CONFIDENCE || readableWords < OCR_MIN_READABLE_WORDS;
+    if (!weak && !force && sideways < SIDEWAYS_SHARE) return [];
+    return weak ? [1, 3, 2] : [1, 3];
+}
+
+/**
+ * Whether a turned reading beats the upright one: at least 2 more readable words, and no less sure overall; or, when
+ * the upright reading's words stood on end and the turned one's lie flat, as many readable words and no less sure
+ * (raven575's phone run 2026-12-07: a sideways card the reader half read was kept sideways).
+ */
 export function turnedWins(first, turned) {
-    return turned.readableWords >= first.readableWords + 2 && turned.confidence >= first.confidence;
+    if (turned.readableWords >= first.readableWords + 2 && turned.confidence >= first.confidence) return true;
+    return (first.sideways || 0) >= SIDEWAYS_SHARE && (turned.sideways || 0) < SIDEWAYS_SHARE
+        && turned.readableWords >= first.readableWords && turned.confidence >= first.confidence - 5;
 }
 
 /**
@@ -1140,6 +1161,7 @@ export function turnedWins(first, turned) {
  * (`width` x `height`, the upright size), so the logo finder blanks the right spots (logoGuess.js).
  */
 export function unturnBox(box, quarter, width, height) {
+    if (quarter === 2) return { x0: width - box.x1, y0: height - box.y1, x1: width - box.x0, y1: height - box.y0 };
     if (quarter === 1) return { x0: box.y0, y0: height - box.x1, x1: box.y1, y1: height - box.x0 };
     if (quarter === 3) return { x0: width - box.y1, y0: box.x0, x1: width - box.y0, y1: box.x1 };
     return { ...box };
@@ -1152,9 +1174,10 @@ function turnImage(imageSrc, quarter) {
         img.onload = () => {
             try {
                 const w = img.width, h = img.height, canvas = document.createElement('canvas');
-                canvas.width = h; canvas.height = w;
+                const odd = quarter % 2 === 1;   // a half turn keeps the picture's shape
+                canvas.width = odd ? h : w; canvas.height = odd ? w : h;
                 const ctx = canvas.getContext('2d');
-                ctx.translate(h / 2, w / 2);
+                ctx.translate(canvas.width / 2, canvas.height / 2);
                 ctx.rotate(quarter * Math.PI / 2);
                 ctx.drawImage(img, -w / 2, -h / 2);
                 resolve({ image: canvas.toDataURL('image/png'), width: w, height: h });
@@ -1170,15 +1193,14 @@ function turnImage(imageSrc, quarter) {
  * (turnedWins) is returned with the picture it came from. Best effort: a failure keeps the upright reading; only a
  * wipe (OcrCancelledError) ends the scan. `quarter` is 0 when the upright reading stays.
  */
-async function tryTurns(worker, processedImage, first, timeoutMs, started) {
-    let best = { result: first, image: processedImage, quarter: 0, confidence: Math.round(first.data.confidence || 0), readableWords: readableWordCount(first.data) };
-    if (!shouldTryTurns(best.confidence, best.readableWords)) return best;
-    for (const quarter of [1, 3]) {
+async function tryTurns(worker, processedImage, first, timeoutMs, started, force = false) {
+    let best = { result: first, image: processedImage, quarter: 0, confidence: Math.round(first.data.confidence || 0), readableWords: readableWordCount(first.data), sideways: sidewaysShare(first.data) };
+    for (const quarter of turnsToTry(best.confidence, best.readableWords, best.sideways, force)) {
         try {
             const turned = await turnImage(processedImage, quarter);
             const result = await readWithin(worker, turned.image, timeoutMs);
             if (generation !== started) throw new OcrCancelledError();
-            const next = { result, image: turned.image, quarter, width: turned.width, height: turned.height, confidence: Math.round(result.data.confidence || 0), readableWords: readableWordCount(result.data) };
+            const next = { result, image: turned.image, quarter, width: turned.width, height: turned.height, confidence: Math.round(result.data.confidence || 0), readableWords: readableWordCount(result.data), sideways: sidewaysShare(result.data) };
             console.log(`[${MODULE_ID}] Turned ${quarter * 90}°: confidence ${next.confidence}, ${next.readableWords} readable words (best so far ${best.confidence}, ${best.readableWords})`);
             if (turnedWins(best, next)) best = next;
         } catch (error) {

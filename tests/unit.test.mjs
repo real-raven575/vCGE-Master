@@ -584,7 +584,9 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
 // OCR for the Monday testers (raven575's ask, 2026-11-21): faint lines and mapping slips from the lab's card bench. Fictional people.
 {
   const fl = await import(`${R}/modules/mod04-ocr/faintLines.js`);
-  const { ContactFormMapper, repairCapitalIT, repairWww } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const { ContactFormMapper, repairCapitalIT, repairWww, escapeRegExp } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  ok('escapeRegExp: every pattern character is taken literally, not only dots', ['a.b', 'St. (Main) [x]', 'a+b*c?^$|{2}\\'].every(t => new RegExp(`^${escapeRegExp(t)}$`).test(t))
+    && !new RegExp(`^${escapeRegExp('a.c')}$`).test('abc') && !new RegExp(escapeRegExp('(a|b)')).test('a'));
   // A 400 x 200 card at paper 230: a dark line read at y 40-60, a pale line (200) at y 100-120 nobody read, a dark
   // blade of grass from top to bottom at x 5-8, and a dark band (a coloured stripe) at y 160-200.
   const W = 400, H = 200, gray = new Uint8Array(W * H).fill(230);
@@ -729,7 +731,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     // A reading the reader was unsure of as a whole (MOD04 lowConfidence): lines are flagged, except a whole phone
     // number, an email or web address, or a fitting City/State/ZIP that the reader was sure of (raven575, Play 695 run)
     const low = fm.classifyLines([{ text: 'Jo Smith', lowConfidence: true }, { text: 'T 616.555.0140', lowConfidence: true }, { text: 'jo@acme.com', lowConfidence: true }, { text: '12 Main Street', lowConfidence: true }, { text: 'Portage, MI 42024', lowConfidence: true }]);
-    ok('a low-confidence reading flags name and street; a whole phone number and an email stay unflagged', low.length === 5 && ['name', 'street'].every(r => low.find(l => l.role === r).check === LOW_CONFIDENCE_NOTE) && ['phoneWork', 'email'].every(r => !low.find(l => l.role === r).check), JSON.stringify(low));
+    ok('a low-confidence reading flags name and street; a whole phone number and an email stay unflagged (the website offered from the email is the 6th line)', low.length === 6 && low[5].role === 'website' && ['name', 'street'].every(r => low.find(l => l.role === r).check === LOW_CONFIDENCE_NOTE) && ['phoneWork', 'email'].every(r => !low.find(l => l.role === r).check), JSON.stringify(low));
     ok('a wrong ZIP code keeps its own, more exact note', low.find(l => l.role === 'cityStateZip').check === '42024 is not a Michigan ZIP code. Please check it.', JSON.stringify(low));
     ok('lines of a sure reading get no low-confidence note', fm.classifyLines([{ text: 'Jo Smith' }, { text: 'T 616.555.0140' }]).every(l => !('check' in l)));
   }
@@ -928,6 +930,13 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('tween: under reduce motion the end value applies at once', instant.length === 1 && instant[0] === 3 && timers.length === 0);
   // 0.8 Capture (R2): the corners turn green only after two looks in a row find a card, and back after two misses
   const { nextSeen, chipFor, FOUND_RUN } = await import(`${R}/modules/mod03-camera/viewfinder.js`);
+  {
+    const { cardReach, quadLongSide, DPI_TARGET, CLOSE_FILL } = await import(`${R}/modules/mod03-camera/viewfinder.js`);
+    const q = (a) => [{ x: 0, y: 0 }, { x: a, y: 0 }, { x: a, y: a / 1.75 }, { x: 0, y: a / 1.75 }];
+    ok('reach p2/p3: a card 120 px long on a 240 px look of a 1080 px window is about 154 dpi, too far', quadLongSide(q(120)) === 120 && cardReach(q(120), 240, 1080, 0.5).dpi === 154 && !cardReach(q(120), 240, 1080, 0.5).close);
+    ok('reach p2/p3: 300 dpi, or filling 80% of the corners on a weak camera, counts as close', DPI_TARGET === 300 && CLOSE_FILL === 0.8 && cardReach(q(234), 240, 1080, 0.7).close && cardReach(q(200), 240, 640, 0.85).close && !cardReach(q(200), 240, 640, 0.6).close);
+    ok('reach p2/p3: once close, a small wobble back does not flip it (10% to leave)', cardReach(q(220), 240, 1080, 0.6, true).close && !cardReach(q(220), 240, 1080, 0.6, false).close && !cardReach(q(200), 240, 1080, 0.6, true).close);
+  }
   const run = (hits) => hits.reduce((st, h) => nextSeen(st, h), { found: false, run: 0 }).found;
   ok('card watch: one look that finds a card is not enough; two in a row turn the corners green', FOUND_RUN === 2 && !run([true]) && run([true, true]) && !run([true, false, true]));
   ok('card watch: once found, one miss keeps it green and two misses turn it back (no flicker)', run([true, true, false]) && !run([true, true, false, false]) && run([true, true, false, true, false]));
@@ -956,6 +965,14 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('smart burst: flat grey has no sharpness, stripes are sharp', sb.sharpness(img(20, 20, () => 128), 20, 20) === 0 && sb.sharpness(img(20, 20, x => (x % 2 ? 0 : 255)), 20, 20) > 1000);
   const crisp = img(40, 20, x => (x % 8 < 4 ? 0 : 255)), soft = img(40, 20, x => 128 + 127 * Math.sin((x / 8) * 2 * Math.PI));
   ok('smart burst: a blurred frame scores well under a crisp one', sb.sharpness(crisp, 40, 20) > sb.sharpness(soft, 40, 20) * 5);
+  // HQ-0479 s1: only the card is scored. A crisp desk edge outside the card can't beat a soft card, and shine off the card doesn't count.
+  const scene = img(60, 40, (x, y) => (x < 10 ? (x % 2 ? 0 : 255) : (x >= 20 && x < 50 && y >= 10 && y < 30 ? 128 + 40 * Math.sin(x / 3) : 90)));
+  const box = sb.cardBox([{ x: 10, y: 5 }, { x: 25, y: 5 }, { x: 25, y: 15 }, { x: 10, y: 15 }], 30, 20, 60, 40);
+  ok('smart burst s1: the card box scales the look\'s corners to the score copy and pulls them in', JSON.stringify(box) === JSON.stringify({ x0: 22, y0: 11, x1: 48, y1: 29 }), JSON.stringify(box));
+  ok('smart burst s1: a sharp desk edge raises the whole-frame score but not the card-only score', sb.sharpness(scene, 60, 40) > 1000 && sb.sharpness(scene, 60, 40, box) < 300, `${sb.sharpness(scene, 60, 40)} ${sb.sharpness(scene, 60, 40, box)}`);
+  ok('smart burst s1: no card, or a card too small to score, falls back to the whole frame', sb.cardBox(null, 30, 20, 60, 40) === null && sb.cardBox([{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 1 }, { x: 0, y: 1 }], 30, 20, 60, 40) === null && sb.sharpness(scene, 60, 40, null) === sb.sharpness(scene, 60, 40));
+  const shineOff = img(10, 10, (x, y) => (y < 2 ? 255 : 120));
+  ok('smart burst s1: shine off the card does not count against it', sb.glareShare(shineOff) === 0.2 && sb.glareIn(shineOff, 10, { x0: 0, y0: 4, x1: 10, y1: 10 }) === 0 && sb.glareIn(shineOff, 10, null) === 0.2);
   ok('smart burst: glare counts blown-out pixels only', sb.glareShare(img(10, 10, (x, y) => (y < 2 ? 255 : 200))) === 0.2 && sb.glareShare(img(10, 10, () => 249)) === 0);
   ok('smart burst: shine pulls a frame\'s score down', sb.frameScore(100, 0) === 100 && sb.frameScore(100, 0.1) <= 50 && sb.frameScore(100, 0.02) < sb.frameScore(100, 0.01));
   let kept = []; const dropped = [];
@@ -1014,6 +1031,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   cam2.activeStream = null; cam2.captureFrame();
   cam2.starting = true; cam2.captureFrame();
   ok('shutter with the camera off starts the camera (once, not again while it starts) and takes no photo', started === 1 && cam2.capturedImageDataUrl === null, String(started));
+  cam2.reach = { dpi: 160, fill: 0.5, close: false };
+  cam2.showFound(true);
+  ok('card found but far (HQ-0479 p2/p3): the hint and the label say Move closer, the shutter stays red', cam2.hint.textContent === 'Move closer: fill the corners with the card' && cam2.shutterLabel.textContent === 'Move closer', `${cam2.hint.textContent} | ${cam2.shutterLabel.textContent}`);
+  cam2.reach = { dpi: 310, fill: 0.7, close: true };
   cam2.showFound(true);
   ok('card found: the hint and the shutter label say so in words', cam2.hint.textContent === 'Hold still, then tap the shutter' && cam2.shutterLabel.textContent === 'Card found');
   cam2.stopWatch();
@@ -1393,6 +1414,13 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
       same(ocr.unturnBox(cw, 1, W, H), up) && same(ocr.unturnBox(ccw, 3, W, H), up) && same(ocr.unturnBox(up, 0, W, H), up),
       JSON.stringify([ocr.unturnBox(cw, 1, W, H), ocr.unturnBox(ccw, 3, W, H)]));
   }
+  ok('12-07: a box read upside down is put back on the upright photo', JSON.stringify(ocr.unturnBox({ x0: 240, y0: 70, x1: 290, y1: 80 }, 2, 300, 100)) === JSON.stringify({ x0: 10, y0: 20, x1: 60, y1: 30 }));
+  ok('12-07: which turns are tried: none for a sure flat read; both quarters for words on end or a forced try; upside down too for a weak read',
+    ocr.turnsToTry(88, 12, 0).length === 0 && JSON.stringify(ocr.turnsToTry(88, 12, 0.8)) === '[1,3]' && JSON.stringify(ocr.turnsToTry(88, 12, 0, true)) === '[1,3]'
+    && JSON.stringify(ocr.turnsToTry(30, 1, 0)) === '[1,3,2]' && ocr.shouldTryTurns(88, 12, 0.7) && !ocr.shouldTryTurns(88, 12, 0.2));
+  ok('12-07: a flat turned reading beats a reading of words on end with as many words; a turn on end does not beat a flat one',
+    ocr.turnedWins({ confidence: 80, readableWords: 10, sideways: 0.9 }, { confidence: 78, readableWords: 10, sideways: 0 })
+    && !ocr.turnedWins({ confidence: 80, readableWords: 10, sideways: 0 }, { confidence: 80, readableWords: 10, sideways: 0.9 }));
   let evt = null; share.globalEventBus.subscribe(share.Events.OCR_TEXT_EXTRACTED, e => evt = e);
   const failure = (p) => p.then(() => null, e => e);
 
@@ -1541,7 +1569,26 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     reads = 0; seenParams = [];
     result = () => (++reads === 3 ? { text: 'Jane Doe\nSales Manager\n616.555.0140\njane@example.com', confidence: 86, words: words(14, 90) } : { text: '~ |', confidence: 20, words: words(1, 30) });
     const turned = await ocr.executeOCRScan('data:image/png;base64,x');
-    ok('695: a sideways card is read turned a quarter and the turned reading kept', reads === 4 && turned.confidence === 86 && turned.lines.length === 4 && !('lowConfidence' in turned), JSON.stringify({ reads, c: turned.confidence }));
+    // (a weak upright reading is also tried upside down since 2026-12-07: 2 upright reads + 3 turns)
+    ok('695: a sideways card is read turned a quarter and the turned reading kept', reads === 5 && turned.confidence === 86 && turned.lines.length === 4 && turned.quarter === 1 && !('lowConfidence' in turned), JSON.stringify({ reads, c: turned.confidence, q: turned.quarter }));
+    // raven575's phone run (2026-12-07): a clear card shot sideways read "well enough" and was never turned. Words standing
+    // on end (taller than wide) now try the quarter turns even after a sure reading, and a flat reading wins.
+    {
+      const tall = (n) => Array.from({ length: n }, (_, i) => ({ text: `word${i}`, confidence: 80, bbox: { x0: 0, y0: 0, x1: 10, y1: 60 } }));
+      const flat = (n) => Array.from({ length: n }, (_, i) => ({ text: `word${i}`, confidence: 88, bbox: { x0: 0, y0: 0, x1: 60, y1: 10 } }));
+      reads = 0;
+      result = () => (++reads === 1 ? { text: 'Nexpoint\n616 555 0142', confidence: 80, words: tall(10) } : reads === 2 ? { text: 'Nexpoint Staffing\n616.555.0142\nhello@nexpointstaff.com', confidence: 88, words: flat(10) } : { text: '~', confidence: 30, words: words(1, 30) });
+      const upright = await ocr.executeOCRScan('data:image/png;base64,x');
+      ok('12-07: a sure reading whose words stand on end is read turned both quarter ways and the flat reading kept',
+        reads === 3 && upright.quarter === 1 && upright.confidence === 88, JSON.stringify({ reads, q: upright.quarter, c: upright.confidence }));
+      reads = 0;
+      result = () => { ++reads; return { text: 'Jane Doe\njane@example.com', confidence: 88, words: flat(8) }; };
+      const sure = await ocr.executeOCRScan('data:image/png;base64,x');
+      ok('12-07: a sure, flat reading is read once and says it was read upright', reads === 1 && sure.quarter === 0, JSON.stringify({ reads, q: sure.quarter }));
+      reads = 0;
+      const forced = await ocr.executeOCRScan('data:image/png;base64,x', { forceTurns: true });
+      ok('12-07: the app\'s second try (forceTurns) reads a sure card turned both quarter ways and keeps upright when no turn is better', reads === 3 && forced.quarter === 0, JSON.stringify({ reads, q: forced.quarter }));
+    }
     reads = 0;
     result = () => { if (++reads === 2) throw new Error('boom'); return { text: 'Jane Doe\nSales Manager', confidence: 70, words: words(12, 80) }; };
     const failedSecond = await ocr.executeOCRScan('data:image/png;base64,x');
@@ -1658,7 +1705,9 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     const classified = fm.classifyLines([{ text: 'Dana Quill' }, { text: 'dquill@peaklogicit.com' }]);
     ok('what is missing: nothing when the name and a phone or email are there; name and reach otherwise',
         rq.missingParts(classified).length === 0 && rq.missingParts(fm.classifyLines([{ text: 'dquill@peaklogicit.com' }])).join() === 'name'
-        && rq.missingParts(fm.classifyLines([{ text: 'Dana Quill' }, { text: 'Fax (616) 555-0141' }])).join() === 'reach' && rq.missingParts([]).join() === 'name,reach',
+        && rq.missingParts(fm.classifyLines([{ text: 'Dana Quill' }, { text: 'Fax (616) 555-0141' }])).join() === 'reach' && rq.missingParts([]).join() === 'name,reach'
+        // a company's own card (no person on it, 2026-12-07) is not sent back for a name
+        && rq.missingParts([{ text: 'Nexpoint Staffing Partners', role: 'organization' }, { text: '616.555.0142', role: 'phone' }]).length === 0,
         JSON.stringify(classified));
     ok('what is missing: said in words', rq.describeMissing(['name']) === 'the name' && rq.describeMissing(['name', 'reach']) === 'the name or a phone number or email');
     const first = [{ text: 'Rhtkp Qwxzt', confidence: 21 }, { text: 'dquill@peaklogicit.com', confidence: 80 }, { text: '(616) 555-0140', confidence: 85 }];
@@ -2069,6 +2118,20 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('gate: Firefox on Windows 8.1 warns about the system only', gate.warnReasons(env({ navigator: { userAgent: 'Mozilla/5.0 (Windows NT 6.3; Win64; x64; rv:115.0) Gecko/20100101 Firefox/115.0', mediaDevices: { getUserMedia() {} } } })).join() === 'oldos');
   ok('gate: no camera or no 3D flip only warns', gate.warnReasons(env({ navigator: { userAgent: 'x' }, CSS: { supports: () => false } })).join() === 'nocamera,no3d');
   ok('gate: every warning has its text', ['oldos', 'oldengine', 'nocamera', 'no3d'].every(k => typeof gate.WARNINGS[k] === 'string'));
+  // Blocking stops this page first and opens the "cannot run" page only on the next turn, so WebKit's stop does not
+  // also cancel that page's own files (CI 2026-11-23); it opens at once where there is no timer, and only once
+  {
+    const log = [], timers = [];
+    const win = { stop: () => log.push('stop'), setTimeout: (fn, ms) => { log.push('timer ' + ms); timers.push(fn); }, location: { replace: (u) => log.push('open ' + u) } };
+    gate.showUnsupported(win, ['netlock', 'wasm']);
+    const before = log.join(' | ');
+    timers.forEach(fn => fn());
+    gate.showUnsupported(win, ['csp']);
+    ok('gate: blocking stops the page, then opens the "cannot run" page on the next turn, once',
+      before === 'stop | timer 0' && log.join(' | ') === `stop | timer 0 | open ${gate.UNSUPPORTED_PAGE}#netlock,wasm` && win.__vcgeGateBlocked === true, log.join(' | '));
+    const bare = []; gate.showUnsupported({ location: { replace: (u) => bare.push(u) } }, ['modules']);
+    ok('gate: with no timer the "cannot run" page opens at once', bare.join() === `${gate.UNSUPPORTED_PAGE}#modules`, bare.join());
+  }
   // The gate starts the app itself, after the page has been read, and never once it has blocked
   const fakeDoc = (state, meta) => {
     const added = [], waiting = [];
@@ -2128,7 +2191,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     && deck.pickCard(names, centres, 300, 1400) === 'b' && deck.pickCard(names, centres, 2050, 2100) === 'c' && deck.pickCard(names, centres, 40.5, 0) === 'b');
   ok('deck: a scroll that ends on a card\'s centre (a card scrolled into view) keeps that card', deck.pickCard(names, centres, 2100, 700) === 'd' && deck.pickCard(names, centres, 1, 1400) === 'a');
   // Layers: the tour sits over the sheets but under the padlock, the lock screen and every pop-up
-  const z = (file, sel) => Number(new RegExp(sel.replace(/[.]/g, '\\.') + '\\s*\\{[^}]*z-index:\\s*(\\d+)').exec(fs.readFileSync(`${R}/modules/${file}`, 'utf8'))[1]);
+  const z = (file, sel) => Number(new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{[^}]*z-index:\\s*(\\d+)').exec(fs.readFileSync(`${R}/modules/${file}`, 'utf8'))[1]);
   const tourZ = z('mod01-shell/welcome.css', '.vcge-welcome'), sheetZ = z('mod01-shell/deck.css', '.vcge-sheet'), padlockZ = z('mod02-vault/vault.css', '.vault-handoff'), wipeZ = z('mod02-vault/vault.css', '.wipe-dialog');
   const indexHtml = fs.readFileSync(`${R}/../index.html`, 'utf8');
   const vaultCss = fs.readFileSync(`${R}/modules/mod02-vault/vault.css`, 'utf8');
@@ -2978,7 +3041,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const readme = fsR.readFileSync(`${R}/../README.md`, 'utf8');
   const overclaims = ['zero-trust', 'high-security', 'audited egress', 'TTL zero-fill', 'local contact management'];
   ok('README makes no claims beyond what the app does (no outside audit)', !overclaims.some(w => readme.toLowerCase().includes(w.toLowerCase())), overclaims.filter(w => readme.toLowerCase().includes(w.toLowerCase())).join());
-  ok('README keeps the tagline and credits Claude and Gemini', readme.includes('Operation: Never Lose Contact') && readme.includes('Team vCGE (Claude)') && readme.includes('Gemini'));
+  ok('README keeps the tagline and credits Claude and Gemini', readme.includes('Scan a card once. Keep the person for good.') && readme.includes('Team vCGE (Claude)') && readme.includes('Gemini'));
   const forms = ['bug-report.yml', 'feedback.yml'].map(f => fsR.readFileSync(`${R}/../.github/ISSUE_TEMPLATE/${f}`, 'utf8'));
   ok('README links feedback to GitHub Issues, and every issue form warns against real card photos or contact data', /\]\(https:\/\/github\.com\/real-raven575\/vCGE-Master\/issues\/new\/choose\)/.test(readme) && forms.every(f => /never (attach|include) a real business card photo/.test(f)));
 }
@@ -3158,7 +3221,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('mapping: a phone number with a comma slip is found and repaired', comma[0].role === 'phoneMobile' && fm.buildFields(comma).fields.phones.map(p => p.type + p.value.replace(/\D/g, '')).join() === 'mobile16165550187,work13125550100' && comma[0].text === '616.555.0187', JSON.stringify(fm.buildFields(comma).fields.phones));
   const marks = fm.classifyLines('Dana Whitlock\nBrightpath\\Tw\'\ndana@brightpath.com');
   ok('mapping: a company with OCR marks that matches the domain is the company, trimmed to the domain', marks[1].role === 'organization' && marks[1].text === 'Brightpath', JSON.stringify(marks[1]));
-  ok('mapping: logo debris without a domain match stays out', fm.classifyLines('Dana Whitlock\nya\\O/|*!\ndana@brightpath.com').map(l => l.role).join() === 'name,email');
+  ok('mapping: logo debris without a domain match stays out', fm.classifyLines('Dana Whitlock\nya\\O/|*!\ndana@brightpath.com').map(l => l.role).join() === 'name,email,website');
   const handle = fm.classifyLines('Dana Whitlock\n@brightpathtech\ndana@brightpath.com');
   ok('mapping: a bare @handle line is the social profile (website)', handle[1].role === 'website' && fm.buildFields(handle).fields.websites.some(w => w.value === '@brightpathtech'), JSON.stringify(fm.buildFields(handle).fields.websites));
   // raven575's phone run (2026-11-20), made-up card in the same shape: "Owner" read as "Ower" with a stray T in front
@@ -3475,7 +3538,8 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const card = 'Lucía Fernández\nDirectora Comercial\nGrupo Ejemplo\nTel. 55 1234 5678\nCel: 55 8765 4321\nCorreo: lucia@ejemplo.com.mx\nSitio web: www.ejemplo.com.mx';
   const roles = fm.classifyLines(card).map(l => l.role).join();
   ok('reading es: Tel., Cel:, Correo: and Sitio web: set the line kinds; an accented name and a Spanish job title are found',
-    roles === 'name,jobTitle,ignore,phoneWork,phoneMobile,email,website', roles);
+    // "Grupo Ejemplo" was left on Ignore before 12-09; it is the company, now offered marked to check
+    roles === 'name,jobTitle,organization,phoneWork,phoneMobile,email,website', roles);
   const f = fm.buildFields(fm.classifyLines(card)).fields;
   ok('reading es: the name keeps its accents and the email and web address fill in', f.firstName === 'Lucía' && f.lastName === 'Fernández' && f.jobTitle === 'Directora Comercial' && f.emails[0].value === 'lucia@ejemplo.com.mx', JSON.stringify(f));
   const atFix = (t) => fm.buildFields(fm.classifyLines(`Ana Ruiz\n${t}`)).fields.emails.map(e => e.value).join();
@@ -3621,6 +3685,146 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('handwriting turns: the score counts letters and digits, weighted by sureness', Math.abs(ocr.handwritingScore(strong) - (11 * 0.92 + 7 * 0.95)) < 1e-9 && ocr.handwritingScore(null) === 0);
   ok('handwriting turns: tried for nothing read, one line or an unsure reading, not for a strong one',
     ocr.shouldTryHandwritingTurns(null) && ocr.shouldTryHandwritingTurns({ lines: [strong.lines[0]], boxes: [] }) && ocr.shouldTryHandwritingTurns(unsure) && !ocr.shouldTryHandwritingTurns(strong));
+}
+
+// raven575's phone run (2026-12-07): a clear two-column staffing card (contact lines left, a bulleted services list right)
+// read almost word for word but filled the wrong fields. A made-up card in the same layout, with the same reading slips
+// (logo's first letters lost, a company word's first letter lost, phone beside a misread web icon, town left on the
+// street line, ZIP 9 read as 3). No real names, numbers or addresses.
+{
+  const order = await import(`${R}/modules/mod04-ocr/readingOrder.js`);
+  const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  const ln = (text, x0, y0, x1) => ({ text, bbox: box(x0, y0, x1, y0 + 20) });
+  // Tesseract hands the lines back row by row across both columns
+  const rows = [ln('Point', 20, 20, 300), ln('SERVICES INCLUDE:', 420, 20, 700), ln('TAFFING PARTNERS', 20, 60, 330), ln('Light Industrial', 440, 60, 640),
+    ln('616.555.0142', 60, 100, 260), ln('Temporary or Contract', 440, 100, 700), ln('grandrapidsmi@nexpointstaff.com', 60, 140, 380), ln('Evaluation Hire', 440, 140, 620),
+    ln('4410 Maple Court Suite B Grand Rapids', 60, 180, 390), ln('Direct Hire', 440, 180, 580), ln('MI 43503', 60, 220, 160), ln('Office Services', 440, 220, 620)];
+  const ordered = order.columnOrder(rows);
+  ok('12-07 reading order: two columns side by side are read one at a time, left first, each line marked with its column',
+    ordered.map(l => l.text).join('|') === 'Point|TAFFING PARTNERS|616.555.0142|grandrapidsmi@nexpointstaff.com|4410 Maple Court Suite B Grand Rapids|MI 43503|SERVICES INCLUDE:|Light Industrial|Temporary or Contract|Evaluation Hire|Direct Hire|Office Services'
+    && ordered.slice(0, 6).every(l => l.column === 0) && ordered.slice(6).every(l => l.column === 1), ordered.map(l => `${l.column}:${l.text}`).join(' | '));
+  const single = [ln('Jane Doe', 20, 20, 300), ln('Sales Manager', 20, 60, 280), ln('616.555.0140', 20, 100, 260), ln('jane@example.com', 20, 140, 330)];
+  ok('12-07 reading order: a card with one column keeps its order and no column marks', order.columnOrder(single).map(l => l.text).join('|') === single.map(l => l.text).join('|') && order.columnOrder(single).every(l => l.column === undefined));
+  const footer = [...rows.slice(0, 8), ln('4410 Maple Court, Grand Rapids, MI 49503 - open weekdays', 20, 400, 700)];
+  ok('12-07 reading order: a line across both columns stays below them', order.columnOrder(footer).pop().text.startsWith('4410 Maple Court, Grand'));
+  const wd = (w, h) => ({ text: 'word', bbox: box(0, 0, w, h) });
+  ok('12-07 direction: words taller than wide mean the text runs sideways; short marks do not count',
+    order.isSideways({ words: [wd(10, 50), wd(12, 60), wd(50, 10)] }) && !order.isSideways({ words: [wd(50, 10), wd(60, 12), { text: 'I', bbox: box(0, 0, 4, 20) }] }) && order.sidewaysShare({}) === 0);
+
+  const sense = await import(`${R}/modules/mod05-form/cardSense.js`);
+  const zt = await import(`${R}/modules/mod05-form/zipTowns.js`);
+  const { ContactFormMapper } = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const fm = new ContactFormMapper();
+  fm.setZipTowns(zt.parseZipTowns(`Grand Rapids,MI\n${(49503).toString(36)}:0`));
+  const L = (text, column, icon = null) => ({ text, icon, column });
+  const card = [L('Point', 0), L('TAFFING PARTNERS', 0), L('616.555.0142', 0, 'web'), L('grandrapidsmi@nexpointstaff.com', 0, 'web'),
+    L('nexpointstaff.com/grandrapidsmi', 0), L('4410 Maple Court Suite B Grand Rapids', 0, 'fax'), L('MI 43503', 0),
+    L('SERVICES INCLUDE:', 1), L('Light Industrial', 1), L('Temporary or Contract', 1), L('Evaluation Hire', 1, 'fax'), L('Direct Hire', 1, 'fax'),
+    L('Office Services', 1, 'web'), L('Full-Time', 1), L('Professional', 1), L('Skilled Trades', 1)];
+  const read = fm.classifyLines(card);
+  const role = (t) => (read.find(l => l.text === t) || {}).role;
+  const { fields } = fm.buildFields(read);
+  ok('12-07 card: the services list goes to Notes, never to the name or the company', ['SERVICES INCLUDE:', 'Light Industrial', 'Office Services', 'Skilled Trades'].every(t => role(t) === 'notes') && !fields.firstName && !fields.lastName,
+    read.map(l => `${l.role}:${l.text}`).join(' | '));
+  ok('12-07 card: the company is the logo spelled as the domain has it, with the words under it ("Point" + "TAFFING PARTNERS")', fields.organization === 'Nexpoint Staffing Partners', fields.organization);
+  ok('12-07 card: a phone number beside a misread web icon is a phone, never a web address', JSON.stringify(fields.phones) === JSON.stringify([{ type: 'work', value: '+1 (616) 555-0142' }]) && fields.websites.length === 1 && fields.websites[0].value === 'nexpointstaff.com/grandrapidsmi', JSON.stringify([fields.phones, fields.websites]));
+  ok('12-07 card: the email keeps its own domain (never joined to the phone number)', fields.emails.length === 1 && fields.emails[0].value === 'grandrapidsmi@nexpointstaff.com', JSON.stringify(fields.emails));
+  ok('12-07 card: the town comes off the street line and the ZIP one digit off is put back by its town', fields.street === '4410 Maple Court' && fields.unitType === 'Suite' && fields.unitNumber === 'B'
+    && fields.city === 'Grand Rapids' && fields.state === 'MI' && fields.zip === '49503' && /ZIP read as 43503/.test((read.find(l => l.role === 'cityStateZip') || {}).check || ''), JSON.stringify(fields));
+  ok('12-07 card: the reading makes sense (score 100)', sense.readingSense(read).score === 100 && !sense.needsReread(read), JSON.stringify(sense.readingSense(read)));
+  // The same card read with no column marks but its bullets kept
+  const bullets = fm.classifyLines([L('Nexpoint'), L('616.555.0142', undefined, 'phone'), L('• Light Industrial'), L('• Direct Hire'), L('• Office Services'), L('hello@nexpointstaff.com')]);
+  ok('12-07 card: three or more bulleted lines are a list too, kept in Notes without their bullets', bullets.filter(l => l.role === 'notes').map(l => l.text).join('|') === 'Light Industrial|Direct Hire|Office Services', bullets.map(l => `${l.role}:${l.text}`).join(' | '));
+
+  ok('12-07 helpers: a lost first letter of a company word comes back in the line\'s case', sense.repairCompanyWord('MPLOYMENT') === 'EMPLOYMENT' && sense.repairCompanyWord('taffing') === 'staffing' && sense.repairCompanyWord('Partners') === 'Partners' && sense.repairCompanyWord('Maple') === 'Maple');
+  ok('12-07 helpers: a logo word grows only from the start of the domain, three letters at most', sense.growFromDomain('Point', 'nexpointstaff') === 'Nexpoint' && sense.growFromDomain('Staff', 'nexpointstaff') === 'Staff' && sense.growFromDomain('Point', 'point') === 'Point');
+  ok('12-07 helpers: the town is split off a street line only after its street word or unit',
+    JSON.stringify(sense.splitTownOffStreet('4410 Maple Court Suite B Grand Rapids')) === JSON.stringify({ street: '4410 Maple Court Suite B', city: 'Grand Rapids' })
+    && JSON.stringify(sense.splitTownOffStreet('12 Elm Street Springfield')) === JSON.stringify({ street: '12 Elm Street', city: 'Springfield' })
+    && sense.splitTownOffStreet('4410 Maple Court Suite B') === null && sense.splitTownOffStreet('Grand Rapids MI') === null);
+  const table = zt.parseZipTowns(`Grand Rapids,MI|Lakeview,OH\n${(43503).toString(36)}:1 ${(49503 - 43503).toString(36)}:0`);
+  ok('12-07 helpers: a ZIP is put back only when one slip fits both the state and the town',
+    JSON.stringify(sense.fixZipByTown(table, { city: 'Grand Rapids', state: 'MI', zip: '43503' })) === JSON.stringify({ zip: '49503', fixed: true })
+    && !sense.fixZipByTown(table, { city: 'Elsewhere', state: 'MI', zip: '43503' }).fixed && !sense.fixZipByTown(null, { city: 'Grand Rapids', state: 'MI', zip: '43503' }).fixed);
+  ok('12-07 sense: the phone run\'s mix-up scores low and asks for a second read', sense.needsReread([{ text: 'Light Industrial', role: 'name' }, { text: '616.555.0142', role: 'website' }, { text: 'Office Services', role: 'organization' }, { text: 'Temporary or Contract', role: 'ignore' }, { text: 'Evaluation Hire', role: 'ignore' }, { text: 'Skilled Trades', role: 'ignore' }]),
+    JSON.stringify(sense.readingSense([{ text: '616.555.0142', role: 'website' }])));
+}
+
+{
+  // Real cards in the lab's Card Inbox, 12-08 (made-up stand-ins): names lost to marks at the line's edges, a company
+  // whose domain is its first letters, web endings misread, and no web address printed at all.
+  const fm = new (await import(`${R}/modules/mod05-form/formMapper.js`)).ContactFormMapper();
+  const m = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const L = (text) => ({ text, icon: null });
+  const roleOf = (read, t) => (read.find(l => l.text === t) || {}).role;
+  ok('12-08: marks at a line\'s edges come off; a phone number\'s "(" and marks inside stay',
+    m.edgeMarks('{ Dana Whitlock |') === 'Dana Whitlock' && m.edgeMarks('! Dana Whitlock &') === 'Dana Whitlock' && m.edgeMarks('(616) 555-0101') === '(616) 555-0101' && m.edgeMarks('Acme\\Works') === 'Acme\\Works');
+  for (const raw of ['{ Dana Whitlock |', '! Dana Whitlock &', '| Dana Whitlock', 'Dana Whitlock }']) {
+    const read = fm.classifyLines([L('Care Coordinator'), L(raw), L('dana@brhomecare.com')]);
+    ok(`12-08: a name wrapped in marks ("${raw}") is the name`, read.some(l => l.role === 'name' && l.text === 'Dana Whitlock'), read.map(l => `${l.role}:${l.text}`).join(' | '));
+  }
+  const acro = fm.classifyLines([L('Dana Whitlock'), L('Blue Ridge Home Care'), L('dana@brhomecare.com')]);
+  ok('12-08: a company whose domain is its first letters then the rest ("Blue Ridge Home Care", brhomecare) is the company', roleOf(acro, 'Blue Ridge Home Care') === 'organization', acro.map(l => `${l.role}:${l.text}`).join(' | '));
+  const acro2 = fm.classifyLines([L('Dana Whitlock'), L('Second Wave Recovery'), L('info@swr.org')]);
+  ok('12-08: a company whose domain is only its first letters (swr) is the company', roleOf(acro2, 'Second Wave Recovery') === 'organization', acro2.map(l => `${l.role}:${l.text}`).join(' | '));
+  const no = fm.classifyLines([L('Dana Whitlock'), L('Open Every Day'), L('dana@brhomecare.com')]);
+  ok('12-08: a line whose first letters do not spell the domain stays out of the company (12-09: and "Open ..." is never offered as one)', roleOf(no, 'Open Every Day') !== 'organization', no.map(l => `${l.role}:${l.text}`).join(' | '));
+  ok('12-08: web endings the reader slipped on are put back',
+    m.repairWebSlips('brhomecare.corn') === 'brhomecare.com' && m.repairWebSlips('brhomecare.c0m') === 'brhomecare.com' && m.repairWebSlips('www brhomecare.com') === 'www.brhomecare.com'
+    && m.repairWebSlips('brhomecare,com') === 'brhomecare.com' && m.repairWebSlips('brhomecare. com') === 'brhomecare.com' && m.repairWebSlips('Acme Inc, comes') === 'Acme Inc, comes');
+  const slip = fm.buildFields(fm.classifyLines([L('Dana Whitlock'), L('www.brhomecare.corn')])).fields;
+  ok('12-08: a web address read as ".corn" is the website', slip.websites.length === 1 && slip.websites[0].value === 'www.brhomecare.com', JSON.stringify(slip.websites));
+  const offered = fm.classifyLines([L('Dana Whitlock'), L('dana@brhomecare.com')]);
+  const site = offered.find(l => l.role === 'website');
+  ok('12-08: no web address printed: the email\'s company domain is offered as the website, marked to check', site && site.text === 'brhomecare.com' && /email address/.test(site.check || ''), JSON.stringify(offered));
+  ok('12-08: a free mail domain (gmail) is never offered as a website', !fm.classifyLines([L('Dana Whitlock'), L('dana@gmail.com')]).some(l => l.role === 'website'));
+  ok('12-08: a printed web address is kept and nothing is added', fm.classifyLines([L('dana@brhomecare.com'), L('brhomecare.com/team')]).filter(l => l.role === 'website').length === 1);
+}
+
+{
+  // The read report (raven575 12-08): what the first reading made of a made-up card against the lines as fixed.
+  const rr = await import(`${R}/modules/mod04-ocr/readReport.js`);
+  const first = [{ text: '{ Dana Whitlock |', role: 'ignore' }, { text: 'Blue Ridge Home Care', role: 'organization' }, { text: '616.555.0101', role: 'website' },
+    { text: 'dana@brhornecare.com', role: 'email' }, { text: 'Open Every Day', role: 'jobTitle' }];
+  const fixed = [{ text: 'Dana Whitlock', role: 'name' }, { text: 'Blue Ridge Home Care', role: 'organization' }, { text: '616.555.0101', role: 'phoneWork' },
+    { text: 'dana@brhomecare.com', role: 'email' }, { text: 'brhomecare.com', role: 'website' }];
+  const rep = rr.readReport(first, fixed, { at: '2026-12-08T22:00:00Z' });
+  const by = Object.fromEntries(rep.fields.map(f => [f.field, f]));
+  ok('read report: right, wrong box, off by N characters, missing and cleared, field by field',
+    by.company.result === 'right' && by.phone.result === 'wrongBox' && by.phone.readAs === 'website' && by.email.result === 'off' && by.email.charsOff === 2
+    && by.name.result === 'wrongBoxOff' && by.name.readAs === 'ignore' && by.web.result === 'missing' && rep.cleared.length === 1 && rep.cleared[0].field === 'title'
+    && rep.summary.fields === 5 && rep.summary.right === 1 && rep.summary.allRight === false, JSON.stringify(rep));
+  const text = JSON.stringify(rep);
+  ok('read report: without the words switch no word of the card is in it (shapes only)', !/Dana|Whitlock|Ridge|brhomecare|555|Every/i.test(text) && by.email.shapeFixed === 'aaaa@aaaaaaaaaa.aaa' && by.phone.shapeFixed === '999.999.9999', text);
+  const withWords = rr.readReport(first, fixed, { words: true });
+  ok('read report: with the words switch the card\'s words are in it', withWords.words === true && withWords.fields.find(f => f.field === 'email').read === 'dana@brhornecare.com');
+  ok('read report: a card read fully right says so', rr.readReport([{ text: 'Dana Whitlock', role: 'name' }], [{ text: 'Dana Whitlock', role: 'name' }]).summary.allRight === true);
+  ok('read report: the file name holds the time only', rr.reportFileName('2026-12-08T22:00:00.000Z') === 'vcge-read-report-2026-12-08-22-00-00.json');
+}
+
+{
+  // Round 2 from the 12-08 miss shapes (made-up stand-ins): credentials after a name, a company that is not its domain,
+  // a capitals name low on a busy card, and handles whose @ was misread. Bird photo (no company) must stay without one.
+  const m = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const fm = new m.ContactFormMapper();
+  const L = (text, size) => ({ text, icon: null, size });
+  const show = (r) => r.map(l => `${l.role}:${l.text}`).join(' | ');
+  const cred = fm.classifyLines([L('{ Dana Whitlock, MA, LPC, NCC !'), L('(616) 555-0101'), L('dana@calmminds.org')]);
+  const credFields = fm.buildFields(cred).fields;
+  ok('12-09: a name with credentials after a comma is the name, credentials kept as the suffix',
+    cred[0].role === 'name' && cred[0].text === 'Dana Whitlock, MA, LPC, NCC' && credFields.firstName === 'Dana' && credFields.lastName === 'Whitlock' && credFields.nameSuffix === 'MA, LPC, NCC', show(cred) + JSON.stringify(credFields).slice(0, 160));
+  ok('12-09: "Jane Roe, PhD" and a plain "Jane Roe" still parse as before', fm.buildFields(fm.classifyLines([L('Jane Roe, PhD')])).fields.nameSuffix === 'PhD' && fm.buildFields(fm.classifyLines([L('Jane Roe')])).fields.lastName === 'Roe');
+  const co = fm.classifyLines([L('Calm Minds Counseling', 30), L('Dana Whitlock', 20), L('Open Every Day', 10), L('(616) 555-0101', 10), L('dana@cmhealth.org', 10)]);
+  const coLine = co.find(l => l.role === 'organization');
+  ok('12-09: a company line that is not its domain is offered (largest plain line), marked to check', coLine && coLine.text === 'Calm Minds Counseling' && /company/.test(coLine.check || ''), show(co));
+  const noSize = fm.classifyLines([L('Dana Whitlock'), L('Calm Minds'), L('dana@cmhealth.org')]);
+  ok('12-09: without sizes the first plain word line left is offered as the company', (noSize.find(l => l.role === 'organization') || {}).text === 'Calm Minds', show(noSize));
+  const bird = fm.classifyLines([L('Dana Whitlock'), L('(616) 555-0101'), L('dana.w@gmail.com')]);
+  ok('12-09: a card with no company domain gets no company offered (Bird photo has none)', !bird.some(l => l.role === 'organization'), show(bird));
+  const busy = [L('CALM'), L('MINDS'), L('Counseling for families'), L('Open Monday to Friday'), L('Walk-ins welcome'), L('Parking at the back'), L('Main office'), L('(616) 555-0101'), L('dana@calmminds.org'), L('calmminds.org'), L('DANA WHITLOCK')];
+  const busyRead = fm.classifyLines(busy);
+  ok('12-09: a capitals name low on a busy card is still the name', (busyRead.find(l => l.role === 'name') || {}).text === 'DANA WHITLOCK', show(busyRead));
+  ok('12-09: a handle with its @ misread (©, (@, "@ ") is the website', ['©Jane__Doe', '(@Jane__Doe', '@ Jane__Doe'].every(t => (fm.classifyLines([L('Dana Whitlock'), L(t)]).find(l => l.role === 'website') || {}).text === '@Jane__Doe') && m.repairHandle('(@ana') === '@ana');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

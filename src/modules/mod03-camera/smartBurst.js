@@ -41,13 +41,20 @@ export function toLuma(rgba, w, h) {
     return out;
 }
 
-/** Sharpness = variance of the 4-neighbour Laplacian of luma. Blur lowers it; crisp letter edges raise it. */
-export function sharpness(rgba, w, h) {
+/**
+ * Sharpness = variance of the 4-neighbour Laplacian of luma. Blur lowers it; crisp letter edges raise it.
+ * With `box` ({x0, y0, x1, y1}, cardBox) only the pixels inside it count, so a sharp desk edge can't beat a soft card
+ * (HQ-0479 s1, raven575's pick 14:27 UTC 2026-12-10).
+ */
+export function sharpness(rgba, w, h, box = null) {
     if (w < 3 || h < 3) return 0;
     const y = toLuma(rgba, w, h);
+    const r0 = Math.max(1, box ? box.y0 : 1), r1 = Math.min(h - 1, box ? box.y1 : h - 1);
+    const c0 = Math.max(1, box ? box.x0 : 1), c1 = Math.min(w - 1, box ? box.x1 : w - 1);
+    if (r1 - r0 < 1 || c1 - c0 < 1) return 0;
     let sum = 0, sq = 0, n = 0;
-    for (let r = 1; r < h - 1; r++) {
-        for (let c = 1; c < w - 1; c++) {
+    for (let r = r0; r < r1; r++) {
+        for (let c = c0; c < c1; c++) {
             const p = r * w + c;
             const lap = y[p - w] + y[p + w] + y[p - 1] + y[p + 1] - 4 * y[p];
             sum += lap; sq += lap * lap; n++;
@@ -65,6 +72,39 @@ export function glareShare(rgba, level = GLARE_LEVEL) {
         if (rgba[i] >= level && rgba[i + 1] >= level && rgba[i + 2] >= level) hot++;
     }
     return px ? hot / px : 0;
+}
+
+/** Share (0-1) of the pixels inside `box` (cardBox, on a `w`-wide RGBA buffer) blown out to near-white. */
+export function glareIn(rgba, w, box, level = GLARE_LEVEL) {
+    if (!box) return glareShare(rgba, level);
+    let hot = 0, n = 0;
+    for (let y = box.y0; y < box.y1; y++) {
+        for (let x = box.x0, i = (y * w + x) * 4; x < box.x1; x++, i += 4) {
+            n++;
+            if (rgba[i] >= level && rgba[i + 1] >= level && rgba[i + 2] >= level) hot++;
+        }
+    }
+    return n ? hot / n : 0;
+}
+
+// The burst scores only the card: the box around the card's corners, pulled in by this share of its size on each side
+// so the card's own edge (a hard line against the desk) doesn't count as sharp lettering.
+export const CARD_INSET = 0.06;
+
+/**
+ * The card's box on the burst's score copy: `quad` is the card's corners ({x, y}) found on a `fromW` x `fromH` look
+ * at the same window of the picture, scaled to `toW` x `toH` and pulled in by CARD_INSET. Null with no card, or a box
+ * too small to score (under 8 px a side), so the whole frame is scored as before.
+ */
+export function cardBox(quad, fromW, fromH, toW, toH, inset = CARD_INSET) {
+    if (!quad || quad.length !== 4 || !(fromW > 0) || !(fromH > 0)) return null;
+    const sx = toW / fromW, sy = toH / fromH;
+    const xs = quad.map(p => p.x * sx), ys = quad.map(p => p.y * sy);
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const ix = (x1 - x0) * inset, iy = (y1 - y0) * inset;
+    x0 = Math.max(0, Math.round(x0 + ix)); x1 = Math.min(toW, Math.round(x1 - ix));
+    y0 = Math.max(0, Math.round(y0 + iy)); y1 = Math.min(toH, Math.round(y1 - iy));
+    return x1 - x0 >= 8 && y1 - y0 >= 8 ? { x0, y0, x1, y1 } : null;
 }
 
 /** One number to rank frames: sharp is good, glare pulls it down. */

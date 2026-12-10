@@ -135,3 +135,33 @@ export function quadOrientation(quad) {
 export function outlinePoints(quad) {
     return quad ? quad.map(p => `${Math.round(p.x * 10) / 10},${Math.round(p.y * 10) / 10}`).join(' ') : '';
 }
+
+// Close enough to read (HQ-0479 p2/p3, raven575's pick 14:27 UTC 2026-12-10): small print on a card is about 7 to 9
+// points, and the reader is happiest at about 300 dots per inch across the card (Tesseract's guide: accuracy drops below
+// 10 pt at 300 dpi). The card counts as close enough at DPI_TARGET, or once it fills CLOSE_FILL of the corners, so a
+// phone whose camera can never reach 300 dpi is not told to come closer for ever. Leaving needs a 10% drop (no flicker).
+export const DPI_TARGET = 300;
+export const CLOSE_FILL = 0.8;
+export const CARD_INCHES = 3.5;           // a business card's long side
+const LEAVE = 0.9;
+
+/** Length of a quad's longest side, in its own units. */
+export function quadLongSide(quad) {
+    if (!quad || quad.length !== 4) return 0;
+    let best = 0;
+    for (let i = 0; i < 4; i++) best = Math.max(best, Math.hypot(quad[(i + 1) % 4].x - quad[i].x, quad[(i + 1) % 4].y - quad[i].y));
+    return best;
+}
+
+/**
+ * How close the card is: `quad` is its corners on a `w`-wide look at a window `srcW` video pixels wide; `fill` is the
+ * card's long side over the corners frame's long side (both on screen). Returns { dpi, fill, close }; `wasClose` is the
+ * last answer, so leaving the close state needs a clear step back.
+ */
+export function cardReach(quad, w, srcW, fill, wasClose = false) {
+    const long = quadLongSide(quad);
+    if (!long || !(w > 0) || !(srcW > 0)) return { dpi: 0, fill: 0, close: false };
+    const dpi = Math.round(long * (srcW / w) / CARD_INCHES);
+    const k = wasClose ? LEAVE : 1;
+    return { dpi, fill, close: dpi >= DPI_TARGET * k || fill >= CLOSE_FILL * k };
+}
