@@ -3541,7 +3541,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         outline: !document.getElementById('scanOutline').classList.contains('hidden'), frame: document.getElementById('cardFrame').dataset.orientation, hint: document.getElementById('camHint').textContent }));
       ok('scan: with a card in view the outline is drawn round its edges and Scan shows', live.scan && live.outline && live.pts.split(' ').length === 4, JSON.stringify(live));
       ok('scan: the frame turns wide to match a card held wide, even in a tall viewfinder', live.frame === 'landscape', JSON.stringify(live));
-      ok('shutter tip: the first camera start explains the green shutter in the hint', /Green shutter = card found|Hold still, then tap the shutter/.test(live.hint), live.hint);
+      // (HQ-0479 p2/p3: where the made-up card is small in this engine's viewfinder, the hint asks to move closer instead)
+      ok('shutter tip: the first camera start explains the green shutter in the hint', /Green shutter = card found|Hold still, then tap the shutter|Move closer: fill the corners with the card/.test(live.hint), live.hint);
       await pS.click('#scanBtn');
       // Wait for the app's own answer, not a fixed clock: reading starts (the Read screen), or the crop step says it found
       // no edges. The iPhone profile runs about twice as slow as desktop WebKit, and its burst, PNG and snap once ran past
