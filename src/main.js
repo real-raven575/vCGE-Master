@@ -520,6 +520,7 @@ function clearCapturedImages() {
     const capture = $('captureCanvas');
     capture.width = 0;
     capture.height = 0;
+    parkedPhoto = null;
 }
 
 function purgeVolatileState(reason) {
@@ -659,13 +660,45 @@ function onVisibilityChange() {
             if (vaultMode === 'open' && hasWork()) quickLock('out of view');
         } else {
             hiddenDeadline = Date.now() + HIDDEN_WIPE_SECONDS * 1000;
+            parkPhoto();
         }
     } else {
         // Phones freeze timers in the background, so the deadlines are checked as the page comes back.
         checkResetDeadline();
         checkHiddenDeadline();
         hiddenDeadline = 0;
+        unparkPhoto();
     }
+}
+
+// Google Play's memory rule (from 2027-02-15): no drawn photo is kept while the app is out of view. Without a PIN the
+// card waits 30 s out of view, so the photo is parked as its text copy only: the pictures on the page let go of it,
+// the capture canvas is emptied and the card reader is stopped (it starts again on the next read). The page coming
+// back in time puts the photo and the crop corners back. A read still running is left alone.
+let parkedPhoto = null;
+function parkPhoto() {
+    if (parkedPhoto || $('runOcrBtn').disabled) return;
+    const src = $('reviewImage').getAttribute('src');
+    const thumb = $('ocrThumb') && !$('ocrThumb').classList.contains('hidden') ? $('ocrThumb').getAttribute('src') : null;
+    parkedPhoto = { src, thumb, corners: cropEditor.corners.map(c => ({ ...c })), touched: cropEditor.touched };
+    if (src) $('reviewImage').removeAttribute('src');
+    if (thumb) readThumb.hide();
+    const capture = $('captureCanvas');
+    capture.width = 0;
+    capture.height = 0;
+    shutdownOCREngine();
+}
+
+function unparkPhoto() {
+    const parked = parkedPhoto;
+    parkedPhoto = null;
+    if (!parked) return;
+    if (parked.thumb) readThumb.show(parked.thumb);
+    if (!parked.src) return;
+    const img = $('reviewImage');
+    // The crop editor resets its corners as the photo loads; the corners the person set go back right after.
+    img.addEventListener('load', () => { cropEditor.setCorners(parked.corners); cropEditor.touched = parked.touched; }, { once: true });
+    img.setAttribute('src', parked.src);
 }
 
 function checkHiddenDeadline() {
