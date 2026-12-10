@@ -1101,6 +1101,18 @@ function backToPhoto() {
     showCard('capture');
 }
 
+// Keep only the card (HQ-0479 f3, raven575's pick 14:27 UTC 2026-12-10): once the lines are accepted, the photo is only
+// the thumbnail and what Back to photo reads again, so the desk around the card is dropped and the card is kept at the
+// size the reader uses (KEEP_CARD_SIDE, ocrWorker.js readerScale). The handles then start at the card's own edges.
+const KEEP_CARD_SIDE = 1800;
+function keepCardOnly() {
+    if (!$('reviewImage').getAttribute('src')) return;
+    const card = cropEditor.getCroppedImage({ maxSide: KEEP_CARD_SIDE });
+    if (card === $('reviewImage').getAttribute('src')) return;
+    camera.capturedImageDataUrl = card;
+    $('reviewImage').setAttribute('src', card);
+}
+
 // Proceed: the review text blinks out (MOD04's deck hook), the deck moves to Fields (MOD02's padlock follows the
 // CARD_CHANGED signal), then the details go into the form. A wipe during the blink-out ends it with nothing filled.
 // Undo puts the card back as it was before the fill and reopens the lines on the Read card, as last edited, so the
@@ -1121,6 +1133,7 @@ async function applyOcrReview() {
             { undone: 'Back to the lines: fix them, then press Proceed.', after: () => { clearUnknownLines(); reopenLastScan(); } });
         // Lines nothing claimed wait in the Fields card's "Unknown" tray to be filed by hand (MOD05, video review #53)
         showUnknownLines(unplacedLines(lines));
+        keepCardOnly();
     } finally {
         applying = false;
     }

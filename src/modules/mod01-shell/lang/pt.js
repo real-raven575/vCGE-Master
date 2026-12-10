@@ -540,6 +540,8 @@ const strings = {
     'Hold still, then tap the shutter': 'Fique parado e toque no obturador',
     'Hold still…': 'Fique parado…',
     'Card found': 'Cartão encontrado',
+    'Move closer: fill the corners with the card': 'Chegue mais perto: preencha os cantos com o cartão',
+    'Move closer': 'Chegue mais perto',
     'Looking…': 'Procurando…',
     'Camera turned off': 'Câmera desligada',
     'Another app is using or watching your camera, so vCGE turned it off. Close the other app and try again, or upload a photo instead.':
