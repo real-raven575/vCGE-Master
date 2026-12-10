@@ -686,7 +686,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     new MutationObserver(() => { window.__blink.opacities.push(step.style.opacity); if (step.classList.contains('hidden') && window.__blink.cardAtClear === null) window.__blink.cardAtClear = document.documentElement.dataset.card; })
       .observe(step, { attributes: true, attributeFilter: ['style', 'class'] });
   });
-  const photoSize = () => page.evaluate(() => { const i = document.getElementById('reviewImage'); return { w: i.naturalWidth, h: i.naturalHeight, len: (i.getAttribute('src') || '').length }; });
+  const photoSize = () => page.evaluate(() => { const i = document.getElementById('reviewImage'); return { w: i.naturalWidth, h: i.naturalHeight, src: i.getAttribute('src') || '' }; });
   const photoBefore = await photoSize();
   const popsBefore = Number(await page.getAttribute('#fieldsForm', 'data-pops') || 0);   // (the dock's earlier visits to Details counted too)
   await proceed(page);
@@ -698,10 +698,10 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   ok('real OCR extracts phone, email, website', got.phoneWork === '+1 (312) 555-0147' && got.email === 'maria.gonzalez@northwind.com' && got.website === 'https://northwind.com', JSON.stringify(got));
   ok('real OCR extracts street, city, state, zip', got.street === '233 South Wacker Drive' && got.city === 'Chicago' && got.state === 'IL' && got.zip === '60606', JSON.stringify(got));
   ok('user told the form was filled', (await text('toastMessage')).includes('Form filled'));
-  await page.waitForFunction((n) => { const i = document.getElementById('reviewImage'); return i.complete && i.naturalWidth && (i.getAttribute('src') || '').length !== n; }, photoBefore.len, { timeout: 5000 }).catch(() => {});
+  await page.waitForFunction((n) => { const i = document.getElementById('reviewImage'); return i.complete && i.naturalWidth && (i.getAttribute('src') || '') !== n; }, photoBefore.src, { timeout: 5000 }).catch(() => {});
   const photoAfter = await photoSize();
   ok('HQ-0479 f3: after Fill details the photo kept is never bigger than before, nor than the reader uses (1800 px)', photoAfter.w && Math.max(photoAfter.w, photoAfter.h) <= 1800
-    && photoAfter.w * photoAfter.h <= photoBefore.w * photoBefore.h, JSON.stringify({ photoBefore, photoAfter }));
+    && photoAfter.w * photoAfter.h <= photoBefore.w * photoBefore.h, JSON.stringify({ photoBefore: { ...photoBefore, src: photoBefore.src.slice(0, 16) }, photoAfter: { ...photoAfter, src: photoAfter.src.slice(0, 16) } }));
   if (!process.env.SERVE_DIR) {
     // The same rule on a big photo with desk around the card: right-sized as it is, and only the card once the corners are on it
     const f3 = await page.evaluate(async () => {
@@ -719,10 +719,19 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       const same = ed.getCroppedImage() === img.src;
       ed.setCorners([{ x: 600, y: 400 }, { x: 2000, y: 400 }, { x: 2000, y: 1200 }, { x: 600, y: 1200 }]);
       const card = await size(ed.getCroppedImage({ maxSide: 1800 }));
+      // HQ-0479 f1: a held blob: photo turns into a new blob: photo, the unturned one is let go of, and readers get text
+      await new Promise(r => { img.onload = r; img.src = URL.createObjectURL(new Blob([Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), ch => ch.charCodeAt(0))], { type: 'image/png' })); });
+      const revoked = []; const keep = URL.revokeObjectURL; URL.revokeObjectURL = (u) => { revoked.push(u); keep.call(URL, u); };
+      const unturned = img.getAttribute('src'); ed.rotate(1); const turned = img.getAttribute('src');
+      URL.revokeObjectURL = keep;
+      await new Promise(r => { if (img.complete && img.naturalWidth) r(); else img.onload = r; });
+      const f1 = { blob: unturned.startsWith('blob:') && turned.startsWith('blob:') && turned !== unturned, released: revoked.length === 1 && revoked[0] === unturned,
+        turnedSize: [img.naturalWidth, img.naturalHeight].join(), toRead: ed.getCroppedImage().slice(0, 15) };
       box.remove();
-      return { whole, same, card };
+      return { whole, same, card, f1 };
     });
     ok('HQ-0479 f3: a 2600 px photo is brought down to 1800 px; with the corners on the card only the card is kept (1400 x 800); no size asked = unchanged', f3.whole.join() === '1800,1108' && f3.same && f3.card.join() === '1400,800', JSON.stringify(f3));
+    ok('HQ-0479 f1: a photo held as a blob: URL turns into a new one, the old one is released, and the reader is handed a PNG copy', f3.f1.blob && f3.f1.released && f3.f1.turnedSize === '1600,2600' && f3.f1.toRead === 'data:image/png;', JSON.stringify(f3.f1));
   }
   ok('Fields card: the form popped in once on the hand-off (all boxes together, after the text was in them)', Number(await page.getAttribute('#fieldsForm', 'data-pops')) === popsBefore + 1, popsBefore + ' -> ' + await page.getAttribute('#fieldsForm', 'data-pops'));
   if (!process.env.SERVE_DIR) {
@@ -1175,7 +1184,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const before = await photoState();
     await setVisibility(p2, 'hidden'); await p2.waitForTimeout(200);
     const away = await photoState();
-    ok('out of view: the photo, its thumbnail and the capture canvas are let go, and the reader is stopped', before.src.startsWith('data:image/') && before.thumb
+    ok('out of view: the photo (an upload held as a blob: URL, HQ-0479 f1), its thumbnail and the capture canvas are let go, and the reader is stopped', before.src.startsWith('blob:') && before.thumb
       && away.src === '' && !away.thumb && away.canvas === 0 && away.stopped > before.stopped, JSON.stringify({ before: { ...before, src: before.src.length }, away }));
     await fastForward(p2, 10000); await setVisibility(p2, 'visible');
     await p2.waitForFunction(() => document.getElementById('reviewImage').complete && !!document.getElementById('reviewImage').naturalWidth, null, { timeout: 5000 }).catch(() => {});
@@ -1189,7 +1198,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await p2.fill('#firstName', 'Kept'); await p2.setInputFiles('#imageUpload', await renderCardImage(p2)); await p2.waitForTimeout(300);
     await p2.evaluate(() => document.getElementById('downloadVcfBtn').click());
     await setVisibility(p2, 'hidden'); await p2.waitForTimeout(200);
-    ok('out of view for a share the app opened: the photo is kept', (await photoState()).src.startsWith('data:image/'));
+    ok('out of view for a share the app opened: the photo is kept', (await photoState()).src.startsWith('blob:'));
     await setVisibility(p2, 'visible');
     ok('storage stays empty throughout', !(await p2.evaluate(() => JSON.stringify(localStorage))).includes('vCGE_secure_vault'));
     await ctx2.close();
@@ -1841,7 +1850,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('quick lock: held scan is not in storage or the page', !(await p10.evaluate(() => JSON.stringify(localStorage) + document.body.innerText)).includes('Mariah'));
     await unlockPin();
     ok('session PIN brings the review back as edited', await p10.isVisible('#cropReviewModal') && await p10.isVisible('#ocrStepText') && (await p10.inputValue(`#ocrLineText${roles10.indexOf('name')}`)) === 'Mariah Gonzalez' && (await p10.textContent('#ocrSummary')).includes('maria.gonzalez@northwind.com'));
-    ok('restored review keeps the photo (Back to photo offered)', await p10.isVisible('#ocrBackBtn') && (await p10.getAttribute('#reviewImage', 'src') || '').startsWith('data:image/'));
+    ok('restored review keeps the photo (Back to photo offered)', await p10.isVisible('#ocrBackBtn') && (await p10.getAttribute('#reviewImage', 'src') || '').startsWith('blob:')
+      && await p10.evaluate(() => document.getElementById('reviewImage').naturalWidth > 0));
     await proceed(p10);
     ok('restored review fills the form', (await p10.inputValue('#firstName')) === 'Mariah' && await onScreen(p10, '#reopenScanBtn'));
 
@@ -1858,6 +1868,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const name10 = report10.fields.find(f => f.field === 'name') || {};
     ok('read report: the name fixed by hand counts as a miss, written as shapes with no words of the card', report10.kind === 'vcge-read-report' && name10.result !== 'right' && name10.shapeFixed === 'Aaaaaa Aaaaaaaa'
       && !/Mariah|Gonzalez|northwind/i.test(JSON.stringify(report10)), JSON.stringify(report10));
+    const cap10 = report10.capture || {};
+    ok('HQ-0479 m1/m2: the read report carries the photo meter through the lock (upload, card px, dpi, read time; numbers only)', cap10.source === 'upload' && cap10.cardPx > 0 && cap10.dpi === Math.round(cap10.cardPx / 3.5)
+      && typeof cap10.under300 === 'boolean' && cap10.readMs > 0 && Object.values(cap10).every(v => typeof v !== 'string' || v === 'upload'), JSON.stringify(cap10));
     await p10.check('#readReportWords');
     await p10.evaluate(() => { window.__report = null; });
     await p10.click('#readReportBtn');

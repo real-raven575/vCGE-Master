@@ -3827,5 +3827,38 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('12-09: a handle with its @ misread (©, (@, "@ ") is the website', ['©Jane__Doe', '(@Jane__Doe', '@ Jane__Doe'].every(t => (fm.classifyLines([L('Dana Whitlock'), L(t)]).find(l => l.role === 'website') || {}).text === '@Jane__Doe') && m.repairHandle('(@ana') === '@ana');
 }
 
+// The held photo as binary (HQ-0479 f1, MOD03 photoUrl.js)
+{
+  const { isBlobUrl, dataUrlToBlob, toPhotoUrl, releasePhotoUrl } = await import(`${R}/modules/mod03-camera/photoUrl.js`);
+  const png = 'data:image/png;base64,' + Buffer.from([137, 80, 78, 71, 1, 2, 3]).toString('base64');
+  const blob = dataUrlToBlob(png);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  ok('f1: a data URL becomes a Blob of its own bytes and type, with no fetch', blob.type === 'image/png' && bytes.length === 7 && bytes[0] === 137 && bytes[6] === 3);
+  ok('f1: a plain (not base64) data URL keeps its text', (await dataUrlToBlob('data:text/plain,a%20b').text()) === 'a b');
+  const url = toPhotoUrl(png);
+  ok('f1: the photo is held as a blob: URL; anything else is kept as it is', isBlobUrl(url) && toPhotoUrl(url) === url && toPhotoUrl('') === '' && toPhotoUrl(null) === null && !isBlobUrl(png));
+  const revoked = []; const keep = URL.revokeObjectURL; URL.revokeObjectURL = (u) => { revoked.push(u); keep.call(URL, u); };
+  releasePhotoUrl(url); releasePhotoUrl(png); releasePhotoUrl(null);
+  URL.revokeObjectURL = keep;
+  ok('f1: releasing lets go of blob: URLs only', revoked.length === 1 && revoked[0] === url);
+}
+
+// The photo meter (HQ-0479 m1 dpi meter + m2 stage timer, MOD03 photoMeter.js) and its place in the read report
+{
+  const { photoMeter, cleanMeter } = await import(`${R}/modules/mod03-camera/photoMeter.js`);
+  const { readReport } = await import(`${R}/modules/mod04-ocr/readReport.js`);
+  const quad = [{ x: 100, y: 100 }, { x: 1150, y: 100 }, { x: 1150, y: 700 }, { x: 100, y: 700 }];   // card 1050 px long
+  const cam = photoMeter({ shot: { source: 'camera', frames: 21.4, blended: 1, burstMs: 903.7, watchDpi: 271.2, lenses: 3, label: 'Back Camera', deviceId: 'abc' }, corners: quad, touched: true, width: 1920, height: 1080 });
+  ok('m1: on the card, dpi is the card\'s long side over 3.5 in (1050 px = 300 dpi), not the photo\'s', cam.cardPx === 1050 && cam.dpi === 300 && cam.under300 === false && cam.onCard === true, JSON.stringify(cam));
+  ok('m1/m2: the shot\'s numbers come along rounded (frames, burst ms, watch dpi, lens count)', cam.source === 'camera' && cam.frames === 21 && cam.burstMs === 904 && cam.watchDpi === 271 && cam.lenses === 3);
+  ok('m1: no camera name or device id ever rides along (Vault HQ-0481)', !JSON.stringify(cam).includes('Back') && !('deviceId' in cam) && !('label' in cam));
+  const up = photoMeter({ shot: { source: 'upload' }, corners: quad, touched: false, width: 800, height: 450 });
+  ok('m1: corners not on the card = the whole photo is read, so its long side counts (800 px = 229 dpi, under 300)', up.source === 'upload' && up.cardPx === 800 && up.dpi === 229 && up.under300 === true && !('frames' in up));
+  ok('m1: an odd source word, text or a negative number is dropped', JSON.stringify(cleanMeter({ source: 'x', frames: -1, dpi: '300', readMs: 1234.4, under300: 'no' })) === '{"readMs":1234}' && cleanMeter(null) === null);
+  const lines = [{ text: 'Dana Whitlock', role: 'name' }];
+  const withMeter = readReport(lines, lines, { at: 'T', capture: cam });
+  ok('m1/m2: the read report carries the meter only when given', withMeter.capture && withMeter.capture.dpi === 300 && !('capture' in readReport(lines, lines, { at: 'T' })));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

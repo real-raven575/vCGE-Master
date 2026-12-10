@@ -18,6 +18,7 @@ import { visibleSourceRect, cardFrameRect, tween, nextSeen, steadyRun, STEADY_LO
 import { tipSeen, rememberTipSeen } from '../mod01-shell/settings.js';
 import { findCardQuad, SMALL_SIDE } from './cardFinder.js';
 import { readyClick, playShutterClick } from './shutterClick.js';
+import { toPhotoUrl, releasePhotoUrl } from './photoUrl.js';
 import {
     BURST_MS, SCORE_WIDTH, KEEP, WASH_LEVEL, toLuma, sharpness, glareShare, glareIn, cardBox, frameScore, keepBest,
     alignShift, pickAligned, medianBlend, shouldBlend, meanLuma, glareAdvice,
@@ -86,6 +87,8 @@ export class VCGEActiveCamera {
         this.stopShutterTween = null;
         this.capturedImageDataUrl = null;
         this.lastSource = null;       // 'camera' or 'upload': what Retake goes back to
+        this.shot = null;             // how the photo was made, numbers only, for the read report (HQ-0479 m1/m2, photoMeter.js)
+        this.lensCount = 0;           // how many cameras the device offers (a count only: never a name or id, Vault HQ-0481)
         this.waitingForFrame = false; // a shutter press is waiting for the camera's first picture
         this.starting = false;        // the camera has been asked for and has not answered yet
         this.pickerOpenUntil = 0;     // the photo picker was opened: a mute until then is the picker's, not another app's
@@ -145,6 +148,7 @@ export class VCGEActiveCamera {
             this.watchTrack(track);
             this.setupZoom(track);
             this.setupLight(track);
+            this.countLenses();
             if (!tipSeen()) { this.tipUntil = Date.now() + TIP_MS; rememberTipSeen(); }
             this.startWatch();
         } catch (err) {
@@ -563,13 +567,10 @@ export class VCGEActiveCamera {
             this.toast('That photo is over 10 MB. Choose a smaller one.');
             return;
         }
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            this.capturedImageDataUrl = event.target.result;
-            this.lastSource = 'upload';
-            this.publishCapture(this.capturedImageDataUrl, 'GALLERY_IMPORT');
-        };
-        reader.readAsDataURL(file);
+        // The file itself backs the photo (a blob: URL, HQ-0479 f1): it is never read into memory as text
+        this.lastSource = 'upload';
+        this.shot = { source: 'upload' };
+        this.publishCapture(URL.createObjectURL(file), 'GALLERY_IMPORT');
     }
 
     // The shot is the window of the sensor frame the viewfinder showed (object-fit: cover plus the digital zoom), so
@@ -598,6 +599,13 @@ export class VCGEActiveCamera {
         video.addEventListener('loadeddata', onFrame);
         video.addEventListener('resize', onFrame);
         timer = setTimeout(() => done(false), FIRST_FRAME_WAIT_MS);
+    }
+
+    // How many cameras the device offers, for the read report (HQ-0479 m1): only the count is kept, never a name or id.
+    countLenses() {
+        const md = navigator.mediaDevices;
+        if (!md || typeof md.enumerateDevices !== 'function') return;
+        md.enumerateDevices().then(list => { this.lensCount = list.filter(d => d.kind === 'videoinput').length; }).catch(() => {});
     }
 
     // Scan (raven575, 23:50 UTC 11-16, like a phone's own scanner): shown while a card is in the outline. The same Smart
@@ -636,6 +644,7 @@ export class VCGEActiveCamera {
         const spare = [];                                   // canvases of dropped frames, reused for the next frame
         let frames = 0;
         const started = performance.now();
+        const watchDpi = this.seen.found && this.reach ? this.reach.dpi : null;   // how close the watch saw the card at the press
         const free = () => {
             for (const c of [...kept.map(k => k.full), ...spare, small]) c.width = c.height = 0;
             kept = []; spare.length = 0;
@@ -694,6 +703,7 @@ export class VCGEActiveCamera {
             this.capturedImageDataUrl = this.canvasEl.toDataURL('image/png');
             this.canvasEl.width = this.canvasEl.height = 0;     // no second copy of the photo left in the canvas
             const scan = this.scanNext;
+            this.shot = { source: 'camera', frames, blended: used, burstMs: performance.now() - started, watchDpi, lenses: this.lensCount };
             free();
             this.lastSource = 'camera';
             this.closeCamera();                                 // the shot is taken; Retake opens the camera again
@@ -710,15 +720,25 @@ export class VCGEActiveCamera {
         this.openReview(dataUrl);
     }
 
-    openReview(dataUrl) {
-        if (this.reviewImage) this.reviewImage.src = dataUrl;
+    // The photo is held as a blob: URL (photoUrl.js); the one it replaces is let go of.
+    openReview(src) {
+        const url = toPhotoUrl(src);
+        const old = this.reviewImage ? this.reviewImage.getAttribute('src') : null;
+        if (old && old !== url) releasePhotoUrl(old);
+        if (this.capturedImageDataUrl && this.capturedImageDataUrl !== url && this.capturedImageDataUrl !== old) releasePhotoUrl(this.capturedImageDataUrl);
+        this.capturedImageDataUrl = url;
+        if (this.reviewImage) this.reviewImage.src = url;
         if (this.reviewPanel) this.reviewPanel.classList.remove('hidden');
     }
 
     // Drops the photo: the review closes and the card goes back to Take or Upload.
     discardPhoto() {
+        const old = this.reviewImage ? this.reviewImage.getAttribute('src') : null;
+        releasePhotoUrl(old);
+        if (this.capturedImageDataUrl !== old) releasePhotoUrl(this.capturedImageDataUrl);
         this.capturedImageDataUrl = null;
         this.lastSource = null;
+        this.shot = null;
         if (this.reviewImage) this.reviewImage.removeAttribute('src');
         if (this.reviewPanel) this.reviewPanel.classList.add('hidden');
     }

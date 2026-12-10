@@ -32,6 +32,8 @@ import { WipeDialog, startFresh } from './modules/mod02-vault/wipeDialog.js';
 import { syncLockFace, syncSetupFace, farewell } from './modules/mod02-vault/lockFace.js';
 import { VCGEActiveCamera } from './modules/mod03-camera/camera.js';
 import { CropEditor, whenDrawable } from './modules/mod03-camera/cropEditor.js';
+import { isBlobUrl, photoAsDataUrl, releasePhotoUrl, toPhotoUrl } from './modules/mod03-camera/photoUrl.js';
+import { photoMeter, cleanMeter } from './modules/mod03-camera/photoMeter.js';
 import { executeOCRScan, shutdownOCREngine } from './modules/mod04-ocr/ocrWorker.js';
 import { readingSense, needsReread } from './modules/mod05-form/cardSense.js';
 import { guessLogo } from './modules/mod04-ocr/logoGuess.js';
@@ -520,6 +522,7 @@ function clearCapturedImages() {
     const capture = $('captureCanvas');
     capture.width = 0;
     capture.height = 0;
+    if (parkedPhoto) releasePhotoUrl(parkedPhoto.src);
     parkedPhoto = null;
 }
 
@@ -766,6 +769,8 @@ const ICON_NAMES = {
 let ocrReview = null;   // { lines: [{ text, role }], fields } while the review step is open
 let lastScan = null;    // the reviewed lines of the last filled scan, for "Reopen last scan" (memory only)
 let firstRead = null;   // the lines as the reader and mapper first gave them, for the read report (memory only)
+let readMeter = null;   // the first photo's numbers (dpi, frames, times: HQ-0479 m1/m2), for the read report (memory only)
+let firstMeter = null;  // the same, held while more photos of the card are taken
 
 function showReviewStep(step) {
     $('ocrStepPhoto').classList.toggle('hidden', step !== 'photo');
@@ -895,8 +900,12 @@ async function runOcr(how) {
     // 2026-12-07: "it should be able to pick up the edges by now"). No edges found: the whole photo is read, as before.
     if (how !== AUTO_TURN && !cropEditor.touched) cropEditor.snapToCard();
     const photo = cropEditor.getCroppedImage();
+    // The photo meter (HQ-0479 m1/m2): numbers only, for the read report the person may send
+    const img = $('reviewImage');
+    const meter = photoMeter({ shot: camera.shot, corners: cropEditor.corners, touched: cropEditor.touched, width: img.naturalWidth, height: img.naturalHeight });
+    const readStarted = performance.now();
     // A new card (no photo of it read yet) drops the last card's logo guess
-    if (!heldReadings().length) ocrVault.clear('logoGuess');
+    if (!heldReadings().length) { ocrVault.clear('logoGuess'); firstMeter = meter; }
     readIndicator.show(photo);
     try {
         // The first scan (and the first after a wipe) starts the reader from ~7 MB of bundled files: say so.
@@ -938,6 +947,7 @@ async function runOcr(how) {
         offerLogoGuess(photo, boxes);
         // Read turned: the photo on the Capture card turns the same way, so the card is shown upright too (no Left or Right).
         if (quarter && !$('cropReviewModal').classList.contains('hidden')) { await turnPhoto(quarter === 3 ? -1 : 1, quarter === 2 ? 2 : 1); cropEditor.snapToCard(); }
+        meter.readMs = Math.round(performance.now() - readStarted);
         // Finished early: the wash fills up (and the owl closes its eyes) before the review step opens.
         readIndicator.stop(); readIndicator.set(1); readIndicator.finish();
         await new Promise(res => setTimeout(res, 250));
@@ -1051,6 +1061,7 @@ function openReviewFrom(readings, photo = null, qr = null) {
     // A QR code's vCard, MECARD or web address is exact: its lines come first and win their fields (MOD07 qrReader.js).
     ocrReview = { lines: withQrLines([...formMapper.classifyLines(merged.filter(l => !l.unreadable)), ...unreadable], parseQrPayload(qrText)), fields: null };
     firstRead = ocrReview.lines.map(line => ({ text: line.text, role: line.role }));
+    readMeter = cleanMeter(firstMeter);
     if ((quickMode || (goMode && easyMode())) && quickHandOff()) return;
     renderOcrLines();
     $('ocrBackBtn').classList.toggle('hidden', !$('reviewImage').getAttribute('src'));
@@ -1107,10 +1118,17 @@ function backToPhoto() {
 const KEEP_CARD_SIDE = 1800;
 function keepCardOnly() {
     if (!$('reviewImage').getAttribute('src')) return;
+    const img = $('reviewImage');
+    if (!cropEditor.touched && Math.max(img.naturalWidth, img.naturalHeight) <= KEEP_CARD_SIDE) return;   // already just the card
     const card = cropEditor.getCroppedImage({ maxSide: KEEP_CARD_SIDE });
-    if (card === $('reviewImage').getAttribute('src')) return;
-    camera.capturedImageDataUrl = card;
-    $('reviewImage').setAttribute('src', card);
+    const old = img.getAttribute('src');
+    if (card === old) return;
+    // held as binary again (HQ-0479 f1); the uncropped photo is let go of
+    const url = toPhotoUrl(card);
+    img.setAttribute('src', url);
+    if (camera.capturedImageDataUrl !== old) releasePhotoUrl(camera.capturedImageDataUrl);
+    releasePhotoUrl(old);
+    camera.capturedImageDataUrl = url;
 }
 
 // Proceed: the review text blinks out (MOD04's deck hook), the deck moves to Fields (MOD02's padlock follows the
@@ -1251,7 +1269,7 @@ function reopenLastScan() {
 async function sendReadReport() {
     if (!firstRead || !lastScan) return;
     const at = new Date().toISOString();
-    const report = readReport(firstRead, lastScan, { words: $('readReportWords').checked, at });
+    const report = readReport(firstRead, lastScan, { words: $('readReportWords').checked, at, capture: readMeter });
     const sent = await egressController.shareReadReport(JSON.stringify(report, null, 1), reportFileName(at));
     if (sent.success) cardView.showToast(sent.method === 'copy' ? 'Read report copied: paste it where you want to send it.' : 'Read report ready to send.');
     else if (sent.reason !== 'cancelled') cardView.showToast('This device could not share or copy the read report.');
@@ -1260,6 +1278,7 @@ async function sendReadReport() {
 function forgetLastScan() {
     lastScan = null;
     firstRead = null;
+    readMeter = null;
     $('reopenScanBtn').classList.add('hidden');
     $('readReportBox').classList.add('hidden');
     $('readReportWords').checked = false;
@@ -1268,12 +1287,14 @@ function forgetLastScan() {
 // What a quick lock keeps of the scan in progress: the photo, the open review step (the crop step on the Capture card
 // or the text step on the Read card) and the last scan.
 function scanSnapshot() {
-    const photo = $('reviewImage').getAttribute('src') || null;
+    // A photo held as a blob: URL is sealed as its pixels (text), never as the pointer, which dies with the page.
+    const held = $('reviewImage').getAttribute('src') || null;
+    const photo = isBlobUrl(held) ? photoAsDataUrl($('reviewImage')) : held;
     const open = !$('cropReviewModal').classList.contains('hidden') || !$('captureReview').classList.contains('hidden');
     const review = open ? { lines: ocrReview && !$('ocrStepText').classList.contains('hidden') ? ocrReview.lines.map(line => ({ ...line })) : null } : null;
     const readings = READINGS.map(slot => ocrVault.get(slot));
     if (!review && !lastScan && !readings.some(Boolean)) return null;
-    return { photo, review, lastScan, firstRead, readings };
+    return { photo, review, lastScan, firstRead, readMeter, readings };
 }
 
 
@@ -1287,6 +1308,7 @@ function restoreScan(scan) {
     }
     // The first reading comes back whether the lock caught the review still open or the form already filled.
     firstRead = scan.firstRead || null;
+    readMeter = cleanMeter(scan.readMeter);
     if (scan.lastScan) {
         lastScan = scan.lastScan;
         $('reopenScanBtn').classList.remove('hidden');
