@@ -1135,6 +1135,34 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await p2.fill('#firstName', 'Shared'); await p2.click('#downloadVcfBtn');
     await setVisibility(p2, 'hidden'); await fastForward(p2, 60000); await setVisibility(p2, 'visible');
     ok('after a share, 60 s out of view keeps the card', (await p2.inputValue('#firstName')) === 'Shared');
+    // Google Play memory rule (2027-02-15): out of view without a PIN, no drawn photo is kept. The photo is let go (no
+    // picture on the page, empty capture canvas, reader stopped); back within 30 s it returns with its crop corners.
+    await p2.evaluate(() => { const stop = Worker.prototype.terminate; window.__readersStopped = 0;
+      Worker.prototype.terminate = function () { window.__readersStopped++; return stop.call(this); }; });
+    await p2.setInputFiles('#imageUpload', await renderCardImage(p2)); await p2.waitForTimeout(300);
+    await p2.click('#runOcrBtn'); await readEnds(p2);
+    const photoState = () => p2.evaluate(() => ({ src: document.getElementById('reviewImage').getAttribute('src') || '', corners: document.getElementById('cropPolygon').getAttribute('points'),
+      thumb: !document.getElementById('ocrThumb').classList.contains('hidden') && (document.getElementById('ocrThumb').getAttribute('src') || '').startsWith('data:image/'),
+      canvas: document.getElementById('captureCanvas').width, stopped: window.__readersStopped }));
+    const before = await photoState();
+    await setVisibility(p2, 'hidden'); await p2.waitForTimeout(200);
+    const away = await photoState();
+    ok('out of view: the photo, its thumbnail and the capture canvas are let go, and the reader is stopped', before.src.startsWith('data:image/') && before.thumb
+      && away.src === '' && !away.thumb && away.canvas === 0 && away.stopped > before.stopped, JSON.stringify({ before: { ...before, src: before.src.length }, away }));
+    await fastForward(p2, 10000); await setVisibility(p2, 'visible');
+    await p2.waitForFunction(() => document.getElementById('reviewImage').complete && !!document.getElementById('reviewImage').naturalWidth, null, { timeout: 5000 }).catch(() => {});
+    await p2.waitForTimeout(200);
+    const back = await photoState();
+    ok('back within 30 s: the photo, its thumbnail and the crop corners return, and the review is still open', back.src === before.src && back.thumb && back.corners === before.corners
+      && await p2.isVisible('#ocrStepText'), JSON.stringify({ corners: [before.corners, back.corners], thumb: back.thumb, same: back.src === before.src }));
+    await setVisibility(p2, 'hidden'); await fastForward(p2, 31000); await setVisibility(p2, 'visible'); await p2.waitForTimeout(200);
+    ok('out of view for 30 s with a photo: wiped, and the photo does not come back', (await photoState()).src === '' && (await p2.textContent('#auditLog')).includes('Vault wiped (out of view for 30 s)'));
+    // A share the app opened brings another app to the front: the photo stays
+    await p2.fill('#firstName', 'Kept'); await p2.setInputFiles('#imageUpload', await renderCardImage(p2)); await p2.waitForTimeout(300);
+    await p2.evaluate(() => document.getElementById('downloadVcfBtn').click());
+    await setVisibility(p2, 'hidden'); await p2.waitForTimeout(200);
+    ok('out of view for a share the app opened: the photo is kept', (await photoState()).src.startsWith('data:image/'));
+    await setVisibility(p2, 'visible');
     ok('storage stays empty throughout', !(await p2.evaluate(() => JSON.stringify(localStorage))).includes('vCGE_secure_vault'));
     await ctx2.close();
   }
