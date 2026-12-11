@@ -694,25 +694,42 @@
                 <button type="button" class="vcge-sheet-close" data-sheet-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
             </div>
             <div class="r5-body">
+                <!-- Live preview (raven575, 21:47:20 UTC 2026-12-10: "we always need to make sure that we have a preview of the things
+                     that you're changing"): pinned at the top while Settings scrolls, built from the app's own pieces (a card, the
+                     buttons, the page and its dots), so every look setting shows here the moment it changes: theme, Light / Dark,
+                     style, text size, font, easier letters, colour help and colour type, bigger buttons, left hand, dotted
+                     background. Only to look at: it takes no taps and a screen reader skips it. -->
+                <div id="settingsPreview" class="r5-preview" aria-hidden="true" inert>
+                    <span class="r5-pv-tag">Preview</span>
+                    <div class="r5-pv-card">
+                        <b>Business card</b>
+                        <span class="r5-pv-line">This is how your words look.</span>
+                        <span class="r5-pv-marks"><i class="r5-pv-good">✓ Right</i><i class="r5-pv-stop">✗ Fix</i></span>
+                    </div>
+                    <div class="r5-pv-row"><button type="button" class="vcge-btn vcge-btn-quiet" tabindex="-1">Back</button><button type="button" class="vcge-btn vcge-btn-primary" tabindex="-1">Scan a card</button></div>
+                </div>
                 <!-- Easy / Expert (raven575, 2026-12-01): the same switch as the first-start page. Easy: one Scan button, then
                      one Check it page, then the phone's contacts. Expert: every step and choice. easy=2 in vcge_settings. -->
                 <div class="r5-group">
-                    <div class="r5-sw-row">
+                    <div id="easyModeToggleLock" class="r5-sw-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="easyModeToggle"><b>Easy mode</b><small id="easyModeHint">On: one Scan button, check what was read, save to your phone. Off (Expert): every step and choice</small></label>
+                        <button type="button" class="r5-padlock" aria-controls="easyModeToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                         <input id="easyModeToggle" type="checkbox" role="switch" class="r5-toggle" aria-describedby="easyModeHint">
                     </div>
                 </div>
                 <!-- Screen language (translation wave 1, raven575 2026-11-20; i18n.js): lang in vcge_settings. Each language
                      shows in its own name; card reading stays on the English reader in every language. -->
                 <div class="r5-group">
-                    <div class="r5-sw-row r5-font-row">
+                    <div id="langSelectLock" class="r5-sw-row r5-font-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="langSelect"><b id="langLabel">Language</b><small id="langHint">Changes the words on vCGE's screens.</small></label>
                         <select id="langSelect" class="r5-select" aria-label="Screen language" aria-describedby="langHint"></select>
+                        <button type="button" class="r5-padlock" aria-controls="langSelect" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                     </div>
                     <!-- Card reading (raven575 2026-12-01, languages plan step 3): read in vcge_settings; the models are bundled -->
-                    <div class="r5-sw-row r5-font-row">
+                    <div id="readSelectLock" class="r5-sw-row r5-font-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="readSelect"><b id="readLabel">Card reading</b><small id="readHint">The languages vCGE reads on cards. English is always on. Each one is read on this device.</small></label>
                         <select id="readSelect" class="r5-select" aria-label="Card reading languages" aria-describedby="readHint"></select>
+                        <button type="button" class="r5-padlock" aria-controls="readSelect" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                     </div>
                 </div>
                 <div class="r5-group">
@@ -720,69 +737,77 @@
                     <h4 id="appThemesLabel" class="r5-look-head"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>App look</h4>
                     <p id="appLookNote" class="r5-note r5-note-in">Changes vCGE's screens and buttons. Your card keeps its own design.</p>
                     <!-- One closed box (raven575, 2026-11-03): it shows the theme in use; a tap opens the quick picks, and More themes holds the rest -->
-                    <details id="themePicker" class="r5-picker">
+                    <div id="themeLock" class="r5-lock-row r5-lock-top r5-lockable" data-locked="1"><details id="themePicker" class="r5-picker">
                         <summary id="themeSummary" aria-describedby="appThemesLabel"><i id="themeSummarySwatch" aria-hidden="true"></i><span id="themeSummaryName">Herd</span></summary>
                         <div id="appThemes" class="r5-themes" role="group" aria-labelledby="appThemesLabel"></div>
                         <details id="moreThemes" class="r5-more"><summary>More themes</summary><div id="moreThemesGrid" class="r5-themes"></div></details>
-                    </details>
+                    </details><button type="button" class="r5-padlock" aria-controls="appThemes" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button></div>
                     <h4 id="appearanceLabel">Appearance</h4>
-                    <div id="appearanceChips" class="r5-minis" role="group" aria-labelledby="appearanceLabel">
+                    <div id="appearanceChipsLock" class="r5-lock-row r5-lockable" data-locked="1"><div id="appearanceChips" class="r5-minis" role="group" aria-labelledby="appearanceLabel">
                         <button type="button" class="r5-chip" data-v="system" aria-pressed="false">System</button><button type="button" class="r5-chip" data-v="light" aria-pressed="false">Light</button><button type="button" class="r5-chip" data-v="dark" aria-pressed="false">Dark</button>
-                    </div>
+                    </div><button type="button" class="r5-padlock" aria-controls="appearanceChips" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button></div>
                     <p id="appearanceOne" class="r5-note r5-note-in hidden">This theme comes in one version only.</p>
                     <button id="cardDesignLink" type="button" class="r5-look-link"><span aria-hidden="true">🎴</span><span>Looking for card colours? They are on the Card screen. <b>Open Card design</b></span></button>
                 </div>
                 <div class="r5-group">
                     <h4 id="styleChipsLabel">Style</h4>
-                    <div id="styleChips" class="r5-minis" role="group" aria-labelledby="styleChipsLabel" aria-describedby="styleChipsNote">
+                    <div id="styleChipsLock" class="r5-lock-row r5-lockable" data-locked="1"><div id="styleChips" class="r5-minis" role="group" aria-labelledby="styleChipsLabel" aria-describedby="styleChipsNote">
                         <button type="button" class="r5-chip" data-style="herd" aria-pressed="true">Herd</button><button type="button" class="r5-chip" data-style="material" aria-pressed="false">Material</button><button type="button" class="r5-chip" data-style="ios" aria-pressed="false">iOS</button><button type="button" class="r5-chip" data-style="windows" aria-pressed="false">Windows</button><button type="button" class="r5-chip" data-style="gnome" aria-pressed="false">GNOME</button><button type="button" class="r5-chip" data-style="kde" aria-pressed="false">KDE</button>
-                    </div>
+                    </div><button type="button" class="r5-padlock" aria-controls="styleChips" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button></div>
                     <p id="styleChipsNote" class="r5-note r5-note-in">Herd is vCGE's own look. The others follow Android, iPhone, Windows and the GNOME and KDE desktops.</p>
                 </div>
                 <div class="r5-group">
                     <h4 id="sizeLabel">Text size</h4>
-                    <div class="r5-range"><span class="r5-a-small" aria-hidden="true">A</span><input id="sizeRange" type="range" min="0" max="8" step="1" value="2" aria-labelledby="sizeLabel" aria-describedby="sizeHint"><span class="r5-a-big" aria-hidden="true">A</span></div>
+                    <div id="sizeLock" class="r5-lock-row r5-lockable" data-locked="1"><div class="r5-range"><span class="r5-a-small" aria-hidden="true">A</span><input id="sizeRange" type="range" min="0" max="8" step="1" value="2" aria-labelledby="sizeLabel" aria-describedby="sizeHint"><span class="r5-a-big" aria-hidden="true">A</span></div><button type="button" class="r5-padlock" aria-controls="sizeRange" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button></div>
                     <p id="sizeHint" class="r5-note r5-note-in">Makes the words bigger or smaller</p>
-                    <div class="r5-sw-row r5-font-row">
+                    <div id="fontSelectLock" class="r5-sw-row r5-font-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="fontSelect"><b>Font</b></label>
                         <select id="fontSelect" class="r5-select" aria-label="UI font"></select>
+                        <button type="button" class="r5-padlock" aria-controls="fontSelect" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                     </div>
                 </div>
                 <div class="r5-group">
                     <h4 id="a11yLabel">Accessibility</h4>
-                    <div class="r5-sw-row">
+                    <div id="dyslexiaToggleLock" class="r5-sw-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="dyslexiaToggle"><b>Easier-to-read letters</b><small id="dyslexiaHint">A font made for people with dyslexia</small></label>
+                        <button type="button" class="r5-padlock" aria-controls="dyslexiaToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                         <input id="dyslexiaToggle" type="checkbox" role="switch" class="r5-toggle" aria-describedby="dyslexiaHint">
                     </div>
-                    <div class="r5-sw-row">
+                    <div id="cbToggleLock" class="r5-sw-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="cbToggle"><b>Colour help</b><small id="cbHint">Adds words and marks wherever colour means something</small></label>
+                        <button type="button" class="r5-padlock" aria-controls="cbToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                         <input id="cbToggle" type="checkbox" role="switch" class="r5-toggle" aria-describedby="cbHint">
                     </div>
                     <!-- Colour vision (raven575, 2026-11-10: "the color blindness still seems to be only one option"): with
                          Colour-blind mode on, the good and stop colours move to a pair this person tells apart (cb 2 to 5) -->
-                    <div class="r5-sw-row r5-cvd-row">
+                    <div id="cvdSelectLock" class="r5-sw-row r5-cvd-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="cvdSelect"><b>Colour type</b><small id="cvdHint">Pick the colours that are hard for you to tell apart</small></label>
                         <select id="cvdSelect" aria-label="Colour vision" aria-describedby="cvdHint"></select>
+                        <button type="button" class="r5-padlock" aria-controls="cvdSelect" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                     </div>
                     <!-- Bigger buttons (was Easy touch, easy + premium step 7): on and fixed while Easy mode is on (raven575, 2026-12-01) -->
-                    <div class="r5-sw-row">
+                    <div id="easyToggleLock" class="r5-sw-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="easyToggle"><b>Bigger buttons</b><small id="easyHint">Bigger buttons, and a tap instead of a long press. Always on in Easy mode</small></label>
+                        <button type="button" class="r5-padlock" aria-controls="easyToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                         <input id="easyToggle" type="checkbox" role="switch" class="r5-toggle" aria-describedby="easyHint">
                     </div>
-                    <div class="r5-sw-row">
+                    <div id="handToggleLock" class="r5-sw-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="handToggle"><b>Left-handed</b><small>Puts the main buttons on the left</small></label>
+                        <button type="button" class="r5-padlock" aria-controls="handToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                         <input id="handToggle" type="checkbox" role="switch" class="r5-toggle">
                     </div>
                 </div>
                 <div class="r5-group">
                     <h4>Comfort</h4>
-                    <div class="r5-sw-row">
+                    <div id="texToggleLock" class="r5-sw-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="texToggle"><b>Dotted background</b><small>Off gives a plain background</small></label>
+                        <button type="button" class="r5-padlock" aria-controls="texToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                         <input id="texToggle" type="checkbox" role="switch" class="r5-toggle" checked>
                     </div>
                     <!-- Opening splash (raven575, 2026-11-11): it covers no loading, so it can be switched off (splash=1 in vcge_settings) -->
-                    <div class="r5-sw-row">
+                    <div id="splashToggleLock" class="r5-sw-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="splashToggle"><b>Logo at start</b><small>Shows the vCGE logo for 2 seconds when it opens</small></label>
+                        <button type="button" class="r5-padlock" aria-controls="splashToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                         <input id="splashToggle" type="checkbox" role="switch" class="r5-toggle" checked>
                     </div>
                     <!-- Camera sounds (HQ-0479 g11, raven575 14:30-14:31 UTC 2026-12-10): the chime and the paper slide can be switched off
@@ -800,8 +825,9 @@
                         <p id="soundNote" class="r5-note r5-note-in">The camera click can't be turned off. Some countries require a shutter sound when a phone takes a photo.</p>
                     </div>
                     <!-- Plain look: live in the Herd build (starts vCGE fresh in the Plain look); on and fixed in the Plain download -->
-                    <div class="r5-sw-row r5-plain-row">
+                    <div id="plainToggleLock" class="r5-sw-row r5-plain-row r5-lockable" data-locked="1">
                         <label class="r5-lbl" for="plainToggle"><b>Plain look</b><small id="plainNote">No animal characters or pictures. vCGE restarts to switch</small></label>
+                        <button type="button" class="r5-padlock" aria-controls="plainToggle" aria-pressed="false" aria-label="Unlock to change"><svg class="vcge-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#lock"></use></svg></button>
                         <input id="plainToggle" type="checkbox" role="switch" class="r5-toggle" aria-describedby="plainNote">
                     </div>
                     <div id="plainConfirm" class="r5-plain-confirm hidden" role="group" aria-labelledby="plainConfirmText">

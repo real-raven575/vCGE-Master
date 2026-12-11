@@ -16,7 +16,8 @@
  * raven575 picked "Padlock per control" (21:59:58 UTC 2026-12-10): each switch or slider row is its own `.r5-lockable`.
  * Markup: a row `.r5-lockable` holding a `.r5-padlock` button and its control. Locked (data-locked="1", the start),
  * the row's control is disabled, so a finger scrolling past it, a mouse wheel or a key can't change it. A tap
- * on the padlock unlocks that row only; it locks again by itself after LOCK_IDLE_MS with no change in it, or on lockAll().
+ * on the padlock unlocks that row only; it locks again by itself after LOCK_IDLE_MS with no change in it, on lockAll(), or
+ * when the Settings sheet closes.
  */
 
 export const LOCK_IDLE_MS = 30000;
@@ -26,7 +27,7 @@ const ICON = { locked: 'lock', open: 'lock-open' };
 /** Locks or unlocks one group: its controls, the padlock's pressed state, label and icon. */
 export function setLocked(group, locked) {
     group.dataset.locked = locked ? '1' : '0';
-    group.querySelectorAll(CONTROLS).forEach(c => { c.disabled = locked; });
+    group.querySelectorAll(CONTROLS).forEach(c => { c.disabled = locked || c.hasAttribute('data-fixed'); c._picture?.refresh(); });
     const pad = group.querySelector('.r5-padlock');
     if (!pad) return;
     pad.setAttribute('aria-pressed', String(!locked));
@@ -37,6 +38,19 @@ export function setLocked(group, locked) {
 
 /** True while the group is locked. */
 export const isLocked = (group) => group.dataset.locked !== '0';
+
+/**
+ * Fixes a control on or off for a reason of its own (Bigger buttons while Easy mode is on, an Appearance the theme lacks, the
+ * Plain download's Plain look). Settings code calls this instead of setting `disabled`, so unlocking a padlock never frees a
+ * control that is fixed, and lifting the fix never frees a control whose padlock is still locked.
+ */
+export function setFixed(control, fixed) {
+    control.toggleAttribute('data-fixed', !!fixed);
+    const group = control.closest('.r5-lockable');
+    control.disabled = !!fixed || (!!group && isLocked(group));
+    // A row whose every control is fixed has nothing to unlock, so its padlock steps aside
+    if (group) group.classList.toggle('is-fixed', [...group.querySelectorAll(CONTROLS)].every(c => c.hasAttribute('data-fixed')));
+}
 
 /** Wires every `.r5-lockable` group under `root`: locked at the start, the padlock toggles, idle time locks again. */
 export function initSettingLocks(root = document, { idleMs = LOCK_IDLE_MS } = {}) {
@@ -52,8 +66,18 @@ export function initSettingLocks(root = document, { idleMs = LOCK_IDLE_MS } = {}
             setLocked(group, lock);
             if (lock) clearTimeout(timer); else relockLater();
         });
-        group.addEventListener('input', relockLater);
-        group.addEventListener('change', relockLater);
+        // Any use of an open row (a slide, a switch, a chip or a swatch tap) starts its 30 s over
+        const touch = () => { if (!isLocked(group)) relockLater(); };
+        for (const type of ['input', 'change', 'click']) group.addEventListener(type, touch);
     }
-    return { lockAll: () => groups.forEach(g => setLocked(g, true)) };
+    const lockAll = () => groups.forEach(g => setLocked(g, true));
+    // Leaving Settings locks every padlock again, however it closes (its X, Back, Esc): the sheet starts its slide down
+    // (.is-closing) or is hidden at once (.hidden, reduced motion)
+    const sheet = root.getElementById?.('settingsSheet') || root.querySelector?.('#settingsSheet');
+    const View = sheet?.ownerDocument?.defaultView;
+    if (sheet && View?.MutationObserver) {
+        const leaving = () => sheet.classList.contains('is-closing') || sheet.classList.contains('hidden');
+        new View.MutationObserver(() => { if (leaving()) lockAll(); }).observe(sheet, { attributes: true, attributeFilter: ['class'] });
+    }
+    return { lockAll };
 }

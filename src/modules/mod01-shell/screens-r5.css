@@ -418,4 +418,35 @@ html[data-easy="on"] #cardCapture .r2-shutter { width: 104px; height: 104px; min
 .r5-padlock { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; border-radius: 50%; border: 1px solid var(--sh-line); background: transparent; color: var(--sh-muted); cursor: pointer; }
 .r5-padlock[aria-pressed="true"] { color: var(--sh-accent, currentColor); border-color: currentColor; }
 .r5-padlock .vcge-icon { width: 22px; height: 22px; }
-.r5-lockable[data-locked="1"] .r5-range, .r5-lockable[data-locked="1"] .r5-toggle { opacity: .55; }
+.r5-lockable[data-locked="1"] :is(.r5-range, .r5-toggle, .r5-select, select, .vcge-pick, .r5-minis, .r5-themes) { opacity: .55; }
+/* Settings retrofit (🐢 Shutout, "Padlock per control" 21:59:58 UTC 2026-12-10): a slider, chip row or theme box sits beside its
+   padlock with no second inset; the theme box keeps its padlock at the top while open; a row fixed for its own reason (Bigger
+   buttons in Easy mode, the Plain download) has nothing to unlock, so no padlock */
+.r5-lock-row > :is(.r5-range, .r5-minis) { padding-left: 0; padding-right: 0; }
+.r5-lock-row > .r5-minis { flex: 1; min-width: 0; padding-bottom: 0; }
+.r5-lock-row:has(> .r5-minis) { padding-bottom: 14px; }
+.r5-lock-row > .r5-picker { flex: 1; min-width: 0; margin-left: 0; margin-right: 0; }
+.r5-lock-top { align-items: flex-start; }
+.r5-lockable.is-fixed > .r5-padlock { display: none; }
+
+/* ---- Settings live preview (raven575 21:47:20 UTC 2026-12-10, 🐢 Shutout): a small piece of the app pinned at the top of
+   Settings. It is made of the app's own card, buttons, page colour and dots, so each look setting shows in it as it changes. */
+.r5-preview { position: sticky; top: 0; z-index: 2; margin: 0 0 18px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+    border-radius: 22px; background: var(--sh-bg); color: var(--sh-ink); box-shadow: 0 0 0 1px var(--sh-line), var(--sh-shadow);
+    overflow: hidden; isolation: isolate; font-family: var(--vcge-ui-font, 'Inter'), 'Inter', ui-sans-serif, system-ui, sans-serif; }
+html[data-tex="on"] .r5-preview::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;   /* the page's dots */
+    background-image: radial-gradient(circle, currentColor 1.25px, transparent 1.5px); background-size: 6px 6px; opacity: .085; }
+.dark .r5-preview::before { opacity: .12; }
+.r5-pv-tag { position: absolute; top: 8px; right: 14px; font: 700 .7rem var(--r5-body); letter-spacing: .08em; text-transform: uppercase; color: var(--sh-muted); }
+html[data-hand="left"] .r5-pv-tag { right: auto; left: 14px; }
+.r5-pv-card { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 14px; background: var(--sh-surface); box-shadow: 0 0 0 1px var(--sh-line); }
+.r5-pv-card b { font-size: 1rem; }
+.r5-pv-line { font-size: .9rem; color: var(--sh-muted); }
+.r5-pv-marks { display: flex; gap: 8px; margin-top: 4px; }
+.r5-pv-marks i { font: 700 .78rem var(--vcge-ui-font, 'Inter'), sans-serif; font-style: normal; padding: 2px 10px; border-radius: 999px; color: #fff; }
+.r5-pv-good { background: var(--vcge-good, var(--r5-good)); }
+.r5-pv-stop { background: var(--sh-stop); }
+.dark .r5-pv-marks i { color: #0f172a; }
+.r5-pv-row { display: flex; justify-content: flex-end; gap: 10px; }
+html[data-hand="left"] .r5-pv-row { flex-direction: row-reverse; justify-content: flex-end; }
+.r5-pv-row .vcge-btn { pointer-events: none; }
