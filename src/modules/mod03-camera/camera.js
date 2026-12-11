@@ -14,12 +14,13 @@
  */
 import { globalEventBus, Events } from '../../share/eventBus.js';
 import { isShelved } from '../mod01-shell/edition.js';
-import { visibleSourceRect, cardFrameRect, tween, nextSeen, steadyRun, STEADY_LOOKS, chipFor, quadToView, quadOrientation, outlinePoints } from './viewfinder.js';
+import { visibleSourceRect, cardFrameRect, tween, nextSeen, steadyRun, STEADY_LOOKS, chipFor, quadToView, quadOrientation, outlinePoints, cardReach, quadLongSide } from './viewfinder.js';
 import { tipSeen, rememberTipSeen } from '../mod01-shell/settings.js';
 import { findCardQuad, SMALL_SIDE } from './cardFinder.js';
 import { readyClick, playShutterClick } from './shutterClick.js';
+import { isPhotoUrl, toPhotoUrl, releasePhotoUrl } from './photoUrl.js';
 import {
-    BURST_MS, SCORE_WIDTH, KEEP, WASH_LEVEL, toLuma, sharpness, glareShare, frameScore, keepBest,
+    BURST_MS, SCORE_WIDTH, KEEP, WASH_LEVEL, toLuma, sharpness, glareShare, glareIn, cardBox, frameScore, keepBest,
     alignShift, pickAligned, medianBlend, shouldBlend, meanLuma, glareAdvice,
 } from './smartBurst.js';
 
@@ -46,6 +47,7 @@ export const HINT_FOUND = 'Hold still, then tap the shutter';
 export const HINT_BURST = 'Hold still…';
 export const HINT_TIP = 'Green shutter = card found';
 export const HINT_AUTO = 'Hold still: the photo takes itself';
+export const HINT_CLOSER = 'Move closer: fill the corners with the card';
 
 // The page's element by id, or null where there is no page (the unit tests build the camera from stand-ins)
 const byId = (id) => (typeof document !== 'undefined' ? document.getElementById(id) : null);
@@ -85,6 +87,8 @@ export class VCGEActiveCamera {
         this.stopShutterTween = null;
         this.capturedImageDataUrl = null;
         this.lastSource = null;       // 'camera' or 'upload': what Retake goes back to
+        this.shot = null;             // how the photo was made, numbers only, for the read report (HQ-0479 m1/m2, photoMeter.js)
+        this.lensCount = 0;           // how many cameras the device offers (a count only: never a name or id, Vault HQ-0481)
         this.waitingForFrame = false; // a shutter press is waiting for the camera's first picture
         this.starting = false;        // the camera has been asked for and has not answered yet
         this.pickerOpenUntil = 0;     // the photo picker was opened: a mute until then is the picker's, not another app's
@@ -98,6 +102,8 @@ export class VCGEActiveCamera {
         this.liveQuad = null;         // Scan mode: the card's corners last seen, in viewfinder pixels
         this.frameTurn = null;        // the way the card in view is held ('landscape' or 'portrait'), which the frame follows
         this.scanNext = false;        // the shot being taken came from Scan: it is cropped to the card and read at once
+        this.watchQuad = null;        // the card's corners on the last look ({quad, w, h}), for the burst to score the card only
+        this.reach = { dpi: 0, fill: 0, close: false };   // how close the card is (cardReach): the corners go green only when close
         this.autoScan = false;        // Quick Scan: Scan goes off by itself once the card holds still (steadyRun)
         this.steady = { quad: null, run: 0 };
         this.tipUntil = 0;            // the one-time shutter tip shows in the hint until then
@@ -142,6 +148,7 @@ export class VCGEActiveCamera {
             this.watchTrack(track);
             this.setupZoom(track);
             this.setupLight(track);
+            this.countLenses();
             if (!tipSeen()) { this.tipUntil = Date.now() + TIP_MS; rememberTipSeen(); }
             this.startWatch();
         } catch (err) {
@@ -446,15 +453,21 @@ export class VCGEActiveCamera {
             this.seen = nextSeen(this.seen, !!quad);
             // Scan mode: the outline follows the card; a look that misses keeps the last outline while the card still counts
             // as found (no flicker), and the frame turns to the way the card is held
-            if (quad) this.liveQuad = quadToView(quad, w, h, viewW, viewH);
-            if (!this.seen.found) this.liveQuad = null;
+            if (quad) { this.liveQuad = quadToView(quad, w, h, viewW, viewH); this.watchQuad = { quad, w, h }; }
+            if (!this.seen.found) { this.liveQuad = null; this.watchQuad = null; }
+            // Close enough to read: the card's size in video pixels (dots per inch across it), or how much of the corners it fills
+            if (this.seen.found && this.liveQuad) {
+                const frame = cardFrameRect(viewW, viewH, this.frameTurn);
+                const fill = quadLongSide(this.liveQuad) / Math.max(1, frame.width, frame.height);
+                this.reach = cardReach(this.watchQuad.quad, w, r.width, fill, this.reach.close);
+            } else if (!this.seen.found) this.reach = { dpi: 0, fill: 0, close: false };
             if (this.seen.found && quad) {
                 const turn = quadOrientation(quad);
                 if (turn !== this.frameTurn) { this.frameTurn = turn; this.layoutFrame(); }
             }
             this.showFound(this.seen.found);
             this.steady = steadyRun(this.steady, this.seen.found ? quad : null, w, h);
-            if (this.autoScan && this.steady.run >= STEADY_LOOKS) { this.steady = { quad: null, run: 0 }; this.scan(); }
+            if (this.autoScan && this.reach.close && this.steady.run >= STEADY_LOOKS) { this.steady = { quad: null, run: 0 }; this.scan(); }
         } catch {
             // A picture that cannot be read this time (a camera mid-switch) is simply looked at again next time
         }
@@ -466,15 +479,22 @@ export class VCGEActiveCamera {
         this.seen = { found: false, run: 0 };
         this.steady = { quad: null, run: 0 };
         this.liveQuad = null;
+        this.watchQuad = null;
+        this.reach = { dpi: 0, fill: 0, close: false };
         if (this.frameTurn) { this.frameTurn = null; this.layoutFrame(); }
         this.showFound(false);
     }
 
-    // Green corners and a green shutter while a card is in view; the hint and the shutter's label say the same in words.
+    // Green corners and a green shutter while a card is in view and close enough to read; a card seen but too far keeps
+    // the corners amber (.far) and says "Move closer". The hint and the shutter's label say the same in words.
     showFound(on) {
-        if (this.viewfinderArea) this.viewfinderArea.classList[on ? 'add' : 'remove']('found');
-        if (this.shutter) this.shutter.classList[on ? 'add' : 'remove']('ready');
-        if (this.hint) this.hint.textContent = on ? (this.autoScan ? HINT_AUTO : HINT_FOUND) : (Date.now() < this.tipUntil ? HINT_TIP : HINT_LOOKING);
+        const near = on && this.reach.close, far = on && !near;
+        if (this.viewfinderArea) {
+            this.viewfinderArea.classList[near ? 'add' : 'remove']('found');
+            this.viewfinderArea.classList[far ? 'add' : 'remove']('far');
+        }
+        if (this.shutter) this.shutter.classList[near ? 'add' : 'remove']('ready');
+        if (this.hint) this.hint.textContent = far ? HINT_CLOSER : on ? (this.autoScan ? HINT_AUTO : HINT_FOUND) : (Date.now() < this.tipUntil ? HINT_TIP : HINT_LOOKING);
         if (this.outline) {
             const pts = on && this.liveQuad ? outlinePoints(this.liveQuad) : '';
             const poly = this.outline.querySelector ? this.outline.querySelector('polygon') : null;
@@ -482,7 +502,7 @@ export class VCGEActiveCamera {
             if (pts) this.outline.classList.remove('hidden'); else this.outline.classList.add('hidden');
         }
         if (this.scanButton) { if (on && !this.bursting) this.scanButton.classList.remove('hidden'); else this.scanButton.classList.add('hidden'); }
-        if (this.shutterLabel) this.shutterLabel.textContent = on ? 'Card found' : (this.activeStream ? 'Looking…' : 'Camera off');
+        if (this.shutterLabel) this.shutterLabel.textContent = near ? 'Card found' : far ? 'Move closer' : (this.activeStream ? 'Looking…' : 'Camera off');
     }
 
     stopCamera() {
@@ -547,13 +567,12 @@ export class VCGEActiveCamera {
             this.toast('That photo is over 10 MB. Choose a smaller one.');
             return;
         }
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            this.capturedImageDataUrl = event.target.result;
-            this.lastSource = 'upload';
-            this.publishCapture(this.capturedImageDataUrl, 'GALLERY_IMPORT');
-        };
-        reader.readAsDataURL(file);
+        this.lastSource = 'upload';
+        this.shot = { source: 'upload' };
+        // The photo is held as binary (a blob: URL, HQ-0479 f1), never as text: its bytes go into a Blob of our own
+        file.arrayBuffer().then(bytes => {
+            this.publishCapture(URL.createObjectURL(new Blob([bytes], { type: file.type })), 'GALLERY_IMPORT');
+        }).catch(() => this.toast('That photo could not be opened. Choose another.'));
     }
 
     // The shot is the window of the sensor frame the viewfinder showed (object-fit: cover plus the digital zoom), so
@@ -582,6 +601,13 @@ export class VCGEActiveCamera {
         video.addEventListener('loadeddata', onFrame);
         video.addEventListener('resize', onFrame);
         timer = setTimeout(() => done(false), FIRST_FRAME_WAIT_MS);
+    }
+
+    // How many cameras the device offers, for the read report (HQ-0479 m1): only the count is kept, never a name or id.
+    countLenses() {
+        const md = navigator.mediaDevices;
+        if (!md || typeof md.enumerateDevices !== 'function') return;
+        md.enumerateDevices().then(list => { this.lensCount = list.filter(d => d.kind === 'videoinput').length; }).catch(() => {});
     }
 
     // Scan (raven575, 23:50 UTC 11-16, like a phone's own scanner): shown while a card is in the outline. The same Smart
@@ -614,10 +640,13 @@ export class VCGEActiveCamera {
         const small = doc.createElement('canvas');
         small.width = sw; small.height = sh;
         const sctx = small.getContext('2d', { willReadFrequently: true });
+        // Score only the card (HQ-0479 s1): the box around the corners the watch last saw, on the score copy's scale
+        const box = this.seen.found && this.watchQuad ? cardBox(this.watchQuad.quad, this.watchQuad.w, this.watchQuad.h, sw, sh) : null;
         let kept = [];
         const spare = [];                                   // canvases of dropped frames, reused for the next frame
         let frames = 0;
         const started = performance.now();
+        const watchDpi = this.seen.found && this.reach ? this.reach.dpi : null;   // how close the watch saw the card at the press
         const free = () => {
             for (const c of [...kept.map(k => k.full), ...spare, small]) c.width = c.height = 0;
             kept = []; spare.length = 0;
@@ -632,9 +661,9 @@ export class VCGEActiveCamera {
                 full.getContext('2d').drawImage(video, r.x, r.y, r.width, r.height, 0, 0, r.width, r.height);
                 sctx.drawImage(full, 0, 0, sw, sh);
                 const px = sctx.getImageData(0, 0, sw, sh).data;
-                const glare = glareShare(px);
+                const glare = glareIn(px, sw, box);
                 frames++;
-                const { dropped } = keepBest(kept, { full, px, glare, score: frameScore(sharpness(px, sw, sh), glare) }, KEEP);
+                const { dropped } = keepBest(kept, { full, px, glare, score: frameScore(sharpness(px, sw, sh, box), glare) }, KEEP);
                 if (dropped) spare.push(dropped.full);
             } catch (e) {
                 free();
@@ -676,6 +705,7 @@ export class VCGEActiveCamera {
             this.capturedImageDataUrl = this.canvasEl.toDataURL('image/png');
             this.canvasEl.width = this.canvasEl.height = 0;     // no second copy of the photo left in the canvas
             const scan = this.scanNext;
+            this.shot = { source: 'camera', frames, blended: used, burstMs: performance.now() - started, watchDpi, lenses: this.lensCount };
             free();
             this.lastSource = 'camera';
             this.closeCamera();                                 // the shot is taken; Retake opens the camera again
@@ -692,15 +722,26 @@ export class VCGEActiveCamera {
         this.openReview(dataUrl);
     }
 
-    openReview(dataUrl) {
-        if (this.reviewImage) this.reviewImage.src = dataUrl;
+    // The photo is held as a blob: URL (photoUrl.js); the one it replaces is let go of.
+    openReview(src) {
+        const url = toPhotoUrl(src);
+        if (!isPhotoUrl(url)) return;                       // only this page's own pictures: a blob: URL or a data: image
+        const old = this.reviewImage ? this.reviewImage.getAttribute('src') : null;
+        if (old && old !== url) releasePhotoUrl(old);
+        if (this.capturedImageDataUrl && this.capturedImageDataUrl !== url && this.capturedImageDataUrl !== old) releasePhotoUrl(this.capturedImageDataUrl);
+        this.capturedImageDataUrl = url;
+        if (this.reviewImage) this.reviewImage.src = url;
         if (this.reviewPanel) this.reviewPanel.classList.remove('hidden');
     }
 
     // Drops the photo: the review closes and the card goes back to Take or Upload.
     discardPhoto() {
+        const old = this.reviewImage ? this.reviewImage.getAttribute('src') : null;
+        releasePhotoUrl(old);
+        if (this.capturedImageDataUrl !== old) releasePhotoUrl(this.capturedImageDataUrl);
         this.capturedImageDataUrl = null;
         this.lastSource = null;
+        this.shot = null;
         if (this.reviewImage) this.reviewImage.removeAttribute('src');
         if (this.reviewPanel) this.reviewPanel.classList.add('hidden');
     }

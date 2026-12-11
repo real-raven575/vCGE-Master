@@ -361,9 +361,17 @@ jobs:
     needs: android
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     environment: play-upload
     steps:
+      # Only the upload script and its release notes are needed from the repo (Google's own Play API, no third-party code).
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: |
+            scripts/play-upload.mjs
+            store/play-release-notes/
+            src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (Node.js 24)
         with:
           name: vcge-play-unsigned
@@ -408,3 +416,10 @@ jobs:
           path: sideload/
           if-no-files-found: error
           retention-days: 14
+      # Auto-upload (raven575 ask 2026-12-07): the signed bundle goes to the closed testing track "alpha" as a DRAFT, after
+      # the artifact above is saved (so a failed upload still leaves the .aab to upload by hand). Never production; testers
+      # and the track's other releases are left alone. Nothing reaches testers until raven575 rolls it out in Play Console.
+      - name: Upload to Play closed testing (alpha, draft)
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/play-upload.mjs aab/*.aab alpha

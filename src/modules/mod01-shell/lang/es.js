@@ -93,8 +93,8 @@ const strings = {
     'Top-right corner of the card': 'Esquina superior derecha de la tarjeta',
     'Bottom-right corner of the card': 'Esquina inferior derecha de la tarjeta',
     'Bottom-left corner of the card': 'Esquina inferior izquierda de la tarjeta',
-    'The whole photo is read unless you move a corner. Drag the corners onto the card, or press Snap to card. Pinch the photo to zoom in. The photo stays on this device.':
-        'Se lee toda la foto salvo que muevas una esquina. Arrastra las esquinas sobre la tarjeta o pulsa Ajustar a la tarjeta. Pellizca la foto para acercarla. La foto se queda en este dispositivo.',
+    "OK finds the card's edges and reads it upright. To choose the edges yourself, drag the corners onto the card. Pinch the photo to zoom in. The photo stays on this device.":
+        'OK encuentra los bordes de la tarjeta y la lee derecha. Para elegir los bordes tú, arrastra las esquinas sobre la tarjeta. Pellizca la foto para acercarla. La foto se queda en este dispositivo.',
     'This photo is too blurry or unclear to read. Retake it closer, in good light, and hold steady.': 'Esta foto está demasiado borrosa o poco clara para leerla. Tómala de nuevo más cerca, con buena luz y sin moverte.',
     'Left': 'Izquierda',
     'Right': 'Derecha',
@@ -110,6 +110,9 @@ const strings = {
 
     // Read (Glyph)
     'Extracting…': 'Extrayendo…',
+    'Reading again so the details make sense…': 'Leyendo de nuevo para que los datos tengan sentido…',
+    'Send read report (how well this card was read)': 'Enviar informe de lectura (qué tan bien se leyó esta tarjeta)',
+    "Include the card's words (off: only right/wrong marks and letter shapes go)": 'Incluir las palabras de la tarjeta (apagado: solo marcas de bien/mal y formas de letras)',
     'Reading the card': 'Leyendo la tarjeta',
     'The photo being checked': 'La foto que se revisa',
     'Fix anything misread and pick what each line is. Nothing fills in until you go on.': 'Corrige lo que se leyó mal y elige qué es cada línea. Nada se rellena hasta que sigas.',
@@ -598,6 +601,8 @@ const strings = {
     'Hold still, then tap the shutter': 'No te muevas y toca el obturador',
     'Hold still…': 'No te muevas…',
     'Card found': 'Tarjeta encontrada',
+    'Move closer: fill the corners with the card': 'Acércate: llena las esquinas con la tarjeta',
+    'Move closer': 'Acércate',
     'Looking…': 'Buscando…',
     'Camera turned off': 'Cámara apagada',
     'Another app is using or watching your camera, so vCGE turned it off. Close the other app and try again, or upload a photo instead.':

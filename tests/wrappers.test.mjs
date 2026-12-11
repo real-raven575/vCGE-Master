@@ -357,6 +357,83 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
       && /System\.getenv\("VCGE_VERSION_CODE"\)\?\.toIntOrNull\(\)/.test(read('src-tauri/gen/android/app/build.gradle.kts')));
 }
 
+// --- Play auto-upload (scripts/play-upload.mjs, raven575 ask 2026-12-07): testing tracks only, draft only, key never printed ---
+{
+  const { checkTrack, readServiceAccount, nextReleases, upload, makeAssertion } = await import(ROOT + 'scripts/play-upload.mjs');
+  const { generateKeyPairSync, createVerify } = await import('node:crypto');
+  const ci = read('.github/workflows/ci.yml');
+  const sign = ci.slice(ci.indexOf('  play-sign:'));
+  ok('Play upload: runs only inside the protected play-sign job, after the signed .aab is saved as an artifact',
+    /node scripts\/play-upload\.mjs aab\/\*\.aab alpha/.test(sign) && sign.indexOf('play-upload.mjs aab') > sign.indexOf('name: vCGE-play-A')
+      && ci.split('secrets.PLAY_SERVICE_ACCOUNT_JSON').length - 1 === 1 && ci.indexOf('secrets.PLAY_SERVICE_ACCOUNT_JSON') > ci.indexOf('  play-sign:'));
+  ok('Play upload: no third-party upload action', !/uses: .*(upload-google-play|r0adkll|fastlane)/i.test(ci));
+  let refused = 0;
+  for (const t of ['production', 'Production', '', 'alpha2']) { try { checkTrack(t); } catch { refused++; } }
+  ok('Play upload: production (and any unknown track) is refused', refused === 4 && checkTrack('alpha') === 'alpha');
+  refused = 0;
+  for (const t of ['', 'nope', '{}', '{"type":"user"}']) { try { readServiceAccount(t); } catch { refused++; } }
+  ok('Play upload: a missing or wrong key stops before any network call', refused === 4);
+  const live = { status: 'completed', versionCodes: ['501'] };
+  const rel = nextReleases({ releases: [live, { status: 'draft', versionCodes: ['600'] }] }, 700, 'A700');
+  ok('Play upload: the live release is kept, an old draft is replaced, the new release is a draft',
+    rel.length === 2 && rel[0] === live && rel[1].status === 'draft' && rel[1].versionCodes[0] === '700');
+
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const sa = { type: 'service_account', client_email: 'ci@vcge-play.iam.gserviceaccount.com', private_key: pem };
+  const [h, b, sig] = makeAssertion(sa, 1000).split('.');
+  const claims = JSON.parse(Buffer.from(b, 'base64url'));
+  ok('Play upload: the sign-in token is RS256-signed for the Play scope only',
+    createVerify('RSA-SHA256').update(`${h}.${b}`).verify(publicKey, Buffer.from(sig, 'base64url'))
+      && claims.scope === 'https://www.googleapis.com/auth/androidpublisher' && claims.exp - claims.iat === 3600);
+
+  const calls = [], logs = [];
+  const fake = async (url, init = {}) => {
+    calls.push({ url, method: init.method || 'GET', body: init.body });
+    const reply = url.includes('oauth2') ? { access_token: 't' } : url.endsWith('/edits') ? { id: 'e1' }
+      : url.includes('/bundles') ? { versionCode: 777 } : url.includes('/tracks/') && !init.method ? { track: 'alpha', releases: [live] } : {};
+    return { ok: true, status: 200, text: async () => JSON.stringify(reply) };
+  };
+  await upload({ aab: 'x.aab', saJson: JSON.stringify(sa), fetch: fake, readFile: () => Buffer.from('aab'), log: (m) => logs.push(m) });
+  const put = calls.find(c => c.method === 'PUT');
+  const sent = JSON.parse(put.body);
+  ok('Play upload: opens an edit, uploads, sets the alpha track, then saves the edit (in that order)',
+    calls.map(c => c.method + ' ' + c.url.replace(/^https:\/\/[^/]+/, '').replace(/\?.*$/, '')).join('|') ===
+      'POST /token|POST /androidpublisher/v3/applications/app.vcge.vcge/edits|POST /upload/androidpublisher/v3/applications/app.vcge.vcge/edits/e1/bundles'
+      + '|GET /androidpublisher/v3/applications/app.vcge.vcge/edits/e1/tracks/alpha|PUT /androidpublisher/v3/applications/app.vcge.vcge/edits/e1/tracks/alpha'
+      + '|POST /androidpublisher/v3/applications/app.vcge.vcge/edits/e1:commit', calls.map(c => c.url).join(' '));
+  ok('Play upload: the track keeps the live release and adds draft 777', sent.track === 'alpha' && sent.releases.length === 2
+    && sent.releases[1].status === 'draft' && sent.releases[1].versionCodes[0] === '777');
+  ok('Play upload: never calls the testers API or production', !calls.some(c => /testers|production/.test(c.url)));
+  ok('Play upload: the key never appears in what it prints or sends outside the signed token',
+    !logs.join('').includes('PRIVATE KEY') && !calls.some(c => String(c.body).includes('PRIVATE KEY')));
+  const { readNotes, NOTES_DIR } = await import(ROOT + 'scripts/play-upload.mjs');
+  const real = readNotes(ROOT + NOTES_DIR);
+  ok('Play notes: the repo has en-US release notes within Play\'s 500 characters',
+    real.some(n => n.language === 'en-US') && real.every(n => [...n.text].length <= 500), real.map(n => n.language + ':' + [...n.text].length).join(' '));
+  ok('Play notes: CI checks out the notes folder with the upload script', /sparse-checkout: \|\n\s+scripts\/play-upload\.mjs\n\s+store\/play-release-notes\/\n\s+src-tauri\/tauri\.conf\.json/.test(sign));
+  const fakeDir = (files) => ({ exists: () => true, list: () => Object.keys(files), read: (f) => files[f.split('/').pop()] });
+  let bad = 0;
+  for (const files of [{ 'en-US.txt': 'x'.repeat(501) }, { 'en-US.txt': '  ' }, { 'english.txt': 'hi' }]) { try { readNotes('d', fakeDir(files)); } catch { bad++; } }
+  ok('Play notes: over 500 characters, empty, or a badly named file stops the upload', bad === 3);
+  ok('Play notes: no notes folder means an upload without notes', readNotes('d', { exists: () => false }).length === 0);
+  const { releaseName, appVersion } = await import(ROOT + 'scripts/play-upload.mjs');
+  const v = JSON.parse(read('src-tauri/tauri.conf.json')).version;
+  ok('Play name: releases are named like raven575\'s, "775 (0.8.1)", from the app version',
+    releaseName(775, '0.8.1') === '775 (0.8.1)' && appVersion((f) => read(f)) === v);
+  calls.length = 0;
+  await upload({ aab: 'x.aab', saJson: JSON.stringify(sa), fetch: fake, readFile: () => Buffer.from('aab'), log() {},
+    notes: [{ language: 'en-US', text: 'New: things' }], versionName: '0.8.1' });
+  const withNotes = JSON.parse(calls.find(c => c.method === 'PUT').body).releases[1];
+  ok('Play notes: the draft release carries the notes; the live release is left as it was',
+    withNotes.name === '777 (0.8.1)' && withNotes.releaseNotes?.[0]?.language === 'en-US' && withNotes.releaseNotes[0].text === 'New: things'
+      && !JSON.parse(calls.find(c => c.method === 'PUT').body).releases[0].releaseNotes);
+  let failed = '';
+  try { await upload({ aab: 'x', saJson: JSON.stringify(sa), readFile: () => Buffer.from(''), log() {},
+    fetch: async () => ({ ok: false, status: 403, text: async () => '{"error":"denied"}' }) }); } catch (e) { failed = e.message; }
+  ok('Play upload: a Google refusal fails the step with the reason', /Sign-in failed: HTTP 403/.test(failed));
+}
+
 // --- Tester welcome page (site/testers, public site only) ---
 {
   const page = read('site/testers/index.html');

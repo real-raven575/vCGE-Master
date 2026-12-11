@@ -1,0 +1,6 @@
+New in this build:
+• Names come out clean: stray marks at the edges of a line are dropped
+• Company web addresses made of initials now match the company
+• Common web-address slips like ".corn" or ".c0m" are fixed
+• No website on the card? The company email's domain is offered, marked to check
+• Send read report: share how a scan was read to help us improve it. Only shapes by default; words only if you tick the box
