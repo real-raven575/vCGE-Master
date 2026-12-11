@@ -408,3 +408,14 @@ html[data-easy="on"] #cardCapture .r2-shutter { width: 104px; height: 104px; min
 .r5-sheet .vcge-privacy p, .r5-sheet .vcge-privacy ul { margin: 0 0 6px; }
 .r5-sheet .vcge-privacy ul { padding-left: 1.2em; }
 .r5-sheet .vcge-privacy-date { color: var(--sh-muted); }
+
+/* Settings padlock (settingLock.js; raven575 21:46 UTC 2026-12-10, "Padlock per control" 21:59:58 UTC): each switch or slider row
+   is locked until its own padlock is tapped, so scrolling can't change it. Locked controls are disabled and dimmed. */
+.r5-sounds { border-top: 1px solid var(--sh-line); }
+.r5-sounds > .r5-sw-row { border-top: 0; }
+.r5-lock-row { display: flex; align-items: center; gap: 8px; padding: 0 16px; }
+.r5-lock-row > .r5-range { flex: 1; min-width: 0; }
+.r5-padlock { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; border-radius: 50%; border: 1px solid var(--sh-line); background: transparent; color: var(--sh-muted); cursor: pointer; }
+.r5-padlock[aria-pressed="true"] { color: var(--sh-accent, currentColor); border-color: currentColor; }
+.r5-padlock .vcge-icon { width: 22px; height: 22px; }
+.r5-lockable[data-locked="1"] .r5-range, .r5-lockable[data-locked="1"] .r5-toggle { opacity: .55; }
