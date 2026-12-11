@@ -203,6 +203,17 @@ async function logoMarkGone(page, sel) {
   return page.$$eval(sel, els => els.every(el => getComputedStyle(el).display === 'none' && getComputedStyle(el).backgroundImage === 'none'));
 }
 async function openVault(page) { if (!(await vaultOpen(page))) { await page.click('#navVault'); await page.waitForSelector('#vaultPage', { state: 'visible' }); } }
+// Settings padlocks (raven575 21:46:37 UTC 2026-12-10, "Padlock per control" 21:59:58 UTC): every Settings control starts locked,
+// and a person taps its padlock before using it. A test that uses a control makes the same tap first: every page's click, check,
+// selectOption and the rest do it (showsScreenFirst, below). The padlock tests tap padlocks themselves and use the mouse, so they
+// still meet the lock; a fixed control (data-fixed) is left alone.
+const tapPadlockFirst = (p, sel) => typeof sel !== 'string' ? null : p.evaluate((sel) => {
+  let el; try { el = document.querySelector(sel); } catch { return; }
+  if (!el || el.closest('.r5-padlock')) return;
+  if (el.tagName === 'LABEL' && el.htmlFor) el = document.getElementById(el.htmlFor) || el;
+  const row = el.closest('.r5-lockable');
+  if (row && row.dataset.locked !== '0' && !el.hasAttribute('data-fixed')) row.querySelector('.r5-padlock')?.click();
+}, sel).catch(() => {});
 // Settings (0.8 redo R5): a theme by its fixed code is its swatch plus, for a palette with both versions, the Appearance chip
 async function setTheme(page, code) {
   const sel = await page.evaluate((c) => { const b = [...document.querySelectorAll('#settingsSheet [data-family]')].find(x => x.dataset.light === String(c) || x.dataset.dark === String(c));
@@ -337,6 +348,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
           for (const b of document.querySelectorAll('#cardTabs .r4-tab')) { b.click(); if (el.getClientRects().length) return; }
           document.querySelector('#cardTabs .r4-tab').click();
         }, sel).catch(() => {});
+        await tapPadlockFirst(p, sel);
         return f(sel, ...rest);
       };
     }
@@ -781,7 +793,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   await page.click('#navSettings');
   ok('the cog opens Settings (0.8 sheet): theme swatches, Appearance, the six styles, text size, font, the Left-handed, colour-blind, texture and Plain look switches, and the disclaimer', await page.isVisible('#settingsSheet') && await page.isVisible('#handToggle') && await page.isVisible('#cbToggle') && await page.isVisible('#dyslexiaToggle') && await page.isVisible('#themeSummary')
     && await page.isVisible('#appearanceChips') && (await page.$$eval('#styleChips button', bs => bs.map(b => b.textContent).join())) === 'Herd,Material,iOS,Windows,GNOME,KDE'
-    && await page.isVisible('#sizeRange') && await page.isVisible('#fontSelect') && await page.isVisible('#texToggle') && await page.$eval('#plainToggle', c => c.disabled === (document.documentElement.dataset.edition === 'plain')) && (EDITION_PLAIN ? /This is the Plain edition/ : /No animal characters or pictures/).test(await text('plainNote'))
+    && await page.isVisible('#sizeRange') && await page.isVisible('#fontSelect') && await page.isVisible('#texToggle') && await page.$eval('#plainToggle', c => c.hasAttribute('data-fixed') === (document.documentElement.dataset.edition === 'plain')) && (EDITION_PLAIN ? /This is the Plain edition/ : /No animal characters or pictures/).test(await text('plainNote'))
     && (await text('settingsNote')) === 'vCGE keeps one small settings file on this device (hand, colors, theme, appearance, style, texture, font, text size, wipe time, Plain look, the opening splash, screen language, and whether you have seen the tour). Nothing you scan, upload or type is ever saved.');
   // raven575 (2026-11-03): the theme box starts closed, naming the theme in use; one tap shows the 3 quick picks, More themes stays closed
   ok('the theme box starts closed and names Herd; no swatch shows until it is opened', !(await page.$eval('#themePicker', d => d.open)) && (await text('themeSummaryName')) === 'Herd'
@@ -1003,6 +1015,43 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   await page.click('#soundVolLock .r5-padlock'); await page.click('#soundsLock .r5-padlock'); await page.waitForTimeout(50);
   const back = await snd();
   ok('g11 padlock: locked again by its padlock; the entry is back as it was', back.locked === '1' && back.swLocked === '1' && back.vol && back.sw && back.entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0', JSON.stringify(back));
+  // Settings retrofit (raven575 21:46:37 UTC 2026-12-10: settings changed by accident while scrolling; "Padlock per control"
+  // 21:59:58 UTC): every control in Settings has its own padlock. And a live preview pinned at the top (21:47:20 UTC).
+  const lockRows = () => page.evaluate(() => [...document.querySelectorAll('#settingsSheet .r5-lockable')].map(g => ({ id: g.id, locked: g.dataset.locked,
+    off: [...g.querySelectorAll('input, select, button:not(.r5-padlock)')].every(c => c.disabled) })));
+  await page.click('#settingsSheet [data-sheet-close]'); await page.waitForSelector('#settingsSheet', { state: 'hidden' });
+  await page.click('#navSettings'); await page.waitForSelector('#settingsSheet', { state: 'visible' });
+  const rows0 = await lockRows();
+  ok('Settings padlocks: closing Settings locks every row again; back in, all 18 rows are locked and their controls off', rows0.length === 18 && rows0.every(r => r.locked === '1' && r.off), JSON.stringify(rows0.filter(r => r.locked !== '1' || !r.off)));
+  const looks = () => page.evaluate(() => ({ entry: localStorage.getItem('vcge_settings'), size: document.documentElement.dataset.size, hand: document.documentElement.dataset.hand, style: document.documentElement.dataset.style }));
+  const looks0 = await looks();
+  for (const sel of ['#sizeRange', 'label[for="handToggle"]', '#styleChips [data-style="kde"]', '#langSelect']) {
+    await page.$eval(sel, el => el.scrollIntoView({ block: 'center' }));
+    const at = await page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { x: r.right - 6, y: r.top + r.height / 2 }; });
+    await page.mouse.click(at.x, at.y); await page.waitForTimeout(60);
+  }
+  ok('Settings padlocks: a tap on a locked slider, switch, style chip or drop-down changes nothing', JSON.stringify(await looks()) === JSON.stringify(looks0) && await page.$eval('#langSelect', s => !s.matches(':focus')), JSON.stringify([looks0, await looks()]));
+  const preview = () => page.evaluate(() => {
+    const p = document.getElementById('settingsPreview'), body = document.querySelector('#settingsSheet .r5-body'), r = p.getBoundingClientRect(), br = body.getBoundingClientRect();
+    return { px: parseFloat(getComputedStyle(p.querySelector('.r5-pv-card b')).fontSize), bg: getComputedStyle(p).backgroundColor, btn: getComputedStyle(p.querySelector('.vcge-btn-primary')).backgroundColor,
+      pinned: body.scrollTop > 200 && Math.abs(r.top - br.top) < 12, quiet: p.inert && p.getAttribute('aria-hidden') === 'true' && p === body.firstElementChild };
+  });
+  await page.click('#sizeLock .r5-padlock');
+  const pv0 = await preview();
+  await page.$eval('#sizeRange', el => { el.value = String(Number(el.value) + 3); el.dispatchEvent(new Event('input', { bubbles: true })); }); await page.waitForTimeout(100);
+  const pv1 = await preview(), rows1 = await lockRows();
+  ok('Settings padlocks: the text size padlock opens that slider only; the preview stays pinned at the top and shows the bigger text at once', pv1.pinned && pv1.quiet && pv1.px > pv0.px
+    && rows1.filter(r => r.locked === '0').map(r => r.id).join() === 'sizeLock', JSON.stringify({ pv0, pv1 }));
+  await page.$eval('#sizeRange', el => { el.value = String(Number(el.value) - 3); el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.click('#sizeLock .r5-padlock');
+  await page.click('#themeLock .r5-padlock');
+  await page.$eval('#themePicker', d => { d.open = true; });
+  await page.click('#appThemes [data-family="signal"]'); await page.waitForTimeout(100);
+  const pv2 = await preview();
+  ok('live preview: another theme shows in the preview as it is picked (its page colour); with Colour help on, its main button keeps the colour-help blue', pv2.bg !== pv0.bg && pv2.btn === pv0.btn, JSON.stringify({ pv0, pv2 }));
+  await page.click('#appThemes [data-family="herd"]'); await page.click('#themeLock .r5-padlock');
+  await page.$eval('#themePicker', d => { d.open = false; });
+  ok('Settings padlocks: locked again; the entry is back as it was', JSON.stringify(await looks()) === JSON.stringify(looks0) && (await lockRows()).every(r => r.locked === '1'), JSON.stringify(await looks()));
   await page.click('#appearanceChips [data-v="system"]');
   const sys = await page.evaluate(() => ({ dark: document.documentElement.classList.contains('dark'), sysDark: matchMedia('(prefers-color-scheme: dark)').matches, entry: localStorage.getItem('vcge_settings'),
     pressed: document.querySelector('#appearanceChips [aria-pressed="true"]').dataset.v, herd: document.querySelector('#appThemes [data-family="herd"]').getAttribute('aria-pressed') }));
@@ -1011,7 +1060,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   await page.click('#appearanceChips [data-v="light"]');
   ok('Appearance Light: Herd light, mode leaves the entry', !(await htmlState()).dark && (await htmlState()).entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0');
   ok(EDITION_PLAIN ? 'Plain look: in the Plain download the switch is on and fixed (that build is plain by its html line)' : 'Plain look: in the Herd build the switch is live and off (it is tried on a page of its own, below)',
-    await page.$eval('#plainToggle', c => c.checked === (document.documentElement.dataset.edition === 'plain') && c.disabled === (document.documentElement.dataset.edition === 'plain')));
+    await page.$eval('#plainToggle', c => c.checked === (document.documentElement.dataset.edition === 'plain') && c.hasAttribute('data-fixed') === (document.documentElement.dataset.edition === 'plain')));
   // Settings polish from raven575's iPad video: the cog by the title (#13) and a text size that leaves the header alone (#6)
   ok('Settings shows the cog left of its title', (await page.$eval('#settingsTitle use', u => u.getAttribute('href'))).endsWith('#settings')
     && await page.$eval('#settingsTitle', h => h.firstElementChild.tagName.toLowerCase() === 'svg'));
@@ -2158,18 +2207,18 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       return { edition: document.documentElement.dataset.edition || '', look: document.documentElement.dataset.look || '', entry: localStorage.getItem('vcge_settings'),
         nav: [...document.querySelectorAll('.deck-header button[aria-label], .vcge-dock button[aria-label]')].map(b => b.getAttribute('aria-label')).join('|'),
         samples: [...document.querySelectorAll('#fakeContactSelect option')].map(o => o.textContent).join('|'), tagline: !!document.getElementById('welcomeTagline'),
-        thanks: (document.getElementById('thankYouText') || {}).textContent || '', on: sw.checked, disabled: sw.disabled, asking: !ask.classList.contains('hidden') }; });
+        thanks: (document.getElementById('thankYouText') || {}).textContent || '', on: sw.checked, fixed: sw.hasAttribute('data-fixed'), asking: !ask.classList.contains('hidden') }; });
     const openSettings = async () => { await pP.click('#navSettings'); await pP.waitForSelector('#settingsSheet', { state: 'visible' }); };
     const flipStartsFresh = async (click) => { await Promise.all([pP.waitForNavigation({ timeout: 10000 }), pP.click(click)]); await pP.waitForTimeout(400); };
     await pP.goto(ORIGIN); await pP.waitForTimeout(300);
     const herd = await lookNow();
-    ok('Plain look: the Herd build opens in the Herd look, the switch live and off, nothing saved', herd.edition === '' && herd.look === '' && !herd.on && !herd.disabled && !herd.asking
+    ok('Plain look: the Herd build opens in the Herd look, the switch live and off, nothing saved', herd.edition === '' && herd.look === '' && !herd.on && !herd.fixed && !herd.asking
       && herd.entry === null && / \((?:Iris|Glyph)\)/.test(herd.nav) && herd.samples === sampleList() && herd.tagline, JSON.stringify(herd));
     await openSettings();
     await flipStartsFresh('label[for="plainToggle"]');
     const plainOn = await lookNow();
     ok('Plain look on with nothing in memory: no ask, vCGE starts fresh in the Plain look (look=1 saved, no pilot names, the plain samples, no tagline, "Session ended.")',
-      plainOn.edition === 'plain' && plainOn.look === 'plain' && plainOn.entry === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0;look=1' && plainOn.on && !plainOn.disabled
+      plainOn.edition === 'plain' && plainOn.look === 'plain' && plainOn.entry === 'hand=0;cb=0;theme=0;font=0;size=0;wipe=0;look=1' && plainOn.on && !plainOn.fixed
       && !/ \([A-Z][a-z]+\)/.test(plainOn.nav) && plainOn.samples === plainSamples && !plainOn.tagline && plainOn.thanks === 'Session ended.', JSON.stringify(plainOn));
     // A contact in memory: the switch asks first; Keep leaves everything as it was
     await pP.click('#navFields'); await pP.waitForTimeout(500);
@@ -4147,8 +4196,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         shownE && !easyState.page && !easyState.layer && easyState.easymode === 'on' && easyState.easy === 'on' && easyState.photo && !easyState.steps && easyState.entry === `${SEEN};easy=2`, JSON.stringify(easyState));
       // Settings shows Easy mode on, and Bigger buttons on and fixed
       await pE.evaluate(() => document.getElementById('navSettings') ? document.getElementById('navSettings').click() : null);
-      const sw = await pE.evaluate(() => ({ mode: document.getElementById('easyModeToggle').checked, big: document.getElementById('easyToggle').checked, fixed: document.getElementById('easyToggle').disabled }));
-      ok('easy mode: Settings shows Easy mode on, and Bigger buttons on and fixed', sw.mode && sw.big && sw.fixed, JSON.stringify(sw));
+      const sw = await pE.evaluate(() => ({ mode: document.getElementById('easyModeToggle').checked, big: document.getElementById('easyToggle').checked, fixed: document.getElementById('easyToggle').disabled && document.getElementById('easyToggle').hasAttribute('data-fixed'), noPadlock: getComputedStyle(document.querySelector('#easyToggleLock .r5-padlock')).display === 'none' }));
+      ok('easy mode: Settings shows Easy mode on, and Bigger buttons on and fixed, with no padlock (nothing to unlock)', sw.mode && sw.big && sw.fixed && sw.noPadlock, JSON.stringify(sw));
       await ctxE.close();
     }
     await pH.keyboard.press('Escape');
