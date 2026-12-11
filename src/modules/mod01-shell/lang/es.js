@@ -519,6 +519,12 @@ const strings = {
     'The camera click can\'t be turned off. Some countries require a shutter sound when a phone takes a photo.': 'El clic de la cámara no se puede desactivar. Algunos países exigen un sonido de obturador cuando un teléfono toma una foto.',
     'Unlock to change': 'Desbloquear para cambiar',
     'Camera sounds volume': 'Volumen de los sonidos de la cámara',
+    // The live preview at the top of Settings (raven575 21:47 UTC 2026-12-10)
+    'Preview': 'Vista previa',
+    'Business card': 'Tarjeta de presentación',
+    'This is how your words look.': 'Así se ven tus palabras.',
+    '✓ Right': '✓ Correcto',
+    '✗ Fix': '✗ Corregir',
     // Easy mode, the first-start page and Check it (raven575, 2026-12-01)
     'Easy mode': 'Modo fácil',
     'On: one Scan button, check what was read, save to your phone. Off (Expert): every step and choice': 'Activado: un botón para escanear, revisa lo leído y guárdalo en tu teléfono. Desactivado (Experto): todos los pasos y opciones',

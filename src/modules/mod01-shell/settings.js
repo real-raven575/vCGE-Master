@@ -47,6 +47,7 @@ import { THEMES, THEME_FAMILIES, themeFor, familyOf, familyCode, applyTheme } fr
 
 import { SETTINGS_KEY, isPlainLook } from './edition.js';
 import { pictureSelect } from './pictureSelect.js';
+import { setFixed } from './settingLock.js';
 import { LANGUAGES, DEFAULT_LANG, READING, DEFAULT_READING, readingModels, resolveLanguage, setLanguage } from './i18n.js';
 export { SETTINGS_KEY };
 const OLD_THEME_KEY = 'vcge_theme_preference';
@@ -303,7 +304,7 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
         if (sumSw) { sumSw.style.setProperty('--sw-a', t.vars ? t.vars.accent : ''); sumSw.style.setProperty('--sw-b', t.vars ? t.vars.bg : ''); }
         const chips = $('appearanceChips');
         pressAll(chips, '[data-v]', b => b.dataset.v === (s.mode === 1 && both ? 'system' : t.mode));
-        chips?.querySelectorAll('[data-v]').forEach(b => { b.disabled = !both && b.dataset.v !== t.mode; });
+        chips?.querySelectorAll('[data-v]').forEach(b => setFixed(b, !both && b.dataset.v !== t.mode));
         const one = $('appearanceOne');
         if (one) one.classList.toggle('hidden', both);
         pressAll($('styleChips'), '[data-style]', b => b.dataset.style === styleFor(s.style).id);
@@ -319,7 +320,7 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
         if (cb) cb.checked = s.cb >= 1;
         // Bigger buttons is on and fixed while Easy mode is on (Easy always has them)
         const easy = $('easyToggle'), easyMode = $('easyModeToggle');
-        if (easy) { easy.checked = s.easy >= 1; easy.disabled = s.easy === EASY_MODE; }
+        if (easy) { easy.checked = s.easy >= 1; setFixed(easy, s.easy === EASY_MODE); }
         if (easyMode) easyMode.checked = s.easy === EASY_MODE;
         const cvd = $('cvdSelect');
         if (cvd) { cvd.value = String(visionFor(s.cb).code); cvd._picture?.refresh(); }
@@ -471,10 +472,10 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
     if (plainSw) {
         const note = $('plainNote'), ask = $('plainConfirm');
         if (plain && !isPlainLook(doc)) {
-            plainSw.disabled = true; plainSw.checked = true;
+            setFixed(plainSw, true); plainSw.checked = true;
             if (note) note.textContent = 'This is the Plain edition: no Herd pilots or art';
         } else {
-            plainSw.disabled = false; plainSw.checked = s.look === 1;
+            setFixed(plainSw, false); plainSw.checked = s.look === 1;
             const switchLook = () => { s = { ...s, look: plainSw.checked ? 1 : 0 }; saveSettings(s); restart(); };
             const hideAsk = () => ask?.classList.add('hidden');
             plainSw.addEventListener('change', () => {
