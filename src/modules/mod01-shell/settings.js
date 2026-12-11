@@ -70,12 +70,12 @@ export const STYLES = Object.freeze([
     { code: 0, id: 'herd', name: 'Herd' }, { code: 1, id: 'material', name: 'Material' }, { code: 2, id: 'ios', name: 'iOS' },
     { code: 3, id: 'windows', name: 'Windows' }, { code: 4, id: 'gnome', name: 'GNOME' }, { code: 5, id: 'kde', name: 'KDE' }
 ]);
-export const DEFAULTS = Object.freeze({ hand: 0, cb: 0, theme: 0, font: FONT_CODES[DEFAULT_UI_FONT], size: 0, wipe: 0, mode: 0, style: 0, tex: 0, look: 0, tour: 0, splash: 0, easy: 0, tip: 0, lang: DEFAULT_LANG, read: DEFAULT_READING });
+export const DEFAULTS = Object.freeze({ hand: 0, cb: 0, theme: 0, font: FONT_CODES[DEFAULT_UI_FONT], size: 0, wipe: 0, mode: 0, style: 0, tex: 0, look: 0, tour: 0, splash: 0, easy: 0, tip: 0, lang: DEFAULT_LANG, read: DEFAULT_READING, snd: 0, vol: 5 });
 // The names every entry has carried since step 4; the 0.8 ones (mode, style, tex) are written only once they differ from
 // their defaults, so an entry nobody changed them in reads exactly as before.
 const CORE = ['hand', 'cb', 'theme', 'font', 'size', 'wipe'];
 const RANGE = { hand: 1, cb: 5, theme: Math.max(...THEMES.map(t => t.code)), font: Math.max(...Object.values(FONT_CODES)), size: Math.max(...TEXT_SIZES.map(t => t.code)),
-    wipe: Math.max(...WIPE_TIMES.map(t => t.code)), mode: 1, style: Math.max(...STYLES.map(t => t.code)), tex: 1, look: 1, tour: 1, splash: 1, easy: 2, tip: 1, lang: Math.max(...LANGUAGES.map(l => l.code)), read: Math.max(...READING.map(r => r.code)) };
+    wipe: Math.max(...WIPE_TIMES.map(t => t.code)), mode: 1, style: Math.max(...STYLES.map(t => t.code)), tex: 1, look: 1, tour: 1, splash: 1, easy: 2, tip: 1, lang: Math.max(...LANGUAGES.map(l => l.code)), read: Math.max(...READING.map(r => r.code)), snd: 1, vol: 10 };
 
 /** Colour vision (Settings > Accessibility): fixed codes, the cb setting's 2 to 5; 0 is Typical. Each moves the good and
  *  stop colours (light page, dark page) to a pair that person tells apart; colourSet.css swaps the good and stop ramps the
@@ -162,6 +162,16 @@ export function loadSettings(storage = localStorage) {
 /** Write the whole entry (one key, one line). */
 export function saveSettings(settings, storage = localStorage) {
     try { storage.setItem(SETTINGS_KEY, serializeSettings(settings)); } catch { /* storage blocked: the choice lasts this visit */ }
+}
+
+// Optional camera sounds (HQ-0479 g11, raven575's card 14:30:12 UTC 2026-12-10 and 14:31 UTC): the lock chime and the
+// paper slide can be switched off (snd=1) and have their own volume (vol 0 to 10, 5 by default). The shutter click is not
+// one of them: it can't be turned off (some countries require a shutter sound).
+export const SOUND_STEPS = 10;
+/** How loud the optional camera sounds play, 0 (off) to 1, from the saved entry. */
+export function optionalSoundLevel(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+    const s = storage ? loadSettings(storage) : DEFAULTS;
+    return s.snd === 1 ? 0 : s.vol / SOUND_STEPS;
 }
 
 /** Remove the entry: the wipe dialog's "Also delete my saved settings". */
@@ -269,7 +279,7 @@ export const dyslexiaFont = (on) => (on ? DYSLEXIA_FONT : FONT_CODES[DEFAULT_UI_
  * platform styles), #sizeRange (text size), #fontSelect, and the switches #dyslexiaToggle, #cbToggle, #handToggle, #texToggle and #splashToggle. The Vault sheet: #wipeChips (7, 10 or 15 minutes after the lock).
  */
 /** hasContacts: true while anything is held in memory (MOD02's vault); restart: starts vCGE fresh (main.js passes startFresh). */
-export function initSettings(doc = document, { hasContacts = () => false, restart = () => {} } = {}) {
+export function initSettings(doc = document, { hasContacts = () => false, restart = () => {}, previewSound = () => {} } = {}) {
     const $ = (id) => doc.getElementById(id);
     const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
     const dark = () => systemDark(win);
@@ -322,6 +332,9 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
         if (lang) lang.value = String(s.lang);
         const read = $('readSelect');
         if (read) read.value = String(s.read);
+        const sounds = $('soundsToggle'), vol = $('soundVol');
+        if (sounds) sounds.checked = s.snd === 0;
+        if (vol) { vol.value = String(s.vol); vol.setAttribute('aria-valuetext', `${s.vol * 10}%`); }
     };
 
     // Theme swatches: one per palette, its light accent over its dark page (the mock-up), grouped as in the mock-up
@@ -442,6 +455,12 @@ export function initSettings(doc = document, { hasContacts = () => false, restar
     $('dyslexiaToggle')?.addEventListener('change', (e) => set({ font: dyslexiaFont(e.target.checked) }));
     $('texToggle')?.addEventListener('change', (e) => set({ tex: e.target.checked ? 0 : 1 }));
     $('splashToggle')?.addEventListener('change', (e) => set({ splash: e.target.checked ? 0 : 1 }));
+    // Camera sounds (HQ-0479 g11): every change plays the chime as it will sound (raven575 21:47 UTC 2026-12-10: a live
+    // preview of what you're changing); moving the slider plays it at most every 250 ms.
+    let lastPreview = 0;
+    const preview = () => { const now = Date.now(); if (now - lastPreview < 250) return; lastPreview = now; previewSound(optionalSoundLevel()); };
+    $('soundsToggle')?.addEventListener('change', (e) => { set({ snd: e.target.checked ? 0 : 1 }); lastPreview = 0; preview(); });
+    $('soundVol')?.addEventListener('input', (e) => { set({ vol: Number(e.target.value) }); preview(); });
     $('easyToggle')?.addEventListener('change', (e) => set({ easy: easyCode(s.easy === EASY_MODE, e.target.checked) }));
     $('easyModeToggle')?.addEventListener('change', (e) => set({ easy: easyCode(e.target.checked, false) }));
     font?.addEventListener('change', (e) => set({ font: Number(e.target.value) }));

@@ -514,6 +514,11 @@ const strings = {
     'A font made for people with dyslexia': 'Una fuente pensada para personas con dislexia',
     'Dotted background': 'Fondo de puntos',
     'Logo at start': 'Logo al iniciar',
+    'Camera sounds': 'Sonidos de la cámara',
+    'A soft chime when the card is found, a paper slide when the photo is taken': 'Un timbre suave cuando se encuentra la tarjeta y un deslizar de papel al tomar la foto',
+    'The camera click can\'t be turned off. Some countries require a shutter sound when a phone takes a photo.': 'El clic de la cámara no se puede desactivar. Algunos países exigen un sonido de obturador cuando un teléfono toma una foto.',
+    'Unlock to change': 'Desbloquear para cambiar',
+    'Camera sounds volume': 'Volumen de los sonidos de la cámara',
     // Easy mode, the first-start page and Check it (raven575, 2026-12-01)
     'Easy mode': 'Modo fácil',
     'On: one Scan button, check what was read, save to your phone. Off (Expert): every step and choice': 'Activado: un botón para escanear, revisa lo leído y guárdalo en tu teléfono. Desactivado (Experto): todos los pasos y opciones',

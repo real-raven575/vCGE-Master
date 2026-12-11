@@ -981,6 +981,28 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   ok('Background texture off: the dot texture goes and tex=1 is saved', (await look()).tex === 'off' && !(await look()).texShown && (await look()).entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0;tex=1', JSON.stringify(await look()));
   await page.click('label[for="texToggle"]');
   ok('Background texture on again', (await look()).tex === 'on' && (await look()).texShown && (await look()).entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0');
+  // Camera sounds (HQ-0479 g11) behind a padlock (raven575 21:46 UTC 2026-12-10) with a live preview (21:47 UTC)
+  await page.evaluate(() => { window.__tones = 0; const P = window.AudioContext || window.webkitAudioContext; if (P) { const make = P.prototype.createOscillator; P.prototype.createOscillator = function () { window.__tones++; return make.call(this); }; } });
+  const snd = () => page.evaluate(() => ({ locked: document.getElementById('soundVolLock').dataset.locked, swLocked: document.getElementById('soundsLock').dataset.locked, sw: document.getElementById('soundsToggle').disabled, vol: document.getElementById('soundVol').disabled,
+    pressed: document.querySelector('#soundVolLock .r5-padlock').getAttribute('aria-pressed'), entry: localStorage.getItem('vcge_settings'), tones: window.__tones, note: document.getElementById('soundNote').textContent }));
+  const locked0 = await snd();
+  await page.$eval('#soundVol', el => el.scrollIntoView({ block: 'center' }));
+  const box = await page.$eval('#soundVol', el => { const r = el.getBoundingClientRect(); return { x: r.right - 4, y: r.top + r.height / 2 }; });
+  await page.mouse.click(box.x, box.y); await page.waitForTimeout(100);
+  const tried = await snd();
+  ok('g11 padlock: the sounds switch and the volume each start locked; a tap on the locked slider changes nothing; the click note is there', locked0.locked === '1' && locked0.swLocked === '1' && locked0.sw && locked0.vol && locked0.pressed === 'false' && tried.entry === locked0.entry
+    && /camera click can't be turned off/.test(locked0.note), JSON.stringify({ locked0, tried }));
+  await page.click('#soundVolLock .r5-padlock'); await page.waitForTimeout(50);
+  await page.$eval('#soundVol', el => { el.value = '8'; el.dispatchEvent(new Event('input', { bubbles: true })); }); await page.waitForTimeout(100);
+  const open = await snd();
+  ok('g11 padlock per control: the volume\'s own padlock unlocks only the volume; vol=8 is saved and the chime plays as a preview', open.locked === '0' && !open.vol && open.swLocked === '1' && open.sw && open.pressed === 'true' && /;vol=8$/.test(open.entry) && open.tones >= 2, JSON.stringify(open));
+  await page.click('#soundsLock .r5-padlock'); await page.click('label[for="soundsToggle"]'); await page.waitForTimeout(50);
+  ok('g11: Camera sounds off saves snd=1 (and plays nothing)', /snd=1/.test((await snd()).entry) && (await snd()).tones === open.tones, JSON.stringify(await snd()));
+  await page.click('label[for="soundsToggle"]');
+  await page.$eval('#soundVol', el => { el.value = '5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.click('#soundVolLock .r5-padlock'); await page.click('#soundsLock .r5-padlock'); await page.waitForTimeout(50);
+  const back = await snd();
+  ok('g11 padlock: locked again by its padlock; the entry is back as it was', back.locked === '1' && back.swLocked === '1' && back.vol && back.sw && back.entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0', JSON.stringify(back));
   await page.click('#appearanceChips [data-v="system"]');
   const sys = await page.evaluate(() => ({ dark: document.documentElement.classList.contains('dark'), sysDark: matchMedia('(prefers-color-scheme: dark)').matches, entry: localStorage.getItem('vcge_settings'),
     pressed: document.querySelector('#appearanceChips [aria-pressed="true"]').dataset.v, herd: document.querySelector('#appThemes [data-family="herd"]').getAttribute('aria-pressed') }));
