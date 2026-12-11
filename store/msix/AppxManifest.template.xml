@@ -21,7 +21,7 @@
   </Resources>
   <Applications>
     <Application Id="vCGE" Executable="vcge.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="vCGE" Description="Operation: Never Lose Contact"
+      <uap:VisualElements DisplayName="vCGE" Description="Scan a card once. Keep the person for good."
         BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
     </Application>
   </Applications>
