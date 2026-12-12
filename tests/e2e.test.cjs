@@ -472,7 +472,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const navNames = await page.$$eval('.deck-header button, .vcge-dock button', bs => bs.map(b => [b.id, b.getAttribute('aria-label') || '', b.title || '', (b.querySelector(':scope > span') || {}).textContent || '']));
     ok('plain edition: the top bar and the dock name each step, never a pilot, in their labels and beside their icons', navNames.every(n => !/Shutout|Ghost|Iris|Glyph|Pidge|Flipside|Checkers|Airlock/.test(n.join(' ')))
       && navNames.filter(n => n[3]).map(n => n[3]).join('|') === 'Capture|Read|Details|Card|Share|QR', JSON.stringify(navNames));
-    ok('plain edition: nothing on screen names a pilot, a MOD tag or the tagline', !/Shutout|Ghost|Iris|Glyph|Pidge|Flipside|Checkers|Airlock|Cornerstone|MOD-0|Never Lose Contact|Team vCGE/.test(await page.evaluate(() => document.body.innerText)));
+    ok('plain edition: nothing on screen names a pilot, a MOD tag or the tagline', !/Shutout|Ghost|Iris|Glyph|Pidge|Flipside|Checkers|Airlock|Cornerstone|MOD-0|Never Lose Contact|Keep the person for good|Team vCGE/.test(await page.evaluate(() => document.body.innerText)));
   }
   // 0.8 shell (Creative's mock-up): no turtle and no shell plates (shelved, raven575 2026-11-02); the head names the
   // screen, its step and its pilot; the dock lights the step in view
@@ -1368,7 +1368,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('reading: Spanish screens read English + Español; picking English reads English only and is saved as read=1',
       rd.read === 'eng+spa' && rd.opts === '0,1,2,3' && rdEn.read === 'eng' && /(^|;)read=1(;|$)/.test(rdEn.saved || '')
       && (await pL.evaluate(() => document.documentElement.dataset.read)) === 'eng+spa', JSON.stringify({ rd, rdEn }));
-    ok('language: the tagline stays "Operation: Never Lose Contact" in Spanish (Locked; plain has no tagline)', EDITION_PLAIN ? es.tagline === null || es.tagline === 'Operation: Never Lose Contact' : es.tagline === 'Operation: Never Lose Contact', es.tagline);
+    ok('language: the tagline stays "Scan a card once. Keep the person for good." in Spanish (Locked; plain has no tagline)', EDITION_PLAIN ? es.tagline === null || es.tagline === 'Scan a card once. Keep the person for good.' : es.tagline === 'Scan a card once. Keep the person for good.', es.tagline);
     await pL.click('#texToggle'); await pL.waitForTimeout(100);
     ok('language: a word a module changes later is translated too (the switch reads No once turned off)', (await pL.$eval('#texToggle', sw => sw.previousElementSibling.textContent)) === 'No');
     await pL.click('#texToggle');
@@ -1413,7 +1413,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       country: document.querySelector('#country option:checked')?.textContent, cval: document.getElementById('country').value, saved: localStorage.getItem('vcge_settings'), read: document.documentElement.dataset.read }));
     ok('language: a device set to Brazilian Portuguese opens in Português by itself (html lang pt-BR, reading English + Portuguese), nothing written for it',
       ptv.lang === 'pt-BR' && ptv.read === 'eng+por' && ptv.title === 'Configurações' && ptv.welcome === 'Escaneie um cartão. Guarde o contato.' && !/lang=/.test(ptv.saved || ''), JSON.stringify(ptv));
-    ok('language: Português keeps the tagline (Locked) and the country value in English', (EDITION_PLAIN ? ptv.tagline === null || ptv.tagline === 'Operation: Never Lose Contact' : ptv.tagline === 'Operation: Never Lose Contact')
+    ok('language: Português keeps the tagline (Locked) and the country value in English', (EDITION_PLAIN ? ptv.tagline === null || ptv.tagline === 'Scan a card once. Keep the person for good.' : ptv.tagline === 'Scan a card once. Keep the person for good.')
       && ptv.country === 'Estados Unidos' && ptv.cval === 'United States', JSON.stringify(ptv));
     await ctxP.close();
   }
@@ -4211,7 +4211,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const first = await state();
     ok('welcome: the deck opens on the Welcome card', first.welcomeCurrent && first.card === 'welcome' && !first.thanks && !first.vault, JSON.stringify(first));
     if (!EDITION_PLAIN) {
-      ok('welcome: title "Scan a card. Keep the contact." and the tagline "Operation: Never Lose Contact"', first.title === 'Scan a card. Keep the contact.' && first.tagline === 'Operation: Never Lose Contact', JSON.stringify(first));
+      ok('welcome: title "Scan a card. Keep the contact." and the tagline "Scan a card once. Keep the person for good."', first.title === 'Scan a card. Keep the contact.' && first.tagline === 'Scan a card once. Keep the person for good.', JSON.stringify(first));
       ok('welcome (0.8): Shutout waves above the title, centred', await pH.isVisible('#welcomeArt')
         && await pH.$eval('#welcomeArt', a => { const r = a.getBoundingClientRect(), t = document.getElementById('welcomeTitle').getBoundingClientRect();
           return r.height >= 100 && r.bottom <= t.top && Math.abs((r.left + r.right) / 2 - (t.left + t.right) / 2) < 2; }));

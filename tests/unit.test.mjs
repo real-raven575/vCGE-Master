@@ -2348,7 +2348,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const r2Css = fs.readFileSync(`${R}/modules/mod01-shell/screens-r2.css`, 'utf8');
   ok('logo: the Welcome card shows Shutout and the tagline, both left out in plain; "Made by" and the maker mark show in both; the Thank You logo is the bundled file',
     /<svg id="welcomeArt" class="r2-art" xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 160 160" role="img" aria-label="Shutout the Box Turtle waving">/.test(welcomeHtml)
-    && /<p id="welcomeTagline" class="r2-tag">Operation: Never Lose Contact<\/p>/.test(welcomeHtml)
+    && /<p id="welcomeTagline" class="r2-tag">Scan a card once. Keep the person for good.<\/p>/.test(welcomeHtml)
     && /if \(isPlain\(\)\) \['welcomeArt', 'welcomeTagline'\]\.forEach\(id => \{ const n = document\.getElementById\(id\); if \(n\) n\.remove\(\); \}\);/.test(fs.readFileSync(`${R}/modules/mod01-shell/welcome.js`, 'utf8'))
     && /html\[data-edition="plain"\] #welcomeArt, html\[data-edition="plain"\] #welcomeTagline \{ display: none; \}/.test(r2Css)
     && /<div class="vcge-maker"><small>Made by<\/small><span class="vcge-hoh" role="img" aria-label="Herd of Helpers"><\/span><\/div>/.test(welcomeHtml)
@@ -2611,6 +2611,15 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     const lock = fs.readFileSync(`${R}/modules/mod01-shell/settingLock.js`, 'utf8'), st = fs.readFileSync(`${R}/modules/mod01-shell/settings.js`, 'utf8');
     ok('settings padlocks: Settings code fixes controls through setFixed, never by setting disabled itself, and the sheet closing locks every row', !/\.disabled\s*=/.test(st) && (st.match(/setFixed\(/g) || []).length === 4
       && /c\.disabled = locked \|\| c\.hasAttribute\('data-fixed'\)/.test(lock) && /if \(leaving\(\)\) lockAll\(\)/.test(lock) && /contains\('is-closing'\)/.test(lock));
+  }
+  // The tagline (Locked, raven575 01:43 UTC 2026-11-23, the Herd tagline contest's winner): "Scan a card once. Keep the person for
+  // good." is the only one; the old "Operation: Never Lose Contact" is gone from the app, its docs and its store text
+  { const roots = ['index.html', 'src', 'docs', 'store', 'README.md'].map(p => `${R}/../${p}`);
+    const files = [];
+    const walk = (p) => { if (!fs.existsSync(p)) return; if (fs.statSync(p).isDirectory()) { if (!/node_modules|vendor/.test(p)) fs.readdirSync(p).forEach(n => walk(`${p}/${n}`)); } else if (/\.(html|js|mjs|css|md|json|xml|txt)$/.test(p)) files.push(p); };
+    roots.forEach(walk);
+    const old = files.filter(f => /Never Lose Contact/i.test(fs.readFileSync(f, 'utf8'))).map(f => f.slice(R.length + 4));
+    ok('tagline: only "Scan a card once. Keep the person for good." (Locked 11-23); the old tagline is nowhere in the app, docs or store text', old.length === 0 && files.length > 50, old.join());
   }
   // App themes (themes.js, theme step 1): fixed codes, readable colours, branded ones left out of plain
   const th = await import(`${R}/modules/mod01-shell/themes.js`);
@@ -3312,7 +3321,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('i18n es: Go is IR, short enough for the round Go button', pack.strings.GO === 'IR' && pack.strings.Go === 'Ir');
   const keys = Object.keys(pack.strings), vals = Object.values(pack.strings);
   ok('i18n es: every key is one folded line and every value a non-empty string', keys.every(k => k === i18n.normalize(k) && k.length) && vals.every(v => typeof v === 'string' && v.trim().length), keys.find(k => k !== i18n.normalize(k)));
-  ok('i18n es: the tagline is never translated (Locked) and the pack never says "local contact management"', !keys.includes('Operation: Never Lose Contact') && !vals.some(v => /Operation: Never Lose Contact|local contact management/i.test(v)) && i18n.translateLine(pack, 'Operation: Never Lose Contact') === null);
+  ok('i18n es: the tagline is never translated (Locked) and the pack never says "local contact management"', !keys.includes('Scan a card once. Keep the person for good.') && !vals.some(v => /Scan a card once. Keep the person for good.|local contact management/i.test(v)) && i18n.translateLine(pack, 'Scan a card once. Keep the person for good.') === null);
   ok('i18n es: the pack is pure data (no imports, network, storage or markup), and i18n.js reaches no network or storage',
     !/^import |fetch\(|localStorage|innerHTML|XMLHttpRequest/m.test(fs.readFileSync(`${R}/modules/mod01-shell/lang/es.js`, 'utf8'))
     && !/fetch\(|localStorage|sessionStorage|innerHTML|XMLHttpRequest|https?:\/\//.test(fs.readFileSync(`${R}/modules/mod01-shell/i18n.js`, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')));
@@ -3326,7 +3335,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   // Whole-page coverage (raven575 2026-12-01: keep every language current): every line the page shows has the pack's
   // words, except what stays as written on purpose (brand, font, theme-style and pilot names, numbers, file names,
   // contact data such as name prefixes, countries and states, which the pack covers in its own contexts)
-  const keepAsIs = new Set(['vCard Generator Engine (vCGE)', 'vCard Generator Engine', 'vCGE', 'Herd of Helpers', 'Team vCGE', 'Operation: Never Lose Contact', 'VC', 'A',
+  const keepAsIs = new Set(['vCard Generator Engine (vCGE)', 'vCard Generator Engine', 'vCGE', 'Herd of Helpers', 'Team vCGE', 'Scan a card once. Keep the person for good.', 'VC', 'A',
     'Herd', 'Material', 'iOS', 'Windows', 'GNOME', 'KDE', 'Inter', 'Sans (Inter)', 'Serif (Playfair)', 'Mono (Fira Code)', 'Atkinson Hyperlegible', 'Lexend', 'Tinos', 'Comic Neue', 'Macondo', 'OpenDyslexic',
     'English', 'Español', 'Português (Brasil)', 'Contact.vcf', 'Contact QR.png', 'name@example.com', 'Mr., Dr., ...', 'Jr., PhD, ...',
     'LinkedIn', 'X / Twitter', 'Facebook', 'Instagram', 'GitHub', 'YouTube', 'TikTok', 'Reddit', ...Object.keys(es.NAMES)]);
@@ -3366,7 +3375,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     && pt.contexts[1].strings['Hong Kong'] === 'Hong Kong' && !Object.values(pt.contexts[1].strings).some(v => /RAE| - /.test(v)) && i18n.translateLine(pt, 'Chad') === null);
   const ptVals = Object.values(pt.strings);
   ok('i18n pt: every value is a non-empty string; the tagline is never translated and the pack never says "local contact management"',
-    ptVals.every(v => typeof v === 'string' && v.trim().length) && !ptKeys.has('Operation: Never Lose Contact') && !ptVals.some(v => /Operation: Never Lose Contact|local contact management|gerenciamento local de contatos/i.test(v)) && i18n.translateLine(pt, 'Operation: Never Lose Contact') === null);
+    ptVals.every(v => typeof v === 'string' && v.trim().length) && !ptKeys.has('Scan a card once. Keep the person for good.') && !ptVals.some(v => /Scan a card once. Keep the person for good.|local contact management|gerenciamento local de contatos/i.test(v)) && i18n.translateLine(pt, 'Scan a card once. Keep the person for good.') === null);
   ok('i18n pt: the pack is pure data (no imports, network, storage or markup)', !/^import |fetch\(|localStorage|innerHTML|XMLHttpRequest/m.test(fs.readFileSync(`${R}/modules/mod01-shell/lang/pt.js`, 'utf8')));
   ok('i18n es: the welcome and Settings disclaimers name the screen language among the saved settings', html.includes('splash, tour seen, language)') && html.includes('the opening splash, screen language, and whether'));
 }
