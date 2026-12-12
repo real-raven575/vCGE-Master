@@ -4,7 +4,7 @@
  *
  * Each key is an English line exactly as the screen shows it (spaces folded, see i18n.js normalize); each value is what
  * shows instead. Brazilian Portuguese, informal "você", short like the English. A line missing here stays in English.
- * Not in here on purpose: the tagline "Operation: Never Lose Contact" (Locked), brand and font names, the state list,
+ * Not in here on purpose: the tagline "Scan a card once. Keep the person for good." (Locked), brand and font names, the state list,
  * and the name prefixes and suffixes (those are contact data that go into the vCard).
  * Pilot names stay in English with the animal in Portuguese beside them (raven575, 2026-11-20): NAMES builds those lines.
  */

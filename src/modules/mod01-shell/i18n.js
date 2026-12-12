@@ -10,7 +10,7 @@
  * entry is never a blank or broken screen. English back on puts every swapped line back as it was.
  *
  * Never translated: anything inside [translate="no"]; the contact itself (the vCard is built from the contact, never from
- * the screen, so a translated label can never reach the file); the tagline "Operation: Never Lose Contact" (Locked); and
+ * the screen, so a translated label can never reach the file); the tagline "Scan a card once. Keep the person for good." (Locked); and
  * <option> values (an option without a value keeps its English text as its value, so code reading .value sees no change).
  * Pilot names stay in English with the animal in the screen's language beside them, "Shutout (la Tortuga de caja)"
  * (raven575, 2026-11-20): a pack's names table builds those lines.
