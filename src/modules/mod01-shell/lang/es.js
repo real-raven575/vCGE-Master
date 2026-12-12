@@ -4,7 +4,7 @@
  *
  * Each key is an English line exactly as the screen shows it (spaces folded, see i18n.js normalize); each value is what
  * shows instead. Neutral Latin American Spanish, informal "tú", short like the English. A line missing here stays in
- * English. Not in here on purpose: the tagline "Operation: Never Lose Contact" (Locked), brand and font names, the
+ * English. Not in here on purpose: the tagline "Scan a card once. Keep the person for good." (Locked), brand and font names, the
  * country and state lists, and the name prefixes and suffixes (those are contact data that go into the vCard).
  * Pilot names stay in English with the animal in Spanish beside them (raven575, 2026-11-20): NAMES builds those lines.
  */

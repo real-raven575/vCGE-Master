@@ -272,7 +272,7 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
       && ms.features.every(f => f.length <= 200) && ms.searchTerms.length <= 7);
   const all = JSON.stringify(listing);
   ok('Store: the tagline leads both descriptions',
-    play.fullDescription.startsWith('Operation: Never Lose Contact') && ms.description.startsWith('Operation: Never Lose Contact'));
+    play.fullDescription.startsWith('Scan a card once. Keep the person for good.') && ms.description.startsWith('Scan a card once. Keep the person for good.'));
   ok('Store: no banned wording ("local contact management") and no emoji in the Play title',
     !/local contact management/i.test(all) && !/\p{Extended_Pictographic}/u.test(play.title));
   ok('Store: package name and copyright match the app', read('src-tauri/tauri.conf.json').includes('"identifier": "app.vcge.vcge"')
