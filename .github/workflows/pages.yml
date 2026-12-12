@@ -37,7 +37,7 @@ jobs:
       # The Terms of Service page (site/terms, raven575 2026-11-29 for the Play trader form) is public-site only too.
       - name: Terms of Service page
         run: cp -r site/terms dist/terms
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
