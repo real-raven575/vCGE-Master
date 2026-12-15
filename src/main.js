@@ -876,7 +876,9 @@ async function readPrintedOrHandwritten(toRead, onStatus, tryHandwriting) {
     const printedSense = printed ? senseOf(printed.lines) : -1;
     console.log(`[vCGE] Printed or handwritten: sense ${printedSense} printed, ${hwSense} handwritten`);
     if (hwSense >= HANDWRITING_MIN_SENSE && hwSense > printedSense) return hw;
-    if (failed) throw failed;
+    // Both readers have now tried the photo, each turned every way, so the turned retries below are skipped: on a slow
+    // phone they only made the wait for the advice longer (Firefox CI 2026-12-15: past 90 s).
+    if (failed) throw Object.assign(failed, { bothReaders: true });
     return printed;
 }
 async function runOcr(how) {
@@ -965,7 +967,7 @@ async function runOcr(how) {
             return;
         }
         console.error('[vCGE] OCR failed:', e);
-        if (e && e.code === 'OCR_UNREADABLE' && turnsTried < 2 && !ocrStoppedByUser && !$('cropReviewModal').classList.contains('hidden')) {
+        if (e && e.code === 'OCR_UNREADABLE' && !e.bothReaders && turnsTried < 2 && !ocrStoppedByUser && !$('cropReviewModal').classList.contains('hidden')) {
             // A quarter turn right, then (from there) a half turn back to a quarter turn left; each is snapped to the card again
             turnsTried++;
             await turnPhoto(turnsTried === 1 ? 1 : -1, turnsTried === 1 ? 1 : 2);
