@@ -13,7 +13,9 @@
  * I was trying to scroll"). Built first for the camera sounds (HQ-0479 g11, 🐈 Iris); 🐢 Shutout extends it to every
  * Settings group.
  *
- * raven575 picked "Padlock per control" (21:59:58 UTC 2026-12-10): each switch or slider row is its own `.r5-lockable`.
+ * raven575 picked "Padlock per control" (21:59:58 UTC 2026-12-10), then narrowed it (17:54 UTC 2026-12-15: "Settings in vCGE
+ * don't need locks unless there is a dial or slider"): only a slider or dial row is a `.r5-lockable`; switches, drop-downs
+ * and buttons change with one tap and carry no padlock.
  * Markup: a row `.r5-lockable` holding a `.r5-padlock` button and its control. Locked (data-locked="1", the start),
  * the row's control is disabled, so a finger scrolling past it, a mouse wheel or a key can't change it. A tap
  * on the padlock unlocks that row only; it locks again by itself after LOCK_IDLE_MS with no change in it, on lockAll(), or

@@ -203,8 +203,8 @@ async function logoMarkGone(page, sel) {
   return page.$$eval(sel, els => els.every(el => getComputedStyle(el).display === 'none' && getComputedStyle(el).backgroundImage === 'none'));
 }
 async function openVault(page) { if (!(await vaultOpen(page))) { await page.click('#navVault'); await page.waitForSelector('#vaultPage', { state: 'visible' }); } }
-// Settings padlocks (raven575 21:46:37 UTC 2026-12-10, "Padlock per control" 21:59:58 UTC): every Settings control starts locked,
-// and a person taps its padlock before using it. A test that uses a control makes the same tap first: every page's click, check,
+// Settings padlocks (raven575 21:46:37 UTC 2026-12-10, "Padlock per control" 21:59:58 UTC; sliders and dials only since 17:54 UTC
+// 2026-12-15): every Settings slider starts locked, and a person taps its padlock before using it. A test that uses a control makes the same tap first: every page's click, check,
 // selectOption and the rest do it (showsScreenFirst, below). The padlock tests tap padlocks themselves and use the mouse, so they
 // still meet the lock; a fixed control (data-fixed) is left alone.
 const tapPadlockFirst = (p, sel) => typeof sel !== 'string' ? null : p.evaluate((sel) => {
@@ -989,44 +989,55 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   ok('Background texture off: the dot texture goes and tex=1 is saved', (await look()).tex === 'off' && !(await look()).texShown && (await look()).entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0;tex=1', JSON.stringify(await look()));
   await page.click('label[for="texToggle"]');
   ok('Background texture on again', (await look()).tex === 'on' && (await look()).texShown && (await look()).entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0');
-  // Camera sounds (HQ-0479 g11) behind a padlock (raven575 21:46 UTC 2026-12-10) with a live preview (21:47 UTC)
+  // Camera sounds (HQ-0479 g11): the volume slider behind a padlock (raven575 21:46 UTC 2026-12-10), the switch free (sliders only,
+  // 17:54 UTC 2026-12-15), with a live preview (21:47 UTC)
   await page.evaluate(() => { window.__tones = 0; const P = window.AudioContext || window.webkitAudioContext; if (P) { const make = P.prototype.createOscillator; P.prototype.createOscillator = function () { window.__tones++; return make.call(this); }; } });
-  const snd = () => page.evaluate(() => ({ locked: document.getElementById('soundVolLock').dataset.locked, swLocked: document.getElementById('soundsLock').dataset.locked, sw: document.getElementById('soundsToggle').disabled, vol: document.getElementById('soundVol').disabled,
+  const snd = () => page.evaluate(() => ({ locked: document.getElementById('soundVolLock').dataset.locked, swPadlock: !!document.getElementById('soundsToggle').closest('.r5-lockable') || !!document.querySelector('[aria-controls="soundsToggle"]'), sw: document.getElementById('soundsToggle').disabled, vol: document.getElementById('soundVol').disabled,
     pressed: document.querySelector('#soundVolLock .r5-padlock').getAttribute('aria-pressed'), entry: localStorage.getItem('vcge_settings'), tones: window.__tones, note: document.getElementById('soundNote').textContent }));
   const locked0 = await snd();
   await page.$eval('#soundVol', el => el.scrollIntoView({ block: 'center' }));
   const box = await page.$eval('#soundVol', el => { const r = el.getBoundingClientRect(); return { x: r.right - 4, y: r.top + r.height / 2 }; });
   await page.mouse.click(box.x, box.y); await page.waitForTimeout(100);
   const tried = await snd();
-  ok('g11 padlock: the sounds switch and the volume each start locked; a tap on the locked slider changes nothing; the click note is there', locked0.locked === '1' && locked0.swLocked === '1' && locked0.sw && locked0.vol && locked0.pressed === 'false' && tried.entry === locked0.entry
+  ok('g11 padlock: the volume starts locked and the sounds switch has no padlock; a tap on the locked slider changes nothing; the click note is there', locked0.locked === '1' && !locked0.swPadlock && !locked0.sw && locked0.vol && locked0.pressed === 'false' && tried.entry === locked0.entry
     && /camera click can't be turned off/.test(locked0.note), JSON.stringify({ locked0, tried }));
   await page.click('#soundVolLock .r5-padlock'); await page.waitForTimeout(50);
   await page.$eval('#soundVol', el => { el.value = '8'; el.dispatchEvent(new Event('input', { bubbles: true })); }); await page.waitForTimeout(100);
   const open = await snd();
-  ok('g11 padlock per control: the volume\'s own padlock unlocks only the volume; vol=8 is saved and the chime plays as a preview', open.locked === '0' && !open.vol && open.swLocked === '1' && open.sw && open.pressed === 'true' && /;vol=8$/.test(open.entry) && open.tones >= 2, JSON.stringify(open));
-  await page.click('#soundsLock .r5-padlock'); await page.click('label[for="soundsToggle"]'); await page.waitForTimeout(50);
-  ok('g11: Camera sounds off saves snd=1 (and plays nothing)', /snd=1/.test((await snd()).entry) && (await snd()).tones === open.tones, JSON.stringify(await snd()));
+  ok('g11 padlock: the volume\'s own padlock unlocks it; vol=8 is saved and the chime plays as a preview', open.locked === '0' && !open.vol && !open.sw && open.pressed === 'true' && /;vol=8$/.test(open.entry) && open.tones >= 2, JSON.stringify(open));
+  await page.click('label[for="soundsToggle"]'); await page.waitForTimeout(50);
+  ok('g11: Camera sounds off with one tap (no padlock) saves snd=1 (and plays nothing)', /snd=1/.test((await snd()).entry) && (await snd()).tones === open.tones, JSON.stringify(await snd()));
   await page.click('label[for="soundsToggle"]');
   await page.$eval('#soundVol', el => { el.value = '5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
-  await page.click('#soundVolLock .r5-padlock'); await page.click('#soundsLock .r5-padlock'); await page.waitForTimeout(50);
+  await page.click('#soundVolLock .r5-padlock'); await page.waitForTimeout(50);
   const back = await snd();
-  ok('g11 padlock: locked again by its padlock; the entry is back as it was', back.locked === '1' && back.swLocked === '1' && back.vol && back.sw && back.entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0', JSON.stringify(back));
+  ok('g11 padlock: locked again by its padlock; the entry is back as it was', back.locked === '1' && back.vol && !back.sw && back.entry === 'hand=0;cb=1;theme=1;font=2;size=0;wipe=0', JSON.stringify(back));
   // Settings retrofit (raven575 21:46:37 UTC 2026-12-10: settings changed by accident while scrolling; "Padlock per control"
-  // 21:59:58 UTC): every control in Settings has its own padlock. And a live preview pinned at the top (21:47:20 UTC).
+  // 21:59:58 UTC; narrowed 17:54 UTC 2026-12-15 to sliders and dials): only the sliders keep a padlock. And a live preview pinned
+  // at the top (21:47:20 UTC).
   const lockRows = () => page.evaluate(() => [...document.querySelectorAll('#settingsSheet .r5-lockable')].map(g => ({ id: g.id, locked: g.dataset.locked,
     off: [...g.querySelectorAll('input, select, button:not(.r5-padlock)')].every(c => c.disabled) })));
   await page.click('#settingsSheet [data-sheet-close]'); await page.waitForSelector('#settingsSheet', { state: 'hidden' });
   await page.click('#navSettings'); await page.waitForSelector('#settingsSheet', { state: 'visible' });
   const rows0 = await lockRows();
-  ok('Settings padlocks: closing Settings locks every row again; back in, all 18 rows are locked and their controls off', rows0.length === 18 && rows0.every(r => r.locked === '1' && r.off), JSON.stringify(rows0.filter(r => r.locked !== '1' || !r.off)));
+  ok('Settings padlocks: closing Settings locks every slider again; back in, the 2 slider rows (text size, volume) are locked and off', rows0.map(r => r.id).join() === 'sizeLock,soundVolLock' && rows0.every(r => r.locked === '1' && r.off), JSON.stringify(rows0.filter(r => r.locked !== '1' || !r.off)));
   const looks = () => page.evaluate(() => ({ entry: localStorage.getItem('vcge_settings'), size: document.documentElement.dataset.size, hand: document.documentElement.dataset.hand, style: document.documentElement.dataset.style }));
   const looks0 = await looks();
-  for (const sel of ['#sizeRange', 'label[for="handToggle"]', '#styleChips [data-style="kde"]', '#langSelect']) {
-    await page.$eval(sel, el => el.scrollIntoView({ block: 'center' }));
+  const tapAt = async (sel) => { await page.$eval(sel, el => el.scrollIntoView({ block: 'center' }));
     const at = await page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { x: r.right - 6, y: r.top + r.height / 2 }; });
-    await page.mouse.click(at.x, at.y); await page.waitForTimeout(60);
-  }
-  ok('Settings padlocks: a tap on a locked slider, switch, style chip or drop-down changes nothing', JSON.stringify(await looks()) === JSON.stringify(looks0) && await page.$eval('#langSelect', s => !s.matches(':focus')), JSON.stringify([looks0, await looks()]));
+    await page.mouse.click(at.x, at.y); await page.waitForTimeout(60); };
+  await tapAt('#sizeRange');
+  ok('Settings padlocks: a tap on the locked text size slider changes nothing', JSON.stringify(await looks()) === JSON.stringify(looks0), JSON.stringify([looks0, await looks()]));
+  const free = await page.evaluate(() => ['handToggle', 'langSelect', 'fontSelect', 'easyModeToggle', 'dyslexiaToggle', 'cbToggle', 'texToggle', 'splashToggle', 'soundsToggle']
+    .map(id => document.getElementById(id)).concat([...document.querySelectorAll('#styleChips .r5-chip, #appearanceChips .r5-chip')])
+    .filter(c => c.disabled || c.closest('.r5-lockable')).map(c => c.id || c.textContent));
+  await page.click('label[for="handToggle"]'); await page.waitForTimeout(60);
+  const hand1 = (await looks()).hand;
+  await page.click('#styleChips [data-style="kde"]'); await page.waitForTimeout(60);
+  const style1 = (await looks()).style;
+  ok('Settings (12-15): switches, drop-downs and chips have no padlock; one tap on Left-handed or a style chip changes it at once', free.length === 0 && hand1 !== looks0.hand && style1 === 'kde', JSON.stringify({ free, hand1, style1 }));
+  await page.click('label[for="handToggle"]'); await page.click('#styleChips [data-style="herd"]'); await page.waitForTimeout(60);
+  ok('Settings (12-15): tapped back, the entry is as it was', JSON.stringify(await looks()) === JSON.stringify(looks0), JSON.stringify([looks0, await looks()]));
   const preview = () => page.evaluate(() => {
     const p = document.getElementById('settingsPreview'), body = document.querySelector('#settingsSheet .r5-body'), r = p.getBoundingClientRect(), br = body.getBoundingClientRect();
     return { px: parseFloat(getComputedStyle(p.querySelector('.r5-pv-card b')).fontSize), bg: getComputedStyle(p).backgroundColor, btn: getComputedStyle(p.querySelector('.vcge-btn-primary')).backgroundColor,
@@ -1040,12 +1051,11 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     && rows1.filter(r => r.locked === '0').map(r => r.id).join() === 'sizeLock', JSON.stringify({ pv0, pv1 }));
   await page.$eval('#sizeRange', el => { el.value = String(Number(el.value) - 3); el.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.click('#sizeLock .r5-padlock');
-  await page.click('#themeLock .r5-padlock');
   await page.$eval('#themePicker', d => { d.open = true; });
   await page.click('#appThemes [data-family="signal"]'); await page.waitForTimeout(100);
   const pv2 = await preview();
   ok('live preview: another theme shows in the preview as it is picked (its page colour); with Colour help on, its main button keeps the colour-help blue', pv2.bg !== pv0.bg && pv2.btn === pv0.btn, JSON.stringify({ pv0, pv2 }));
-  await page.click('#appThemes [data-family="herd"]'); await page.click('#themeLock .r5-padlock');
+  await page.click('#appThemes [data-family="herd"]');
   await page.$eval('#themePicker', d => { d.open = false; });
   ok('Settings padlocks: locked again; the entry is back as it was', JSON.stringify(await looks()) === JSON.stringify(looks0) && (await lockRows()).every(r => r.locked === '1'), JSON.stringify(await looks()));
   await page.click('#appearanceChips [data-v="system"]');
@@ -4181,8 +4191,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         shownE && !easyState.page && !easyState.layer && easyState.easymode === 'on' && easyState.easy === 'on' && easyState.photo && !easyState.steps && easyState.entry === `${SEEN};easy=2`, JSON.stringify(easyState));
       // Settings shows Easy mode on, and Bigger buttons on and fixed
       await pE.evaluate(() => document.getElementById('navSettings') ? document.getElementById('navSettings').click() : null);
-      const sw = await pE.evaluate(() => ({ mode: document.getElementById('easyModeToggle').checked, big: document.getElementById('easyToggle').checked, fixed: document.getElementById('easyToggle').disabled && document.getElementById('easyToggle').hasAttribute('data-fixed'), noPadlock: getComputedStyle(document.querySelector('#easyToggleLock .r5-padlock')).display === 'none' }));
-      ok('easy mode: Settings shows Easy mode on, and Bigger buttons on and fixed, with no padlock (nothing to unlock)', sw.mode && sw.big && sw.fixed && sw.noPadlock, JSON.stringify(sw));
+      const sw = await pE.evaluate(() => ({ mode: document.getElementById('easyModeToggle').checked, big: document.getElementById('easyToggle').checked, fixed: document.getElementById('easyToggle').disabled && document.getElementById('easyToggle').hasAttribute('data-fixed'), noPadlock: !document.getElementById('easyToggle').closest('.r5-lockable') && !document.querySelector('[aria-controls="easyToggle"]') }));
+      ok('easy mode: Settings shows Easy mode on, and Bigger buttons on and fixed, with no padlock', sw.mode && sw.big && sw.fixed && sw.noPadlock, JSON.stringify(sw));
       await ctxE.close();
     }
     await pH.keyboard.press('Escape');

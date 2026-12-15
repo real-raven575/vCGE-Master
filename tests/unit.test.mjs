@@ -2596,15 +2596,18 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('settings: the only storage key named in the code is the settings key (plus the old theme key it removes)', [...code.matchAll(/(?:getItem|setItem|removeItem)\((\w+)/g)].every(m => m[1] === 'SETTINGS_KEY' || m[1] === 'OLD_THEME_KEY'));
   ok('settings: the Settings sheet and the Welcome card carry the one-file disclaimer', fs.readFileSync(`${R}/../index.html`, 'utf8').includes('vCGE keeps one small settings file on this device (hand, colors, theme, appearance, style, texture, font, text size, wipe time, Plain look, the opening splash, screen language, and whether you have seen the tour). Nothing you scan, upload or type is ever saved.')
     && /<section id="cardWelcome"[\s\S]*?remembers none of your sensitive data[\s\S]*?<\/section>/.test(fs.readFileSync(`${R}/../index.html`, 'utf8')) && !fs.existsSync(`${R}/modules/mod01-shell/themeManager.js`));
-  // Settings padlocks (raven575 21:46:37 UTC 2026-12-10, "Padlock per control" 21:59:58 UTC): every setting in the sheet sits in
-  // its own locked row with its own padlock; the live preview (21:47:20 UTC) is pinned first and only to look at
+  // Settings padlocks (raven575 21:46:37 UTC 2026-12-10, "Padlock per control" 21:59:58 UTC; narrowed 17:54 UTC 2026-12-15:
+  // "Settings in vCGE don't need locks unless there is a dial or slider"): only the sliders sit in a locked row with their own
+  // padlock; switches, drop-downs, chip rows and the theme box have none. The live preview (21:47:20 UTC) is pinned first.
   { const html = fs.readFileSync(`${R}/../index.html`, 'utf8');
     const sheet = html.slice(html.indexOf('<div id="settingsSheet"'), html.indexOf('<div id="settingsAbout"'));
     const rows = sheet.split(/(?=<div id="\w+" class="[^"]*\br5-lockable\b)/).slice(1);
     const controls = [...sheet.matchAll(/<(?:input|select) id="(\w+)"/g)].map(m => m[1]).concat(['appearanceChips', 'styleChips', 'appThemes']);
+    const sliders = [...sheet.matchAll(/<input id="(\w+)" type="range"/g)].map(m => m[1]);
     const padFor = controls.map(id => rows.filter(r => r.includes(`id="${id}"`) && r.includes(`class="r5-padlock" aria-controls="${id}"`)).length);
-    ok('settings padlocks: each of the 18 Settings controls (switches, sliders, dropdowns, chip rows, the theme box) has its own locked row and padlock', controls.length === 18 && padFor.every(n => n === 1)
-      && (sheet.match(/class="r5-padlock"/g) || []).length === 18 && (sheet.match(/r5-lockable" data-locked="1"/g) || []).length === 18, JSON.stringify(controls.filter((c, i) => padFor[i] !== 1)));
+    ok('settings padlocks (12-15): of the 18 Settings controls only the 2 sliders (text size, sounds volume) have a locked row and padlock; switches, drop-downs, chips and the theme box have none',
+      controls.length === 18 && sliders.join() === 'sizeRange,soundVol' && controls.every((c, i) => padFor[i] === (sliders.includes(c) ? 1 : 0))
+      && (sheet.match(/class="r5-padlock"/g) || []).length === 2 && (sheet.match(/r5-lockable" data-locked="1"/g) || []).length === 2, JSON.stringify(controls.filter((c, i) => padFor[i] !== (sliders.includes(c) ? 1 : 0))));
     const pv = sheet.slice(sheet.indexOf('<div id="settingsPreview"'));
     ok('settings preview: pinned first in the Settings body, hidden from screen readers and inert, made of the app\'s own buttons', /<div class="r5-body">\s*<!--[\s\S]*?-->\s*<div id="settingsPreview" class="r5-preview" aria-hidden="true" inert>/.test(sheet)
       && /vcge-btn vcge-btn-primary" tabindex="-1"/.test(pv.slice(0, 1200)) && /\.r5-preview \{ position: sticky; top: 0;/.test(fs.readFileSync(`${R}/modules/mod01-shell/screens-r5.css`, 'utf8')));
