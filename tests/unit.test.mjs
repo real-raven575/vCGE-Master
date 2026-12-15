@@ -3912,5 +3912,60 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('m1/m2: the read report carries the meter only when given', withMeter.capture && withMeter.capture.dpi === 300 && !('capture' in readReport(lines, lines, { at: 'T' })));
 }
 
+// raven575's phone run (2026-12-15): a logo of two bars left of the name and pronoun lines was read as a "T" in front of
+// both ("T Dane Grams", "T he/him/his"). "T" is a real label letter ("T 555..."), so it was kept. Made-up card lines.
+{
+  const det = await import(`${R}/modules/mod04-ocr/iconDetector.js`);
+  ok('12-15 stray T: only a phone, email or web line takes a label letter',
+    det.takesLabel('555 201 0147') && det.takesLabel('rowan@example.org') && det.takesLabel('example.org/join') && det.takesLabel('www.example.org')
+    && !det.takesLabel('Rowan Ellery') && !det.takesLabel('he/him/his') && !det.takesLabel('Vice President, Outreach') && !det.takesLabel('Suite 12'));
+  const W = 1000, H = 400, gray = new Uint8Array(W * H).fill(255);   // a blank page: no icon or label shape to find
+  const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  const w = (text, x0, y0, x1, confidence = 90) => ({ text, confidence, bbox: box(x0, y0, x1, y0 + 20) });
+  const line = (...words) => ({ text: words.map(x => x.text).join(' '), words, bbox: box(words[0].bbox.x0, words[0].bbox.y0, words[words.length - 1].bbox.x1, words[0].bbox.y0 + 20) });
+  const got = det.detectLineIcons(gray, W, H, [
+    line(w('T', 100, 20, 112), w('Rowan', 140, 20, 220), w('Ellery', 228, 20, 300)),
+    line(w('T', 100, 60, 112), w('she/her/hers', 140, 60, 300)),
+    line(w('T', 100, 100, 112), w('555-201-0147', 140, 100, 300)),
+    line(w('E', 100, 140, 112), w('rowan@example.org', 140, 140, 340)),
+    line(w('T.', 100, 180, 116), w('Rowan', 140, 180, 220))
+  ], []).map(l => l.text);
+  ok('12-15 stray T: dropped before a name and a pronoun line, kept before a phone and an email, "T." (an initial) kept',
+    got.join('|') === 'Rowan Ellery|she/her/hers|T 555-201-0147|E rowan@example.org|T. Rowan', got.join('|'));
+  const alone = det.detectLineIcons(gray, W, H, [
+    line(w('T', 100, 20, 112)), line(w('Rowan', 140, 20, 220), w('Ellery', 228, 20, 300)),
+    line(w('M', 100, 60, 112)), line(w('555-201-0148', 140, 60, 300))
+  ], []).map(l => l.text).filter(Boolean);
+  ok('12-15 stray T: a lone "T" read as its own line is not glued onto the name beside it, an "M" still goes on its phone',
+    alone.join('|') === 'Rowan Ellery|M 555-201-0148', alone.join('|'));
+}
+
+// raven575's phone run (2026-12-15), rest of the card: the company's words stacked one to a line left of the contact
+// lines ("HUMAN" / "RIGHTS" / "CAMPAIGN"), each on the same row as an email or web line. Made-up names and domains.
+{
+  const order = await import(`${R}/modules/mod04-ocr/readingOrder.js`);
+  const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  const w = (text, x0, y0, x1) => ({ text, bbox: box(x0, y0, x1, y0 + 20) });
+  const line = (...ws) => ({ text: ws.map(x => x.text).join(' '), words: ws, bbox: box(ws[0].bbox.x0, ws[0].bbox.y0, ws[ws.length - 1].bbox.x1, ws[0].bbox.y0 + 20) });
+  const split = order.splitWideGaps([line(w('HARBOR', 20, 100, 120), w('@', 300, 100, 316), w('rowan.ellery@hrcoalition.org', 324, 100, 600)),
+    line(w('Tel', 300, 140, 340), w('555-201-0147', 420, 140, 560)), line(w('Director,', 300, 180, 400), w('Outreach', 410, 180, 500))]);
+  ok('12-15 wide gap: a logo word and a contact line on one row become two lines; a label and its value, and a normal line, stay whole',
+    split.map(l => l.text).join('|') === 'HARBOR|@ rowan.ellery@hrcoalition.org|Tel 555-201-0147|Director, Outreach' && split[1].bbox.x0 === 300 && split[1].words.length === 2, split.map(l => l.text).join('|'));
+  ok('12-15 wide gap: lines without word boxes pass through', order.splitWideGaps([{ text: 'Rowan Ellery' }])[0].text === 'Rowan Ellery');
+
+  const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const mapper = new fm.ContactFormMapper();
+  const fill = (texts) => { const lines = mapper.classifyLines(texts.map(text => ({ text }))); return { lines, f: mapper.buildFields(lines).fields }; };
+  for (const glued of ['HARBOR @ rowan.ellery@hrcoalition.org', 'HARBOR@rowan.ellery@hrcoalition.org']) {
+    const { f } = fill(['Rowan Ellery', glued]);
+    ok(`12-15 email: a logo word glued in front by a misread icon is not taken for the user name (${glued})`, f.emails.length === 1 && f.emails[0].value === 'rowan.ellery@hrcoalition.org', JSON.stringify(f.emails));
+  }
+  ok('12-15 email: spaces around the @ are still mended', fill(['Rowan Ellery', 'rowan.ellery @ hrcoalition.org']).f.emails[0].value === 'rowan.ellery@hrcoalition.org');
+  const stacked = fill(['Rowan Ellery', 'Director, Outreach', 'HARBOR', 'RIVERS', 'COALITION', '555-201-0147', 'rowan.ellery@hrcoalition.org', 'hrcoalition.org/join']);
+  ok('12-15 company: one word to a line that spells the domain by first letters is one company line',
+    stacked.f.organization === 'Harbor Rivers Coalition' && stacked.lines.filter(l => /^(RIVERS|COALITION)$/.test(l.text)).every(l => l.role === 'ignore'), stacked.f.organization);
+  ok('12-15 company: two words that spell the domain whole beat the first word alone', fill(['Rowan Ellery', 'NORTH', 'WIND', 'rowan@northwind.com']).f.organization === 'North Wind');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail ? 1 : 0;

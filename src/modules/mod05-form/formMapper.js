@@ -261,6 +261,10 @@ export class ContactFormMapper {
         });
         if (title && title.score > 0) { title.line.role = 'jobTitle'; title.line.text = fixTitleSpelling(dropStrayLetter(title.line.text)); }
 
+        // A company name stacked one word to a line beside the logo ("HUMAN" / "RIGHTS" / "CAMPAIGN" at hrc.org:
+        // raven575's phone run 2026-12-15) is one line when its words, in order, spell the web or email domain.
+        if (domain) joinStackedWords(lines, domain, free);
+
         // Company: suffixes (Inc, LLC...) or a match with the web/email domain. Without a convincing line, buildFields
         // derives the company from the domain; a weak line is used only when there is no domain either.
         let org = null;
@@ -1096,8 +1100,14 @@ function findEmail(text) {
     const t = repairAddressText(text).replace(/[©®]/g, '@').replace(/\s*\(\s*at\s*\)\s*|\s*\[\s*at\s*\]\s*/gi, '@')
         // A bracket or bar the reader put against the @ ("sam(@example.com", made-up card bench 2026-11-21) is dropped.
         .replace(/(?<=[A-Za-z0-9])[(\[{|](?=@)|(?<=@)[)\]}|]/g, '');
+    // A whole email with no slips wins first: logo letters beside it on the same row, with an icon read as "@", gave
+    // "HUMAN @ dane.grams@example.org" (raven575's phone run 2026-12-15) and the loose match below took "HUMAN@dane.grams".
+    for (const tight of t.matchAll(/(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![A-Za-z0-9@-])/g)) {
+        if (EMAIL_TLD_RE.test(tight[2])) return `${tight[1]}@${tight[2]}`;
+    }
     const m = t.match(/([A-Za-z0-9._%+-]+)\s*@\s*([A-Za-z0-9-]+(?:\s*[.,]\s*[A-Za-z0-9-]+|\s+[A-Za-z]{2,6}\b)*)/);
     if (!m) return '';
+    if (t.slice(m.index + m[0].length).trimStart().startsWith('@')) return '';   // the "domain" is the next email's user name
     const domain = m[2].replace(/\s*[.,]\s*/g, '.').replace(/\s+/g, '.').replace(/\.+$/, '');
     if (!EMAIL_TLD_RE.test(domain)) return '';
     return `${m[1]}@${domain}`;
@@ -1402,6 +1412,33 @@ function isWordy(text) {
     const chars = text.replace(/\s/g, '');
     const letters = (chars.match(/[A-Za-z]/g) || []).length;
     return chars.length >= 3 && letters / chars.length >= 0.8 && /[A-Za-z]{3,}/.test(text) && !/[()\/\\|{}<>]/.test(text);
+}
+
+/** Up to this many one-word lines, one under another, can spell the company. */
+export const STACK_MAX_LINES = 4;
+
+/**
+ * Joins one-word lines that follow each other (same column) into the first of them when together they spell the
+ * domain (in full or by first letters, domainMatches) and no shorter run does; the others are set aside. In place.
+ */
+export function joinStackedWords(lines, domain, free = (l) => l.role === null) {
+    const oneWord = (l) => l && free(l) && /^[A-Za-z&'-]{2,}$/.test(l.text);
+    for (let i = 0; i < lines.length; i++) {
+        if (!oneWord(lines[i]) || squashName(domain).length < 3) continue;
+        // A word that already spells the domain on its own ("NORTH" at north.com) joins only when the run spells it
+        // whole ("NORTH" "WIND" at northwind.com) or by its first letters.
+        const alone = domainMatches(lines[i].text, domain), dom = squashName(domain);
+        for (let k = 2; k <= STACK_MAX_LINES && i + k <= lines.length; k++) {
+            const run = lines.slice(i, i + k);
+            if (!run.every(l => oneWord(l) && l.column === lines[i].column)) break;
+            const text = run.map(l => l.text).join(' ');
+            if (!(alone ? squashName(text) === dom || initialsMatch(text, dom) : domainMatches(text, domain))) continue;
+            const joined = /[a-z]/.test(text) ? text : titleCaseCaps(text);
+            Object.assign(lines[i], { text: joined, body: joined });
+            run.slice(1).forEach(l => { l.role = 'ignore'; l.lone = true; });
+            break;
+        }
+    }
 }
 
 /** Company name from the web address (preferred) or the email domain, unless it is a personal mail provider. */
