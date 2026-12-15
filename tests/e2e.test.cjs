@@ -1031,12 +1031,12 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
   const free = await page.evaluate(() => ['handToggle', 'langSelect', 'fontSelect', 'easyModeToggle', 'dyslexiaToggle', 'cbToggle', 'texToggle', 'splashToggle', 'soundsToggle']
     .map(id => document.getElementById(id)).concat([...document.querySelectorAll('#styleChips .r5-chip, #appearanceChips .r5-chip')])
     .filter(c => c.disabled || c.closest('.r5-lockable')).map(c => c.id || c.textContent));
-  await tapAt('label[for="handToggle"]');
+  await page.click('label[for="handToggle"]'); await page.waitForTimeout(60);
   const hand1 = (await looks()).hand;
-  await tapAt('#styleChips [data-style="kde"]');
+  await page.click('#styleChips [data-style="kde"]'); await page.waitForTimeout(60);
   const style1 = (await looks()).style;
   ok('Settings (12-15): switches, drop-downs and chips have no padlock; one tap on Left-handed or a style chip changes it at once', free.length === 0 && hand1 !== looks0.hand && style1 === 'kde', JSON.stringify({ free, hand1, style1 }));
-  await tapAt('label[for="handToggle"]'); await tapAt('#styleChips [data-style="herd"]');
+  await page.click('label[for="handToggle"]'); await page.click('#styleChips [data-style="herd"]'); await page.waitForTimeout(60);
   ok('Settings (12-15): tapped back, the entry is as it was', JSON.stringify(await looks()) === JSON.stringify(looks0), JSON.stringify([looks0, await looks()]));
   const preview = () => page.evaluate(() => {
     const p = document.getElementById('settingsPreview'), body = document.querySelector('#settingsSheet .r5-body'), r = p.getBoundingClientRect(), br = body.getBoundingClientRect();
