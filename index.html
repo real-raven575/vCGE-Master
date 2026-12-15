@@ -481,6 +481,14 @@
                 <p class="vcge-sr-only" aria-live="polite">Card colour: <span id="currentPaletteLabel">Ocean Blue</span></p>
                 <div class="r4-tip r4-logo">
                     <p class="r4-tip-line"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/></svg><span>Add a logo. You will see a safe-area guide so the rounded corners never clip it.</span></p>
+                    <!-- The logo from the card (raven575, 2026-11-16): the reader's guess, cut from the photo in colour
+                         (vault slot logoGuess); it goes on the card only on a tap (card3dView.js offerLogoGuess). First in the panel, so
+                         a tall card on a big phone never pushes it out of sight (raven575's phone run, 2026-12-15) -->
+                    <div id="logoGuessRow" class="r4-guess hidden" role="group" aria-labelledby="logoGuessName">
+                        <span class="r4-guess-prev"><img id="logoGuessImg" alt=""></span>
+                        <span class="r4-guess-text"><b id="logoGuessName">Logo from your card</b><small>Found on the photo. Tap Use it to put it on the card.</small></span>
+                        <button id="useLogoGuessBtn" type="button" class="r4-pill r4-guess-use">Use it</button>
+                    </div>
                     <!-- Logo (MOD06): upload on the right with the preview; Remove on the far left, away from it.
                          Remove logo asks first (raven575, 2026-10-17 test): No keeps it, Yes removes it -->
                     <div class="r4-logo-row">
@@ -494,13 +502,6 @@
                             <div id="formAvatarPreview" class="w-11 h-11"></div>
                             <label class="r4-pill r4-upload">Logo<input id="avatarUpload" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" class="hidden"></label>
                         </div>
-                    </div>
-                    <!-- The logo from the card (raven575, 2026-11-16): the reader's guess, cut from the photo in colour
-                         (vault slot logoGuess); it goes on the card only on a tap (card3dView.js offerLogoGuess) -->
-                    <div id="logoGuessRow" class="r4-guess hidden" role="group" aria-labelledby="logoGuessName">
-                        <span class="r4-guess-prev"><img id="logoGuessImg" alt=""></span>
-                        <span class="r4-guess-text"><b id="logoGuessName">Logo from your card</b><small>Found on the photo. Tap Use it to put it on the card.</small></span>
-                        <button id="useLogoGuessBtn" type="button" class="r4-pill r4-guess-use">Use it</button>
                     </div>
                 </div>
                 <section class="r4-group" aria-labelledby="r4StyleHead">

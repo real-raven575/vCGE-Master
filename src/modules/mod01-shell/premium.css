@@ -101,7 +101,8 @@ html[data-style="herd"] #cardCard :is(button, label).r4-pill:not(.r4-pill-stop) 
     background-image: var(--ctl-face); box-shadow: var(--ctl-hi), var(--ctl-ring), var(--ctl-lo);
     transition: transform var(--ctl-press) var(--ease-out), box-shadow var(--ctl-press) var(--ease-out), background-color 200ms;
 }
-html[data-style="herd"] #cardCard :is(button, label).r4-pill:not(.r4-pill-stop):not(.r4-upload) { background-color: var(--sh-surface); }
+/* (not the coloured pills: Use it on the logo from the card, and Yes, remove: a surface face hid Use it's dark words) */
+html[data-style="herd"] #cardCard :is(button, label).r4-pill:not(.r4-pill-stop):not(.r4-upload):not(.r4-guess-use):not(.r4-pill-danger) { background-color: var(--sh-surface); }
 html[data-style="herd"] #cardCard :is(button, label).r4-pill:not(.r4-pill-stop):active { transform: translateY(1px); box-shadow: var(--ctl-ring), var(--ctl-glow); }
 
 /* ---- Drop-down boxes: the browser's own arrow gives way to the picture drop-downs' chevron, in its own even slot ---- */
