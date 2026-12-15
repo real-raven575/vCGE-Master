@@ -81,6 +81,18 @@ export class ContactFormMapper {
             });
         const free = (line) => line.role === null;
 
+        // Pronouns ("he/him/his", "Pronouns: she/her", "Dana Lee (they/them)": raven575's phone run 2026-12-15): a line
+        // of only pronouns is Pronouns; pronouns in brackets at the end of a line are split off onto a line of their own.
+        for (let i = 0; i < lines.length; i++) {
+            const tail = lines[i].text.match(PRONOUNS_TAIL);
+            if (tail && !PRONOUNS_LINE.test(lines[i].text)) {
+                const rest = lines[i].text.slice(0, tail.index).trim();
+                Object.assign(lines[i], { text: rest, ...splitLabel(rest) });
+                lines.splice(i + 1, 0, { ...lines[i], text: tail[1], body: tail[1], label: null, icon: null, role: 'pronouns' });
+                i++;
+            } else if (PRONOUNS_LINE.test(lines[i].text)) Object.assign(lines[i], { role: 'pronouns', icon: null });
+        }
+
         // A printed list ("SERVICES INCLUDE: • Light Industrial • Office Services ...") is kept in Notes, never taken for
         // the name or the company (raven575's phone run, 2026-12-07: "Light Industrial" was the name, "Office Services"
         // the company). Its bullets were read as icons, so its lines lose their icons too (cardSense.js findListLines).
@@ -446,6 +458,7 @@ export class ContactFormMapper {
                     if (!fields.firstName) Object.assign(fields, parseName(t));
                     break;
                 case 'jobTitle': setOnce('jobTitle', t); break;
+                case 'pronouns': setOnce('pronouns', pronounsOf(t) || t); break;
                 case 'organization': setOnce('organization', t); break;
                 case 'email': emailValues.push(findEmail(t) || body); break;
                 case 'website': {
@@ -560,7 +573,7 @@ export const LINE_ROLES = Object.freeze([
     ['name', 'Name'], ['jobTitle', 'Job title'], ['organization', 'Company'], ['phone', 'Phone (type from label)'],
     ['phoneWork', 'Work phone'], ['phoneMobile', 'Mobile phone'], ['phoneHome', 'Home phone'], ['phoneFax', 'Fax'],
     ['email', 'Email'], ['website', 'Website / social'], ['street', 'Street'], ['unit', 'Apt / suite / unit'],
-    ['cityStateZip', 'City / State / ZIP'], ['address', 'Whole address'], ['notes', 'Notes'], ['ignore', 'Ignore']
+    ['cityStateZip', 'City / State / ZIP'], ['address', 'Whole address'], ['pronouns', 'Pronouns'], ['notes', 'Notes'], ['ignore', 'Ignore']
 ]);
 
 // ---- Context clues for parseOCRText ----------------------------------------------------------------------------
@@ -1412,6 +1425,19 @@ function isWordy(text) {
     const chars = text.replace(/\s/g, '');
     const letters = (chars.match(/[A-Za-z]/g) || []).length;
     return chars.length >= 3 && letters / chars.length >= 0.8 && /[A-Za-z]{3,}/.test(text) && !/[()\/\\|{}<>]/.test(text);
+}
+
+// Pronouns as people write them: two or three of these words joined by slashes, alone on a line (an optional
+// "Pronouns:" before them) or in brackets at the end of one.
+const PRONOUN = '(?:he|him|his|she|her|hers|they|them|their|theirs|ze|zir|zirs|hir|hirs|xe|xem|xyr|xyrs|ey|em|eir|any|all|ask)';
+const PRONOUN_SET = `${PRONOUN}(?:\\s*\\/\\s*${PRONOUN}){1,3}`;
+const PRONOUNS_LINE = new RegExp(`^[([]?\\s*(?:pronouns?\\s*[:\\-]?\\s*)?(${PRONOUN_SET})\\s*[)\\]]?$`, 'i');
+const PRONOUNS_TAIL = new RegExp(`\\s*[([]\\s*(${PRONOUN_SET})\\s*[)\\]]\\s*$`, 'i');
+
+/** The pronouns in a line ("Pronouns: She / Her" -> "she/her"), or '' when the line is not only pronouns. */
+export function pronounsOf(text) {
+    const m = String(text || '').trim().match(PRONOUNS_LINE) || String(text || '').match(PRONOUNS_TAIL);
+    return m ? m[1].toLowerCase().replace(/\s*\/\s*/g, '/') : '';
 }
 
 /** Up to this many one-word lines, one under another, can spell the company. */

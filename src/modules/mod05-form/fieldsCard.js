@@ -30,7 +30,7 @@ export const DONE_LABEL = "Everything's correct";
 export const STAMP_MS = 180;                    // the FILED stamp's press, start to rest
 export const UNKNOWN_TITLE = 'Unknown: tap to file';
 export const UNKNOWN_HELP = 'Lines the reader could not place. Tap one, then tap the box it belongs in.';
-export const MORE_FIELDS = Object.freeze(['namePrefix', 'nameSuffix', 'middleName', 'nickname', 'birthday']);   // behind "+ Add a field"
+export const MORE_FIELDS = Object.freeze(['namePrefix', 'nameSuffix', 'middleName', 'nickname', 'pronouns', 'birthday']);   // behind "+ Add a field"
 
 const $ = (id) => document.getElementById(id);
 const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -209,7 +209,7 @@ const SLOT_ICONS = Object.freeze({
 });
 // Which box gets which tab: a box's own label, or the heading of its group (phones, emails, websites, address)
 export const SLOT_OF = Object.freeze({
-    namePrefix: 'name', firstName: 'name', middleName: 'name', lastName: 'name', nameSuffix: 'name', nickname: 'name',
+    namePrefix: 'name', firstName: 'name', middleName: 'name', lastName: 'name', nameSuffix: 'name', nickname: 'name', pronouns: 'name',
     jobTitle: 'title', organization: 'co', notes: 'note', categories: 'note',
     phoneList: 'tel', emailList: 'mail', websiteList: 'web', street: 'addr'
 });

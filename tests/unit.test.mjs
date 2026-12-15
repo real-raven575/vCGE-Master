@@ -2801,7 +2801,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('F2: the stamp press is 180 ms in the code and the style sheet, and reduce motion turns it off', fc.STAMP_MS === 180 && /\.fields-ok\.is-stamping \.fields-stamp \{ animation: fields-stamp 180ms/.test(fieldsCss)
     && /prefers-reduced-motion: reduce\) \{\s*\.fields-ok\.is-stamping \.fields-stamp \{ animation: none; \}/.test(fieldsCss));
   ok('F1/F2: the plain edition hides the tabs and the stamp', fieldsCss.includes('html[data-edition="plain"] .fields-slot, html[data-edition="plain"] .fields-stamp { display: none; }'));
-  ok('0.8 "+ Add a field": the rarer boxes are prefix, suffix, middle name, nickname and birthday', fc.MORE_FIELDS.join() === 'namePrefix,nameSuffix,middleName,nickname,birthday');
+  ok('0.8 "+ Add a field": the rarer boxes are prefix, suffix, middle name, nickname, pronouns (12-15) and birthday', fc.MORE_FIELDS.join() === 'namePrefix,nameSuffix,middleName,nickname,pronouns,birthday');
   ok('0.8 "+ Add a field": the boxes show once pressed open, or while one holds something (spaces do not count)', !fc.moreFieldsShown(false, ['', '  ', undefined]) && fc.moreFieldsShown(true, []) && fc.moreFieldsShown(false, ['', 'Dr.']));
   {
     const html = (await import('node:fs')).readFileSync(`${R}/../index.html`, 'utf8');
@@ -3965,6 +3965,36 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('12-15 company: one word to a line that spells the domain by first letters is one company line',
     stacked.f.organization === 'Harbor Rivers Coalition' && stacked.lines.filter(l => /^(RIVERS|COALITION)$/.test(l.text)).every(l => l.role === 'ignore'), stacked.f.organization);
   ok('12-15 company: two words that spell the domain whole beat the first word alone', fill(['Rowan Ellery', 'NORTH', 'WIND', 'rowan@northwind.com']).f.organization === 'North Wind');
+}
+
+// Pronouns (raven575, 2026-12-15: "we also need a spot for pronouns"): read off the card, a Details field, and in the
+// .vcf as PRONOUNS plus the first line of the note (most contact apps do not read PRONOUNS yet). Made-up names.
+{
+  const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const mapper = new fm.ContactFormMapper();
+  const fill = (texts) => { const lines = mapper.classifyLines(texts.map(text => ({ text }))); return { lines, f: mapper.buildFields(lines).fields }; };
+  const a = fill(['Rowan Ellery', 'he/him/his', '555-201-0147']);
+  ok('12-15 pronouns: a line of only pronouns is Pronouns and fills the field', a.lines[1].role === 'pronouns' && a.f.pronouns === 'he/him/his' && a.f.firstName === 'Rowan', JSON.stringify(a.f.pronouns));
+  const b = fill(['Rowan Ellery (they/them)', 'rowan@northwind.com']);
+  ok('12-15 pronouns: pronouns in brackets after the name come off the name line', b.f.firstName === 'Rowan' && b.f.lastName === 'Ellery' && b.f.pronouns === 'they/them', JSON.stringify([b.f.firstName, b.f.lastName, b.f.pronouns]));
+  ok('12-15 pronouns: "Pronouns: She / Her" is tidied to she/her', fill(['Rowan Ellery', 'Pronouns: She / Her', '555-201-0147']).f.pronouns === 'she/her');
+  const c = fill(['Rowan Ellery', 'Hers Truly Bakery', 'and/or', '555-201-0147']);
+  ok('12-15 pronouns: a company with a pronoun word in it, and other slashed words, are not pronouns', !c.f.pronouns && c.lines.every(l => l.role !== 'pronouns'), JSON.stringify(c.lines.map(l => l.role)));
+  ok('12-15 pronouns: Pronouns is a role the review offers', fm.LINE_ROLES.some(([k]) => k === 'pronouns'));
+  const { formatVCard } = await import(`${R}/share/vcardFormatter.js`);
+  const { CONTACT_FIELDS } = await import(`${R}/share/cardSchema.js`);
+  const vcf = formatVCard({ firstName: 'Rowan', lastName: 'Ellery', pronouns: 'they/them', notes: 'met at the expo' });
+  ok('12-15 pronouns: the .vcf has a PRONOUNS line and the note starts with them', /\nPRONOUNS:they\/them\r?\n/.test(vcf) && /\nNOTE:Pronouns: they\/them\\nmet at the expo/.test(vcf) && CONTACT_FIELDS.includes('pronouns'), vcf);
+  ok('12-15 pronouns: no pronouns, no PRONOUNS line and the note as before', !/PRONOUNS/.test(formatVCard({ firstName: 'Rowan', notes: 'met at the expo' })) && /NOTE:met at the expo/.test(formatVCard({ firstName: 'Rowan', notes: 'met at the expo' })));
+}
+
+// Printed or handwritten, found by the app (raven575, 2026-12-15): the handwriting reader's reading of a mirrored card
+// came back sure of itself and was junk; it must not count as writing. Made-up note text.
+{
+  const rq = await import(`${R}/modules/mod04-ocr/readingQuality.js`);
+  ok('12-15 writing check: a real note counts as writing', rq.looksLikeWriting([{ text: 'Juniper Vale meets' }, { text: 'call 555 0119 today' }, { text: 'Tuesday at noon by the river' }, { text: 'juniper@example.org' }]));
+  ok('12-15 writing check: letter shapes from a mirrored card do not', !rq.looksLikeWriting([{ text: 'S9IS5nI00 SIUSM' }, { text: 'Dniii9snipra to lotasvia' }, { text: 'IAIO-CCC (SIE) I+' }, { text: 'moz. bniiwrltion(Os9l55roQ. Siusm' }]));
+  ok('12-15 writing check: nothing read is not writing', !rq.looksLikeWriting([]) && !rq.looksLikeWriting([{ text: '555 0119' }]));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
