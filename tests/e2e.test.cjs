@@ -4462,6 +4462,17 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         onCard: !!document.querySelector('#formAvatarPreview :is(img, svg)'), btn: Math.round(document.getElementById('useLogoGuessBtn').getBoundingClientRect().height) }; });
     ok('logo from the card: after a read, the Logo tab offers the logo it found, as a colour picture at the photo\'s own size (not yet on the card)',
       offered.shown && offered.src === 'data:image/png;base64,' && offered.w >= 170 && offered.h >= 170 && offered.w <= 1024 && !offered.onCard && offered.btn >= 44, JSON.stringify(offered));
+    // Use it can be read (raven575's phone run, 2026-12-15: the Herd style's pill face hid its dark words on a dark
+    // pill, so the offer looked gone) and the offer comes first in the Logo panel, above the upload row
+    const look = await pG.evaluate(() => {
+      const rgb = (c) => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+      const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const btn = document.getElementById('useLogoGuessBtn'), cs = getComputedStyle(btn);
+      const [a, b] = [lum(rgb(cs.color)), lum(rgb(cs.backgroundColor))].sort((x, y) => y - x);
+      const row = document.getElementById('logoGuessRow'), upload = document.querySelector('#cardCard .r4-logo-row');
+      return { contrast: Math.round((a + 0.05) / (b + 0.05) * 10) / 10, rowAbove: row.getBoundingClientRect().bottom <= upload.getBoundingClientRect().top + 1, style: document.documentElement.dataset.style || '' };
+    });
+    ok('logo from the card: Use it is readable (4.5:1 or more) and the offer sits above the upload row', look.contrast >= 4.5 && look.rowAbove, JSON.stringify(look));
     // Its colours are the photo's: the top of the disc is the card's red, not a trace or a grey copy
     const redness = await pG.evaluate(() => { const img = document.getElementById('logoGuessImg'), c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
       const x = c.getContext('2d'); x.drawImage(img, 0, 0); const d = x.getImageData(Math.round(c.width / 2), Math.round(c.height * 0.25), 1, 1).data; return [d[0], d[1], d[2]]; });
