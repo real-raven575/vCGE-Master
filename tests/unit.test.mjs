@@ -3997,6 +3997,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const rq = await import(`${R}/modules/mod04-ocr/readingQuality.js`);
   ok('12-15 writing check: a real note counts as writing', rq.looksLikeWriting([{ text: 'Juniper Vale meets' }, { text: 'call 555 0119 today' }, { text: 'Tuesday at noon by the river' }, { text: 'juniper@example.org' }]));
   ok('12-15 writing check: letter shapes from a mirrored card do not', !rq.looksLikeWriting([{ text: 'S9IS5nI00 SIUSM' }, { text: 'Dniii9snipra to lotasvia' }, { text: 'IAIO-CCC (SIE) I+' }, { text: 'moz. bniiwrltion(Os9l55roQ. Siusm' }]));
+  ok('12-15 writing check: a reading with fewer junk words has the higher share', rq.writingShare([{ text: 'Juniper Vale meets' }]) === 1 && rq.writingShare([{ text: 'AlniperV af mets' }]) === 0.5 && rq.writingShare([]) === 0);
   ok('12-15 writing check: nothing read is not writing', !rq.looksLikeWriting([]) && !rq.looksLikeWriting([{ text: '555 0119' }]));
 }
 

@@ -89,9 +89,14 @@ function junkWord(word) {
  * are judged; numbers, emails and web addresses always pass.
  */
 export function looksLikeWriting(lines) {
+    return writingShare(lines) >= WRITING_WORD_SHARE;
+}
+
+/** The share (0 to 1) of a reading's words of 3+ letters that look like words; 0 when it has none. */
+export function writingShare(lines) {
     const words = (lines || []).flatMap(l => String(l && l.text || '').split(/\s+/)).filter(w => (w.match(/[A-Za-z]/g) || []).length >= 3);
-    if (!words.length) return false;
-    return words.filter(w => !junkWord(w)).length / words.length >= WRITING_WORD_SHARE;
+    if (!words.length) return 0;
+    return words.filter(w => !junkWord(w)).length / words.length;
 }
 
 /**

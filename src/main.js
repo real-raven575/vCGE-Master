@@ -40,7 +40,7 @@ import { photoMeter, cleanMeter } from './modules/mod03-camera/photoMeter.js';
 import { executeOCRScan, shutdownOCREngine } from './modules/mod04-ocr/ocrWorker.js';
 import { readingSense, needsReread } from './modules/mod05-form/cardSense.js';
 import { guessLogo } from './modules/mod04-ocr/logoGuess.js';
-import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS, looksLikeWriting } from './modules/mod04-ocr/readingQuality.js';
+import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS, looksLikeWriting, writingShare } from './modules/mod04-ocr/readingQuality.js';
 import { readCardQr, withoutQr, parseQrPayload, withQrLines, isFullQrContact } from './modules/mod07-qr/qrReader.js';
 import { readIndicator, readThumb, renderReviewRows, initReadCard, resetBlink, READER_UNAVAILABLE_MESSAGE, READER_STOPPED_MESSAGE } from './modules/mod04-ocr/readCard.js';
 import { ContactFormMapper, LINE_ROLES, PHONE_FORMATS } from './modules/mod05-form/formMapper.js';
@@ -874,8 +874,11 @@ async function readPrintedOrHandwritten(toRead, onStatus, tryHandwriting) {
         .catch((e) => { if (e && e.code === 'OCR_CANCELLED') throw e; console.warn('[vCGE] Handwriting read skipped:', e && e.message); return null; });
     const hwSense = hw && hw.reader === 'handwriting' && looksLikeWriting(hw.lines) ? senseOf(hw.lines) : -1;
     const printedSense = printed ? senseOf(printed.lines) : -1;
-    console.log(`[vCGE] Printed or handwritten: sense ${printedSense} printed, ${hwSense} handwritten`);
-    if (hwSense >= HANDWRITING_MIN_SENSE && hwSense > printedSense) return hw;
+    console.log(`[vCGE-MOD04] Printed or handwritten: sense ${printedSense} printed, ${hwSense} handwritten; real words ${writingShare(printed ? printed.lines : []).toFixed(2)} printed, ${hw ? writingShare(hw.lines).toFixed(2) : "-"} handwritten`);
+    // Equal sense: the reading with more real-looking words wins, the handwriting one on a tie (the card reader was
+    // already unsure; WebKit CI 2026-12-15 kept its "AlniperV af mets" over the handwriting reader's).
+    const hwWins = hwSense > printedSense || (hwSense === printedSense && writingShare(hw.lines) >= writingShare(printed ? printed.lines : []));
+    if (hwSense >= HANDWRITING_MIN_SENSE && hwWins) return hw;
     // Both readers have now tried the photo, each turned every way, so the turned retries below are skipped: on a slow
     // phone they only made the wait for the advice longer (Firefox CI 2026-12-15: past 90 s).
     if (failed) throw Object.assign(failed, { bothReaders: true });
