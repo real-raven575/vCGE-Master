@@ -1622,7 +1622,7 @@ function boot() {
     maskSecretInputs();
     initSettings(document, { hasContacts: () => hasWork() || !vaultStore.isEmpty(), restart: startFresh, previewSound: (level) => playLockChime(readyClick(), level) });   // the one saved entry: hand, colour-blind mode, theme, font, look
     initRangeFill(document);   // the premium sliders' filled track (premium.css)
-    initSettingLocks(document);   // Settings groups locked until their padlock is tapped (raven575 21:46 UTC 2026-12-10)
+    initSettingLocks(document);   // Settings sliders locked until their padlock is tapped (raven575 21:46 UTC 2026-12-10; sliders and dials only, 17:54 UTC 2026-12-15)
     // MOD01's deck talks to the other modules only through these hooks (and the CARD_CHANGED signal on the bus).
     useDeck({
         toast: (message) => cardView.showToast(message),
