@@ -38,7 +38,7 @@ import { CropEditor, whenDrawable } from './modules/mod03-camera/cropEditor.js';
 import { isBlobUrl, photoAsDataUrl, releasePhotoUrl, toPhotoUrl } from './modules/mod03-camera/photoUrl.js';
 import { photoMeter, cleanMeter } from './modules/mod03-camera/photoMeter.js';
 import { executeOCRScan, shutdownOCREngine } from './modules/mod04-ocr/ocrWorker.js';
-import { readingSense, needsReread } from './modules/mod05-form/cardSense.js';
+import { readingSense, needsReread, SENSE_REREAD_BELOW } from './modules/mod05-form/cardSense.js';
 import { guessLogo } from './modules/mod04-ocr/logoGuess.js';
 import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS, looksLikeWriting, writingShare } from './modules/mod04-ocr/readingQuality.js';
 import { readCardQr, withoutQr, parseQrPayload, withQrLines, isFullQrContact } from './modules/mod07-qr/qrReader.js';
@@ -878,7 +878,10 @@ async function readPrintedOrHandwritten(toRead, onStatus, tryHandwriting) {
     // Equal sense: the reading with more real-looking words wins, the handwriting one on a tie (the card reader was
     // already unsure; WebKit CI 2026-12-15 kept its "AlniperV af mets" over the handwriting reader's).
     const hwWins = hwSense > printedSense || (hwSense === printedSense && writingShare(hw.lines) >= writingShare(printed ? printed.lines : []));
-    if (hwSense >= HANDWRITING_MIN_SENSE && hwWins) return hw;
+    // When the card reader read nothing usable, the handwriting reading alone must make full sense (a mirrored card's
+    // letter shapes read as words made sense 40 on Firefox CI, 2026-12-15).
+    const minSense = failed ? SENSE_REREAD_BELOW : HANDWRITING_MIN_SENSE;
+    if (hwSense >= minSense && hwWins) return hw;
     // Both readers have now tried the photo, each turned every way, so the turned retries below are skipped: on a slow
     // phone they only made the wait for the advice longer (Firefox CI 2026-12-15: past 90 s).
     if (failed) throw Object.assign(failed, { bothReaders: true });
