@@ -111,7 +111,7 @@ export const readIndicator = {
     },
     status(status, fraction = null) {
         // 'again': the app reads the photo a second time because the first reading's fields made no sense (2026-12-07).
-        $('ocrProgressLabel').textContent = status === 'starting' ? startLabel(fraction) : status === 'again' ? 'Reading again so the details make sense…' : 'Extracting…';
+        $('ocrProgressLabel').textContent = status === 'starting' ? startLabel(fraction) : status === 'again' ? 'Reading again so the details make sense…' : status === 'handwriting' ? 'Reading it as handwriting…' : 'Extracting…';
         if (status !== 'reading' || this.timer) return;
         const started = Date.now();
         this.timer = setInterval(() => this.set(readProgress(Date.now() - started)), 100);

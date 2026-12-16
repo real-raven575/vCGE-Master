@@ -219,7 +219,6 @@
                             <button id="rotateLeftBtn" type="button" class="cap-quiet" aria-label="Rotate left 90°, counter-clockwise" title="Rotate left 90° (counter-clockwise)"><svg class="vcge-icon" aria-hidden="true"><use href="src/vendor/icons/app/sprite.svg#rotate"></use></svg><span>Left</span></button>
                             <button id="rotateRightBtn" type="button" class="cap-quiet" aria-label="Rotate right 90°, clockwise" title="Rotate right 90° (clockwise)"><svg class="vcge-icon" aria-hidden="true"><use href="src/vendor/icons/app/sprite.svg#rotate-clockwise"></use></svg><span>Right</span></button>
                         </span>
-                        <button id="handwrittenBtn" type="button" class="cap-quiet" aria-pressed="false" title="Read it as handwriting: shaky words are kept and marked for you to check"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#pencil"></use></svg>Handwritten</button>
                         <button id="snapCardBtn" type="button" class="cap-quiet"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#crop"></use></svg>Snap to card</button>
                         <button id="retakePhotoBtn" type="button" class="cap-quiet hidden"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#camera-rotate"></use></svg>Retake photo</button>
                         <button id="typeItInBtn" type="button" class="cap-quiet hidden"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#keyboard"></use></svg>Type it in</button>
@@ -378,6 +377,7 @@
                     </div>
                     <label class="block"><span class="field-label">Middle name</span><input id="middleName" type="text" autocomplete="off" class="field-input"></label>
                     <label class="block"><span class="field-label">Nickname</span><input id="nickname" type="text" autocomplete="off" class="field-input"></label>
+                    <label class="block"><span class="field-label">Pronouns</span><input id="pronouns" type="text" autocomplete="off" placeholder="she/her, he/him, they/them" class="field-input"></label>
                     <label class="block"><span class="field-label">Birthday</span><input id="birthday" type="date" class="field-input"></label>
                 </div>
                 <!-- The "Unknown" tray (MOD05, F4): scan lines nothing claimed wait here to be filed by hand; on-screen only -->
@@ -874,7 +874,7 @@
                         <li><b>Spanish reading model</b> (spa.traineddata, tessdata best): Apache-2.0, Google / Tesseract OCR contributors.</li>
                         <li><b>Portuguese reading model</b> (por.traineddata, tessdata best): Apache-2.0, Google / Tesseract OCR contributors.</li>
                         <li><b>ONNX Runtime Web 1.31.1</b> (runs the handwriting reader): MIT, &copy; Microsoft Corporation.</li>
-                        <li><b>AccuScan</b> handwriting model (Handwritten mode): MIT, &copy; 2026 Shashank Yadav. Trained on the GNHK dataset (CC BY 4.0, GoodNotes).</li>
+                        <li><b>AccuScan</b> handwriting model (reads handwritten cards and notes): MIT, &copy; 2026 Shashank Yadav. Trained on the GNHK dataset (CC BY 4.0, GoodNotes).</li>
                         <li><b>jsQR 1.4.0</b>: Apache-2.0, jsQR contributors (Cosmo Wolfe).</li>
                         <li><b>qrcode-generator 1.4.4</b>: MIT, &copy; 2009 Kazuhiko Arase.</li>
                         <li><b>zipcodes 8.0.0</b> (US ZIP code to town table): BSD, &copy; 2007 Dav Glass.</li>

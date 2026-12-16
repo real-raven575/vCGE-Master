@@ -93,3 +93,32 @@ export function columnOrder(lines) {
         ...all.filter(l => !l || !l.bbox)
     ];
 }
+
+// Words on one row this many line heights apart belong to different blocks (a logo's word left of a contact line).
+export const WIDE_GAP_LINES = 2.5;
+// A label word in front of its value keeps its place however far the value sits ("Tel        555...").
+const LABEL_WORD = /^(?:[a-z]|tel|telephone|phone|ph|mob|mobile|cell|fax|email|e-mail|mail|web|office|direct|home|work|main)[:.]?$/i;
+
+/**
+ * Lines ({ text, words, bbox }) with any row the reader ran across two blocks split at the wide gap: "HUMAN" (a logo
+ * word) and "• dane.grams@example.org" printed on the same row came back as one line (raven575's phone run 2026-12-15).
+ * Lines without word boxes, and a label word before its value, are kept whole.
+ */
+export function splitWideGaps(lines) {
+    return (Array.isArray(lines) ? lines : []).flatMap(line => {
+        const words = (line && line.words || []).filter(w => w && w.bbox && String(w.text || '').trim());
+        if (words.length < 2 || !line.bbox) return [line];
+        const h = median(words.map(w => w.bbox.y1 - w.bbox.y0)) || (line.bbox.y1 - line.bbox.y0);
+        const parts = [[words[0]]];
+        for (let i = 1; i < words.length; i++) {
+            const gap = words[i].bbox.x0 - words[i - 1].bbox.x1, part = parts[parts.length - 1];
+            const label = part.length === 1 && LABEL_WORD.test(String(part[0].text).trim());
+            if (gap >= WIDE_GAP_LINES * h && !label) parts.push([words[i]]); else part.push(words[i]);
+        }
+        if (parts.length === 1) return [line];
+        return parts.map(ws => ({
+            ...line, words: ws, text: ws.map(w => w.text).join(' '),
+            bbox: { x0: Math.min(...ws.map(w => w.bbox.x0)), y0: Math.min(...ws.map(w => w.bbox.y0)), x1: Math.max(...ws.map(w => w.bbox.x1)), y1: Math.max(...ws.map(w => w.bbox.y1)) }
+        }));
+    });
+}

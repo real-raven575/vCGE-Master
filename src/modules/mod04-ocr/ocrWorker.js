@@ -10,7 +10,7 @@
 import { globalEventBus, Events } from '../../share/eventBus.js';
 import { loadIconTemplates, grayFromDataUrl, detectLineIcons } from './iconDetector.js';
 import { refineLines, altsForText } from './glyphChoices.js';
-import { columnOrder, sidewaysShare, SIDEWAYS_SHARE } from './readingOrder.js';
+import { columnOrder, splitWideGaps, sidewaysShare, SIDEWAYS_SHARE } from './readingOrder.js';
 import { findFaintBands, usualLineHeight, trimStripText } from './faintLines.js';
 import { findColourBands, bandStrip } from './colourBands.js';
 import { readHandwriting, shutdownHandwritingReader } from './handwritingReader.js';
@@ -878,7 +878,7 @@ export function lineSize(line, usual) {
  */
 async function linesWithIcons(processedImage, data) {
     // Two columns side by side are read one at a time, left first (readingOrder.js; raven575's phone run 2026-12-07).
-    const lines = columnOrder(refineLines(data.lines || []));
+    const lines = columnOrder(splitWideGaps(refineLines(data.lines || [])));
     const usual = usualLineHeight(data.lines);
     if (!lines.length) return String(data.text || '').split('\n').map(text => ({ text: text.trim(), icon: null, alts: [], unsure: [] })).filter(l => l.text);
     const withAlts = (found) => found.map((l, i) => {

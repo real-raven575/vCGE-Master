@@ -2107,7 +2107,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const stamp = await pU.$('#fieldsDoneBtn .fields-stamp');
     if (EDITION_PLAIN) ok('plain edition: no pigeonhole tabs and no FILED stamp; the button still reads "Everything\'s correct"', tabs.length === 0 && !stamp && (await pU.textContent('#fieldsDoneBtn')).trim() === "Everything's correct", JSON.stringify(tabs));
     else {
-      ok('F1: every box group carries a pigeonhole tab, hidden from screen readers (8 kinds, 14 tabs)', tabs.length === 14 && new Set(tabs).size === 8 && tabs.every(t => !t.endsWith('!'))
+      ok('F1: every box group carries a pigeonhole tab, hidden from screen readers (8 kinds, 15 tabs with Pronouns)', tabs.length === 15 && new Set(tabs).size === 8 && tabs.every(t => !t.endsWith('!'))
         && (await pU.textContent('#fieldsForm label:has(#firstName) .field-label')).trim() === 'First name', JSON.stringify(tabs));
       if (SHELVED) ok('0.8 shelf: no FILED stamp; the button still reads "Everything\'s correct"', !stamp && (await pU.textContent('#fieldsDoneBtn')).trim() === "Everything's correct");
       else {
@@ -3160,12 +3160,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     const notice = await p.textContent('#ocrRetakeNotice');
     ok('sharp unreadable photo: the advice names the lettering, not blur', await p.isVisible('#ocrRetakeNotice') && notice.includes('lettering') && !notice.includes('blurry'), `${notice} ${await readStage(p)}`);
     ok('sharp unreadable photo: Type it in, Retake photo and Try again are offered', await p.isVisible('#typeItInBtn') && await p.isVisible('#retakePhotoBtn') && await p.isVisible('#runOcrBtn') && (await p.textContent('#runOcrBtn')).trim() === 'Try again');
-    // Handwritten choice (handwriting plan step 4, 2026-12-01): the advice names it, and the button toggles on and off
-    ok('sharp unreadable photo: the advice points to the Handwritten choice', notice.includes('Handwritten') && await p.isVisible('#handwrittenBtn') && (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'false', notice);
-    await p.click('#handwrittenBtn');
-    const pressedOn = await p.getAttribute('#handwrittenBtn', 'aria-pressed');
-    await p.click('#handwrittenBtn');
-    ok('Handwritten toggles on and off (aria-pressed)', pressedOn === 'true' && (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'false', pressedOn);
+    // No printed-or-handwritten choice (raven575, 2026-12-15): the handwriting reader tried this photo by itself and its
+    // junk reading was not kept, so the advice stands and names no button
+    ok('sharp unreadable photo: no Handwritten button, and the advice names none', !(await p.$('#handwrittenBtn')) && !notice.includes('Handwritten'), notice);
     // Try again reads the same photo once more: the notice goes while it reads, then comes back for this photo
     await p.click('#runOcrBtn');
     const hidWhileReading = await p.waitForSelector('#ocrRetakeNotice', { state: 'hidden', timeout: 5000 }).then(() => true, () => false);
@@ -3194,19 +3191,18 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       return c.toDataURL('image/png');
     });
     await p.setInputFiles('#imageUpload', { name: 'note.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') }); await p.waitForTimeout(300);
-    await p.click('#handwrittenBtn');
     await p.click('#runOcrBtn');
     // A note has no email, so the app may first ask for one more photo; Fix it by hand opens the review of this one
     await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 90000 }).catch(() => {});
     if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
     const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
-    ok('handwritten note: the handwriting model reads it line by line', /Juniper/.test(review) && /Tuesday/.test(review), `${review} ${await readStage(p)}`);
+    ok('handwritten note: read line by line with nothing to switch on', /Juniper/.test(review) && /Tuesday/.test(review), `${review} ${await readStage(p)}`);
     ok('handwritten note: nothing was fetched from outside the app while the handwriting model loaded and read', egress.length === 0, egress.join());
     await ctx.close();
   });
-  await rerunIfPageCrashed('try handwritten offer', async () => {
-    // A note in heavily jittered handwriting-style letters, read with Handwritten off: the card reader gives up or is unsure
-    // (it differs by browser; unsure with a missing email opens "One more photo?" too), the app offers Try Handwritten, and pressing it reads the same photo with the handwriting reader (raven575's phone test, 2026-12-04).
+  await rerunIfPageCrashed('handwriting found by itself', async () => {
+    // A note in heavily jittered handwriting-style letters: the card reader gives up or is unsure (it differs by browser),
+    // so the handwriting reader reads the same photo by itself, with no choice to make (raven575, 2026-12-15).
     const ctx = await newContext();
     const p = await ctx.newPage();
     await p.goto(ORIGIN); await p.waitForTimeout(300);
@@ -3224,19 +3220,12 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       return c.toDataURL('image/png');
     });
     await p.setInputFiles('#imageUpload', { name: 'note.png', mimeType: 'image/png', buffer: Buffer.from(dataUrl.split(',')[1], 'base64') }); await p.waitForTimeout(300);
-    ok('try handwritten offer: Handwritten starts off', (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) !== 'true');
     await p.click('#runOcrBtn');
-    await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn', 'toastAction'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 120000 }).catch(() => {});
-    const offer = await p.isVisible('#toastAction') ? await p.textContent('#toastAction') : '';
-    ok('try handwritten offer: a shaky card read offers Try Handwritten', offer === 'Try Handwritten', `${offer} ${await readStage(p)}`);
-    if (offer === 'Try Handwritten') {
-      await p.click('#toastAction');
-      ok('try handwritten offer: pressing it turns Handwritten on', (await p.getAttribute('#handwrittenBtn', 'aria-pressed')) === 'true');
-      await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 90000 }).catch(() => {});
-      if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
-      const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
-      ok('try handwritten offer: the same photo is read again as handwriting', /555/.test(review) && /blue/.test(review), `${review} ${await readStage(p)}`);
-    }
+    await p.waitForFunction(() => ['ocrStepText', 'ocrFixByHandBtn'].some(id => { const e = document.getElementById(id); return e && (e.offsetWidth || e.offsetHeight); }), null, { timeout: 150000 }).catch(() => {});
+    ok('handwriting found by itself: no Try Handwritten offer is shown', !(await p.isVisible('#toastAction')) || (await p.textContent('#toastAction')) !== 'Try Handwritten');
+    if (await p.isVisible('#ocrFixByHandBtn')) { await p.click('#ocrFixByHandBtn'); await readEnds(p); }
+    const review = await p.$$eval('#ocrStepText input[id^="ocrLineText"]', els => els.map(e => e.value).filter(Boolean).join(' / ')).catch(() => '');
+    ok('handwriting found by itself: the shaky note is read as handwriting', /555/.test(review) && /blue/.test(review), `${review} ${await readStage(p)}`);
     await ctx.close();
   });
   await rerunIfPageCrashed('crooked photo', async () => {
@@ -3734,7 +3723,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await pV.setInputFiles('#imageUpload', await renderCardImage(pV)); await pV.waitForTimeout(300);
     ok('upload: the handles start at the full photo', await pV.isVisible('#captureReview') && (await pV.getAttribute('#cropPolygon', 'points')) === '0,0 1050,0 1050,600 0,600');
     await pV.mouse.move(1, 1);   // (the pointer rests off the buttons, so OK shows its own green, not its hover green)
-    ok('crop step: Rotate left, Rotate right, Handwritten, Snap to card, Cancel and a green OK; OK is the only green one', (await pV.$$eval('#captureActions button', bs => bs.filter(b => b.offsetParent).map(b => b.textContent.trim()))).join('|') === 'Left|Right|Handwritten|Snap to card|Cancel|OK'
+    ok('crop step: Rotate left, Rotate right, Snap to card, Cancel and a green OK (no Handwritten: found by itself, 12-15); OK is the only green one', (await pV.$$eval('#captureActions button', bs => bs.filter(b => b.offsetParent).map(b => b.textContent.trim()))).join('|') === 'Left|Right|Snap to card|Cancel|OK'
       && (await pV.getAttribute('#rotateLeftBtn', 'aria-label')).includes('counter-clockwise') && (await pV.getAttribute('#rotateRightBtn', 'aria-label')).includes(', clockwise')
       && await pV.$eval('#runOcrBtn', b => getComputedStyle(b).backgroundColor === 'rgb(22, 163, 74)'));
     // Finding 52: a two-finger pinch on the photo zooms the photo like a camera; the page, the buttons and the handles keep

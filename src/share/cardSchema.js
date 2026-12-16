@@ -11,7 +11,7 @@ export const ContactSchemaVersion = "3.1";
 export const CONTACT_FIELDS = Object.freeze([
     'namePrefix', 'firstName', 'middleName', 'lastName', 'nameSuffix', 'organization', 'jobTitle',
     'addressType', 'street', 'unitType', 'unitNumber', 'city', 'state', 'zip', 'country',
-    'nickname', 'birthday', 'notes',
+    'nickname', 'pronouns', 'birthday', 'notes',
     'categories'    // tags the person types, comma separated ("Client, Plumber"): the vCard's CATEGORIES
 ]);
 

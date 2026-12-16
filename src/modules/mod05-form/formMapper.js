@@ -81,6 +81,18 @@ export class ContactFormMapper {
             });
         const free = (line) => line.role === null;
 
+        // Pronouns ("he/him/his", "Pronouns: she/her", "Dana Lee (they/them)": raven575's phone run 2026-12-15): a line
+        // of only pronouns is Pronouns; pronouns in brackets at the end of a line are split off onto a line of their own.
+        for (let i = 0; i < lines.length; i++) {
+            const tail = lines[i].text.match(PRONOUNS_TAIL);
+            if (tail && !PRONOUNS_LINE.test(lines[i].text)) {
+                const rest = lines[i].text.slice(0, tail.index).trim();
+                Object.assign(lines[i], { text: rest, ...splitLabel(rest) });
+                lines.splice(i + 1, 0, { ...lines[i], text: tail[1], body: tail[1], label: null, icon: null, role: 'pronouns' });
+                i++;
+            } else if (PRONOUNS_LINE.test(lines[i].text)) Object.assign(lines[i], { role: 'pronouns', icon: null });
+        }
+
         // A printed list ("SERVICES INCLUDE: • Light Industrial • Office Services ...") is kept in Notes, never taken for
         // the name or the company (raven575's phone run, 2026-12-07: "Light Industrial" was the name, "Office Services"
         // the company). Its bullets were read as icons, so its lines lose their icons too (cardSense.js findListLines).
@@ -260,6 +272,10 @@ export class ContactFormMapper {
             if (!title || score > title.score) title = { line, score };
         });
         if (title && title.score > 0) { title.line.role = 'jobTitle'; title.line.text = fixTitleSpelling(dropStrayLetter(title.line.text)); }
+
+        // A company name stacked one word to a line beside the logo ("HUMAN" / "RIGHTS" / "CAMPAIGN" at hrc.org:
+        // raven575's phone run 2026-12-15) is one line when its words, in order, spell the web or email domain.
+        if (domain) joinStackedWords(lines, domain, free);
 
         // Company: suffixes (Inc, LLC...) or a match with the web/email domain. Without a convincing line, buildFields
         // derives the company from the domain; a weak line is used only when there is no domain either.
@@ -442,6 +458,7 @@ export class ContactFormMapper {
                     if (!fields.firstName) Object.assign(fields, parseName(t));
                     break;
                 case 'jobTitle': setOnce('jobTitle', t); break;
+                case 'pronouns': setOnce('pronouns', pronounsOf(t) || t); break;
                 case 'organization': setOnce('organization', t); break;
                 case 'email': emailValues.push(findEmail(t) || body); break;
                 case 'website': {
@@ -556,7 +573,7 @@ export const LINE_ROLES = Object.freeze([
     ['name', 'Name'], ['jobTitle', 'Job title'], ['organization', 'Company'], ['phone', 'Phone (type from label)'],
     ['phoneWork', 'Work phone'], ['phoneMobile', 'Mobile phone'], ['phoneHome', 'Home phone'], ['phoneFax', 'Fax'],
     ['email', 'Email'], ['website', 'Website / social'], ['street', 'Street'], ['unit', 'Apt / suite / unit'],
-    ['cityStateZip', 'City / State / ZIP'], ['address', 'Whole address'], ['notes', 'Notes'], ['ignore', 'Ignore']
+    ['cityStateZip', 'City / State / ZIP'], ['address', 'Whole address'], ['pronouns', 'Pronouns'], ['notes', 'Notes'], ['ignore', 'Ignore']
 ]);
 
 // ---- Context clues for parseOCRText ----------------------------------------------------------------------------
@@ -1096,8 +1113,14 @@ function findEmail(text) {
     const t = repairAddressText(text).replace(/[©®]/g, '@').replace(/\s*\(\s*at\s*\)\s*|\s*\[\s*at\s*\]\s*/gi, '@')
         // A bracket or bar the reader put against the @ ("sam(@example.com", made-up card bench 2026-11-21) is dropped.
         .replace(/(?<=[A-Za-z0-9])[(\[{|](?=@)|(?<=@)[)\]}|]/g, '');
+    // A whole email with no slips wins first: logo letters beside it on the same row, with an icon read as "@", gave
+    // "HUMAN @ dane.grams@example.org" (raven575's phone run 2026-12-15) and the loose match below took "HUMAN@dane.grams".
+    for (const tight of t.matchAll(/(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![A-Za-z0-9@-])/g)) {
+        if (EMAIL_TLD_RE.test(tight[2])) return `${tight[1]}@${tight[2]}`;
+    }
     const m = t.match(/([A-Za-z0-9._%+-]+)\s*@\s*([A-Za-z0-9-]+(?:\s*[.,]\s*[A-Za-z0-9-]+|\s+[A-Za-z]{2,6}\b)*)/);
     if (!m) return '';
+    if (t.slice(m.index + m[0].length).trimStart().startsWith('@')) return '';   // the "domain" is the next email's user name
     const domain = m[2].replace(/\s*[.,]\s*/g, '.').replace(/\s+/g, '.').replace(/\.+$/, '');
     if (!EMAIL_TLD_RE.test(domain)) return '';
     return `${m[1]}@${domain}`;
@@ -1402,6 +1425,46 @@ function isWordy(text) {
     const chars = text.replace(/\s/g, '');
     const letters = (chars.match(/[A-Za-z]/g) || []).length;
     return chars.length >= 3 && letters / chars.length >= 0.8 && /[A-Za-z]{3,}/.test(text) && !/[()\/\\|{}<>]/.test(text);
+}
+
+// Pronouns as people write them: two or three of these words joined by slashes, alone on a line (an optional
+// "Pronouns:" before them) or in brackets at the end of one.
+const PRONOUN = '(?:he|him|his|she|her|hers|they|them|their|theirs|ze|zir|zirs|hir|hirs|xe|xem|xyr|xyrs|ey|em|eir|any|all|ask)';
+const PRONOUN_SET = `${PRONOUN}(?:\\s*\\/\\s*${PRONOUN}){1,3}`;
+const PRONOUNS_LINE = new RegExp(`^[([]?\\s*(?:pronouns?\\s*[:\\-]?\\s*)?(${PRONOUN_SET})\\s*[)\\]]?$`, 'i');
+const PRONOUNS_TAIL = new RegExp(`\\s*[([]\\s*(${PRONOUN_SET})\\s*[)\\]]\\s*$`, 'i');
+
+/** The pronouns in a line ("Pronouns: She / Her" -> "she/her"), or '' when the line is not only pronouns. */
+export function pronounsOf(text) {
+    const m = String(text || '').trim().match(PRONOUNS_LINE) || String(text || '').match(PRONOUNS_TAIL);
+    return m ? m[1].toLowerCase().replace(/\s*\/\s*/g, '/') : '';
+}
+
+/** Up to this many one-word lines, one under another, can spell the company. */
+export const STACK_MAX_LINES = 4;
+
+/**
+ * Joins one-word lines that follow each other (same column) into the first of them when together they spell the
+ * domain (in full or by first letters, domainMatches) and no shorter run does; the others are set aside. In place.
+ */
+export function joinStackedWords(lines, domain, free = (l) => l.role === null) {
+    const oneWord = (l) => l && free(l) && /^[A-Za-z&'-]{2,}$/.test(l.text);
+    for (let i = 0; i < lines.length; i++) {
+        if (!oneWord(lines[i]) || squashName(domain).length < 3) continue;
+        // A word that already spells the domain on its own ("NORTH" at north.com) joins only when the run spells it
+        // whole ("NORTH" "WIND" at northwind.com) or by its first letters.
+        const alone = domainMatches(lines[i].text, domain), dom = squashName(domain);
+        for (let k = 2; k <= STACK_MAX_LINES && i + k <= lines.length; k++) {
+            const run = lines.slice(i, i + k);
+            if (!run.every(l => oneWord(l) && l.column === lines[i].column)) break;
+            const text = run.map(l => l.text).join(' ');
+            if (!(alone ? squashName(text) === dom || initialsMatch(text, dom) : domainMatches(text, domain))) continue;
+            const joined = /[a-z]/.test(text) ? text : titleCaseCaps(text);
+            Object.assign(lines[i], { text: joined, body: joined });
+            run.slice(1).forEach(l => { l.role = 'ignore'; l.lone = true; });
+            break;
+        }
+    }
 }
 
 /** Company name from the web address (preferred) or the email domain, unless it is a personal mail provider. */
