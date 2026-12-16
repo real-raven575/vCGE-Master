@@ -861,7 +861,6 @@ function turnPhoto(direction, times) {
 // settings defaults it uses"). The card reader reads first; when it turns the photo down or is unsure, the handwriting
 // reader reads the same photo, and its reading is kept when it says enough and its fields make more sense (the
 // printed reading wins a tie). A handwriting reading has every line marked to check.
-const HANDWRITING_MIN_SENSE = 40;
 function senseOf(lines) { return lines && lines.length ? readingSense(formMapper.classifyLines(lines)).score : -1; }
 async function readPrintedOrHandwritten(toRead, onStatus, tryHandwriting) {
     let printed = null, failed = null;
@@ -878,13 +877,15 @@ async function readPrintedOrHandwritten(toRead, onStatus, tryHandwriting) {
     const hwSense = hw && hw.reader === 'handwriting' && looksLikeWriting(hw.lines) ? senseOf(hw.lines) : -1;
     const printedSense = printed ? senseOf(printed.lines) : -1;
     console.log(`[vCGE-MOD04] Printed or handwritten: sense ${printedSense} printed, ${hwSense} handwritten; real words ${writingShare(printed ? printed.lines : []).toFixed(2)} printed, ${hw ? writingShare(hw.lines).toFixed(2) : "-"} handwritten`);
-    // Equal sense: the reading with more real-looking words wins, the handwriting one on a tie (the card reader was
-    // already unsure; WebKit CI 2026-12-15 kept its "AlniperV af mets" over the handwriting reader's).
-    const hwWins = hwSense > printedSense || (hwSense === printedSense && writingShare(hw.lines) >= writingShare(printed ? printed.lines : []));
-    // When the card reader read nothing usable, the handwriting reading alone must make full sense (a mirrored card's
-    // letter shapes read as words made sense 40 on Firefox CI, 2026-12-15).
-    const minSense = failed ? SENSE_REREAD_BELOW : HANDWRITING_MIN_SENSE;
-    if (hwSense >= minSense && hwWins) return hw;
+    // Which reading wins: with a card reading to beat (unsure, or sure but missing the name or a way to reach the
+    // person), the one with more real-looking words, the handwriting one on a tie. A note's sense score is always low
+    // (its lines are not card fields), so sense cannot judge a note (WebKit CI 2026-12-15: "AlniperV af mets" scored 60,
+    // the handwriting reading 40). With no card reading at all, the handwriting one must make full sense on its own (a
+    // mirrored card's letter shapes read as words made sense 40 on Firefox CI).
+    const hwWins = hwSense >= 0 && (printed
+        ? writingShare(hw.lines) >= writingShare(printed.lines || [])
+        : hwSense >= SENSE_REREAD_BELOW);
+    if (hwWins) return hw;
     // Both readers have now tried the photo, each turned every way, so the turned retries below are skipped: on a slow
     // phone they only made the wait for the advice longer (Firefox CI 2026-12-15: past 90 s).
     if (failed) throw Object.assign(failed, { bothReaders: true });
