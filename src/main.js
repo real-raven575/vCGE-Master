@@ -868,7 +868,10 @@ async function readPrintedOrHandwritten(toRead, onStatus, tryHandwriting) {
     try { printed = await executeOCRScan(toRead, { onStatus }); }
     // (a blurry photo is not tried as handwriting: that reader cannot read blur either, so the retake advice comes at once)
     catch (e) { if (!e || e.code !== 'OCR_UNREADABLE' || !e.sharp || !tryHandwriting) throw e; failed = e; }
-    if (!tryHandwriting || (printed && !printed.lowConfidence)) return printed;
+    if (!tryHandwriting) return printed;
+    // A sure reading of a first photo that still lacks the name or a way to reach the person may be handwriting too
+    // (WebKit CI 2026-12-15: a shaky note read sure as "AlniperV af mets"; the old app offered Try Handwritten here).
+    if (printed && !printed.lowConfidence && (heldReadings().length || !missingParts(formMapper.classifyLines(printed.lines || [])).length)) return printed;
     readIndicator.status('handwriting');
     const hw = await executeOCRScan(toRead, { onStatus: (status, fraction) => readIndicator.status(status === 'reading' ? 'handwriting' : status, fraction), handwriting: true })
         .catch((e) => { if (e && e.code === 'OCR_CANCELLED') throw e; console.warn('[vCGE] Handwriting read skipped:', e && e.message); return null; });
