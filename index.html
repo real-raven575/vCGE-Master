@@ -167,6 +167,19 @@
                         <svg id="scanOutline" class="r2-outline hidden" aria-hidden="true" focusable="false"><polygon points=""></polygon></svg>
                         <button id="scanBtn" type="button" class="r2-scan hidden" aria-label="Scan the card: crop, straighten and read it" title="Scan the card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 10h8M8 14h5"/></svg><span>Scan</span></button>
                         <div id="camHint" class="r2-hint" aria-live="polite">Fit the card inside the corners</div>
+                        <!-- Creative's live guides (HQ-0481 g4/g5, guides.js): one word with its own picture, arrows where the card runs off
+                             the picture (pointing the way back in), and the 3-dot count-in before Quick Scan's shot. All hidden until needed. -->
+                        <div id="camChip" class="cam-chip hidden" aria-hidden="true">
+                            <svg data-chip="closer" viewBox="0 0 24 24" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path d="M9 12h6M12 9v6"/></svg>
+                            <svg data-chip="flat" viewBox="0 0 24 24" focusable="false"><path d="M3 17h18"/><rect x="6" y="10" width="12" height="5" rx="1"/></svg>
+                            <svg data-chip="hold" viewBox="0 0 24 24" focusable="false"><path d="M9 6v12M15 6v12"/></svg>
+                            <svg data-chip="shine" viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M4 20L20 4"/></svg>
+                            <span id="camChipWord"></span>
+                        </div>
+                        <div id="edgeArrows" class="edge-arrows hidden" aria-hidden="true">
+                            <span class="edge-arrow hidden" data-edge="left"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11"/><path d="M10 7l5 5-5 5"/></svg></span><span class="edge-arrow hidden" data-edge="right"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11"/><path d="M10 7l5 5-5 5"/></svg></span><span class="edge-arrow hidden" data-edge="top"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11"/><path d="M10 7l5 5-5 5"/></svg></span><span class="edge-arrow hidden" data-edge="bottom"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11"/><path d="M10 7l5 5-5 5"/></svg></span>
+                        </div>
+                        <div id="countIn" class="count-in hidden" aria-hidden="true"><i></i><i></i><i></i></div>
                         <!-- The light (Smart burst, CAM-0028): shown only when the camera has a torch the page may switch (camera.js setupLight) -->
                         <button id="lightBtn" type="button" class="r2-light hidden" aria-pressed="false" aria-label="Light" title="Light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg></button>
                         <button id="stopCameraBtn" type="button" class="r2-close" aria-label="Close camera" title="Close camera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -187,6 +200,8 @@
                             <span aria-hidden="true">Photo</span>
                         </div>
                         <div class="r2-shut">
+                            <!-- The sharpness ring (HQ-0481 g5): Blurry, Almost, Sharp, and the burst's hold ring (guides.js) -->
+                            <svg id="sharpRing" class="sharp-ring" data-level="" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><circle class="ring-track" cx="50" cy="50" r="46"/><circle class="ring-arc" cx="50" cy="50" r="46" pathLength="100"/><path class="ring-wave" d="M38 88q3-4 6 0t6 0t6 0t6 0"/><path class="ring-check" d="M42 87l5 4 9-8"/></svg>
                             <button id="captureBtn" type="button" class="cap-shutter r2-shutter" aria-label="Take the photo" title="Take the photo" aria-describedby="shutLbl"><svg class="vcge-icon cap-shutter-icon" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#camera"></use></svg><svg class="vcge-icon cap-shutter-check" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#circle-check"></use></svg></button>
                             <div id="shutLbl" class="r2-shutlbl">Camera off</div>
                         </div>
@@ -196,6 +211,18 @@
                         </div>
                     </div>
                 </div>
+                <!-- Scan like a pro (Creative HQ-0481 g9, MOD03 Iris 2026-12-28): three small pictures, Iris as the guide. Closed
+                     until opened, so the viewfinder keeps its room. The practice cards page (m5) prints true-size cards. -->
+                <details id="scanPro" class="scan-pro">
+                    <summary><span aria-hidden="true">🐈</span> Scan like a pro</summary>
+                    <ol class="scan-pro-row">
+                        <li data-step="far"><svg viewBox="0 0 80 56" aria-hidden="true" focusable="false"><rect class="sp-frame" x="2" y="2" width="76" height="52" rx="6"/><rect class="sp-card" x="30" y="21" width="20" height="12" rx="1"/></svg><b>Too far</b><small>Small words read badly</small></li>
+                        <li data-step="right"><svg viewBox="0 0 80 56" aria-hidden="true" focusable="false"><rect class="sp-frame" x="2" y="2" width="76" height="52" rx="6"/><rect class="sp-card" x="9" y="9" width="62" height="38" rx="2"/><path class="sp-tick" d="M33 28l5 5 10-10"/></svg><b>Just right</b><small>The card fills the corners</small></li>
+                        <li data-step="close"><svg viewBox="0 0 80 56" aria-hidden="true" focusable="false"><rect class="sp-frame" x="2" y="2" width="76" height="52" rx="6"/><rect class="sp-card" x="-6" y="-4" width="92" height="64" rx="2"/></svg><b>Too close</b><small>Edges cut off, so no snap</small></li>
+                    </ol>
+                    <p class="scan-pro-tip"><span aria-hidden="true">🐈</span> Iris says: lay the card flat on something darker than it, hold still for a moment, and let the corners turn green.</p>
+                    <a id="practiceCardsLink" class="scan-pro-link" href="practice-cards.html">Print practice cards (true size)</a>
+                </details>
                 <!-- Crop & straighten (MOD03): the handles start at the photo's full edge; OK snaps to the card when no corner was moved (2026-12-07) -->
                 <div id="captureReview" class="hidden space-y-3">
                     <p class="text-xs text-slate-500 dark:text-slate-400">OK finds the card's edges and reads it upright. To choose the edges yourself, drag the corners onto the card. Pinch the photo to zoom in. The photo stays on this device.</p>
@@ -211,6 +238,15 @@
                             <button type="button" class="crop-handle" data-corner="1"></button>
                             <button type="button" class="crop-handle" data-corner="2"></button>
                             <button type="button" class="crop-handle" data-corner="3"></button>
+                        </div>
+                    </div>
+                    <!-- The check after a Scan snaps (raven575 12-28; snapConfirm.js): the card as it will be read, then Looks good or Adjust corners -->
+                    <div id="snapConfirm" class="snap-confirm hidden" role="group" aria-labelledby="snapConfirmTitle">
+                        <p id="snapConfirmTitle" class="snap-confirm-title">Is this the whole card, straight?</p>
+                        <div class="snap-box"><img id="snapPreview" class="snap-preview" alt="The card, cropped and straightened"></div>
+                        <div class="snap-confirm-actions">
+                            <button id="snapAdjustBtn" type="button" class="cap-quiet">Adjust corners</button>
+                            <button id="snapOkBtn" type="button" class="cap-ok">Looks good</button>
                         </div>
                     </div>
                     <p id="ocrRetakeNotice" class="hidden text-sm text-amber-600 dark:text-amber-400" role="alert">This photo is too blurry or unclear to read. Retake it closer, in good light, and hold steady.</p>

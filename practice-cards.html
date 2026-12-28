@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Same egress lock as the app. This page has no script at all. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none'">
+    <!-- Practice cards (Creative HQ-0481 m5, MOD03 Iris 2026-12-28): print on US Letter at 100% ("Actual size", not "Fit"),
+         cut out the three true-size 3.5 x 2 in cards and practise scanning. The text gets smaller card by card (9, 8, 7 pt),
+         so a person can see how close the phone must be. Everything on them is made up (555-01xx numbers, example.com). -->
+    <title>vCGE practice cards</title>
+    <style>
+        @page { size: letter; margin: 0.5in; }
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 0.5in; background: #FAF4E4; color: #3C2E28; font-family: system-ui, sans-serif; }
+        h1 { font-size: 18pt; margin: 0 0 4pt; }
+        .how { font-size: 11pt; margin: 0 0 14pt; max-width: 7.5in; }
+        .back { color: #26807A; font-weight: 600; }
+        .cards { display: flex; flex-direction: column; gap: 0.3in; }
+        .card { width: 3.5in; height: 2in; background: #fff; border: 1px dashed #3C2E28; padding: 0.18in 0.2in; position: relative; }
+        .card .name { font-weight: 700; }
+        .card .role { color: #26807A; }
+        .card .co { position: absolute; right: 0.2in; top: 0.18in; font-weight: 700; color: #E88038; }
+        .card p { margin: 0 0 2pt; }
+        .pt9 { font-size: 9pt; } .pt8 { font-size: 8pt; } .pt7 { font-size: 7pt; }
+        .size { position: absolute; right: 0.2in; bottom: 0.12in; font-size: 6pt; color: #5082C8; }
+        .ruler { margin-top: 0.35in; width: 3in; height: 0.45in; border: 1px solid #3C2E28; border-top: 0; position: relative; background: #fff;
+                 background-image: repeating-linear-gradient(to right, #3C2E28 0 1px, transparent 1px 0.25in); background-size: 100% 30%; background-repeat: no-repeat; }
+        .ruler i { position: absolute; top: 0; width: 1px; height: 60%; background: #3C2E28; }
+        .ruler b { position: absolute; bottom: 2px; font-size: 7pt; font-weight: 400; transform: translateX(-50%); }
+        .check { font-size: 9pt; margin-top: 4pt; }
+        @media print { .back, .screen-only { display: none; } body { padding: 0; } }
+    </style>
+</head>
+<body>
+    <h1>🐈 Practice cards</h1>
+    <p class="how">Print this page at <b>100% (Actual size)</b>, not "Fit to page". Cut out the cards and scan them with vCGE.
+        The words get smaller on each card (9, 8 and 7 point), so you can see how close the phone needs to be.
+        Everything on these cards is made up. <a class="back screen-only" href="./">Back to vCGE</a></p>
+    <div class="cards">
+        <div class="card pt9">
+            <span class="co">Example Co.</span>
+            <p class="name">Pat Example</p>
+            <p class="role">Shop Manager</p>
+            <p>555-0142</p>
+            <p>pat@example.com</p>
+            <p>example.com</p>
+            <span class="size">9 pt</span>
+        </div>
+        <div class="card pt8">
+            <span class="co">Sample Bakery</span>
+            <p class="name">Sam Sample</p>
+            <p class="role">Head Baker</p>
+            <p>555-0177</p>
+            <p>sam@example.com</p>
+            <p>example.org</p>
+            <span class="size">8 pt</span>
+        </div>
+        <div class="card pt7">
+            <span class="co">Test &amp; Trial</span>
+            <p class="name">Robin Tester</p>
+            <p class="role">Field Guide</p>
+            <p>555-0188</p>
+            <p>robin@example.net</p>
+            <p>example.net</p>
+            <span class="size">7 pt</span>
+        </div>
+    </div>
+    <div class="ruler" aria-label="3 inch ruler">
+        <i style="left:0"></i><i style="left:1in"></i><i style="left:2in"></i><i style="left:calc(3in - 1px)"></i>
+        <b style="left:1in">1</b><b style="left:2in">2</b><b style="left:2.85in">3 in</b>
+    </div>
+    <p class="check">Check the print: this ruler should measure exactly 3 inches. Each card is 3.5 × 2 inches, a standard business card.</p>
+</body>
+</html>

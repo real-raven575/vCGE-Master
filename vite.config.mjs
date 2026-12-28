@@ -34,6 +34,8 @@ const copyVendor = {
         fs.cpSync(path.resolve('src/assets'), path.resolve('dist/src/assets'), { recursive: true });
         // Quick Scan's iPhone home-screen page (quick.html): no script, so it is copied as it is, next to index.html.
         fs.copyFileSync(path.resolve('quick.html'), path.resolve('dist/quick.html'));
+        // The printable practice cards (Creative HQ-0481 m5): no script either, copied as it is.
+        fs.copyFileSync(path.resolve('practice-cards.html'), path.resolve('dist/practice-cards.html'));
     }
 };
 

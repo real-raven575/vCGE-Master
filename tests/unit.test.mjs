@@ -1363,6 +1363,61 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('steady corners: a missed look keeps the outline', vf.smoothQuad(twice, null, 400, 300).shown === twice.shown);
 }
 
+// The check after a Scan snaps (raven575, 16:59 UTC 2026-12-28: "continue or adjust those corners")
+{
+  const { createSnapConfirm, INTO_BOX_MS } = await import(`${R}/modules/mod03-camera/snapConfirm.js`);
+  const el = () => { const cls = new Set(['hidden']); const h = {}; return { classList: { add: (...c) => c.forEach(x => cls.add(x)), remove: (...c) => c.forEach(x => cls.delete(x)), contains: (c) => cls.has(c) },
+    addEventListener: (k, f) => { h[k] = f; }, click: () => h.click && h.click(), focus() { this.focused = true; }, attrs: {}, removeAttribute(k) { delete this.attrs[k]; this.src = undefined; } }; };
+  const els = { panel: el(), preview: el(), okBtn: el(), adjustBtn: el(), host: el() };
+  const log = [], waits = [];
+  const sc = createSnapConfirm(els, { onOk: () => log.push('read'), onAdjust: () => log.push('adjust'), wait: (ms) => { waits.push(ms); return Promise.resolve(); } });
+  ok('snap check: shows the straightened card with Looks good in focus, and the crop step steps aside', sc.show('data:image/png;base64,AA') && els.preview.src === 'data:image/png;base64,AA' && !els.panel.classList.contains('hidden') && els.host.classList.contains('confirming') && els.okBtn.focused);
+  await els.okBtn.click();
+  ok('snap check: Looks good plays the into-the-box finish once (0.8 s), then reads; the preview copy is dropped', log.join() === 'read' && waits.join() === String(INTO_BOX_MS) && els.panel.classList.contains('hidden') && !els.host.classList.contains('confirming') && els.preview.src === undefined);
+  sc.show('data:image/png;base64,AA');
+  els.adjustBtn.click();
+  ok('snap check: Adjust corners closes it and leaves the corners to drag (no read)', log.join() === 'read,adjust' && !sc.isOpen() && !els.host.classList.contains('confirming'));
+  els.okBtn.click(); els.adjustBtn.click();
+  ok('snap check: its buttons do nothing while it is closed', log.join() === 'read,adjust');
+  const calmOk = el();
+  const calm = createSnapConfirm({ ...els, okBtn: calmOk, adjustBtn: el() }, { onOk: () => log.push('calm read'), reducedMotion: () => true, wait: (ms) => { waits.push('calm ' + ms); return Promise.resolve(); } });
+  calm.show('x'); await calmOk.click();
+  ok('snap check: with reduced motion Looks good reads at once (nothing moves)', log.includes('calm read') && !waits.some(w => String(w).startsWith('calm')));
+  ok('snap check: no image, no check (the read goes on as before)', createSnapConfirm(els).show('') === false);
+}
+
+// Creative's live camera guides (HQ-0481 g4/g5): one-word chips, edge arrows, the sharpness ring and the count-in
+{
+  const g = await import(`${R}/modules/mod03-camera/guides.js`);
+  const flat = [{ x: 60, y: 50 }, { x: 300, y: 50 }, { x: 300, y: 190 }, { x: 60, y: 190 }];
+  const tilted = [{ x: 100, y: 50 }, { x: 260, y: 50 }, { x: 300, y: 190 }, { x: 60, y: 190 }];
+  ok('guides: no card, no chip', g.hintChip({ found: false }) === null);
+  ok('guides: shine on the card asks for Less shine first', g.hintChip({ found: true, close: false, quad: tilted, glare: 0.05 }) === 'shine');
+  ok('guides: a card tilted well off flat (or not a card\'s shape) asks for Flat', g.hintChip({ found: true, close: true, quad: tilted, glare: 0 }) === 'flat' && g.hintChip({ found: true, close: true, shape: 'other', quad: flat }) === 'flat');
+  ok('guides: a flat card too far asks for Closer; close but moving asks for Hold; close and still, nothing', g.hintChip({ found: true, close: false, quad: flat }) === 'closer' && g.hintChip({ found: true, close: true, quad: flat, steady: 0 }) === 'hold' && g.hintChip({ found: true, close: true, quad: flat, steady: 2 }) === null);
+  ok('guides: every chip is one word or two, with its own picture name', Object.keys(g.CHIPS).join() === 'closer,flat,hold,shine' && Object.values(g.CHIPS).every(w => w.split(' ').length <= 2));
+  ok('guides: edge arrows on each side the card runs off, none when it is inside', g.edgeArrows([{ x: 2, y: 40 }, { x: 200, y: 1 }, { x: 200, y: 150 }, { x: 5, y: 150 }], 320, 240).join() === 'left,top' && g.edgeArrows(flat, 320, 240).length === 0);
+  let ring = null;
+  for (const v of [100, 100, 100]) ring = g.sharpRing(ring, v);
+  ok('guides: a steady sharp card rings Sharp', ring.level === 'sharp');
+  ok('guides: a look well under the best of the last few rings Almost, then Blurry', g.sharpRing(ring, 70).level === 'almost' && g.sharpRing(ring, 40).level === 'blurry');
+  ok('guides: no card clears the ring', g.sharpRing(ring, null).level === null && g.sharpRing(ring, null).recent.length === 0);
+  ok('guides: the count-in fills one dot per still look before the shot (4 looks: 1, 2, 3 dots, then the shot)', [0, 1, 2, 3].map(r => g.countInDots(r, 4)).join() === '0,1,2,3');
+}
+
+// Scan like a pro strip (g9) and the printable practice cards (m5): no script, true size, made-up text only
+{
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('../practice-cards.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const vite = readFileSync(new URL('../vite.config.mjs', import.meta.url), 'utf8');
+  ok('practice cards: the page has no script and the same egress lock', !/<script/i.test(page) && /default-src 'self'/.test(page));
+  ok('practice cards: three true-size 3.5 x 2 in cards at 9, 8 and 7 pt, and a 3 in ruler, on US Letter', /width: 3\.5in; height: 2in/.test(page) && ['pt9', 'pt8', 'pt7'].every(c => page.includes(`card ${c}`)) && /\.ruler \{ margin-top: 0\.35in; width: 3in/.test(page) && /size: letter/.test(page));
+  ok('practice cards: only made-up 555-01xx numbers and example domains', (page.match(/555-\d{4}/g) || []).every(n => /^555-01\d\d$/.test(n)) && (page.match(/[\w.-]+@[\w.-]+/g) || []).every(m => /@example\.(com|org|net)$/.test(m)));
+  ok('practice cards: the build copies the page and the Scan like a pro strip links it', vite.includes("dist/practice-cards.html") && /<details id="scanPro"[\s\S]*href="practice-cards\.html"/.test(html));
+  ok('scan like a pro: Too far, Just right and Too close, in that order', /Too far[\s\S]*Just right[\s\S]*Too close/.test(html.slice(html.indexOf('id="scanPro"'))));
+}
+
 // QR engine (ESM, delegates to shared formatter)
 {
   const { VCGEQREngine, qrPalette, pairPalette, QR_PAIRS, QR_PAIR_MIN_CONTRAST, QR_EYES, QR_DOT_SIZES } = await import(`${R}/modules/mod07-qr/qrGenerator.js`);
