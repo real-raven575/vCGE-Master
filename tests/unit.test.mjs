@@ -1275,6 +1275,94 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('corners are ordered top-left, top-right, bottom-right, bottom-left', orderCorners([{ x: 9, y: 9 }, { x: 0, y: 10 }, { x: 10, y: 0 }, { x: 1, y: 1 }]).map(p => `${p.x},${p.y}`).join(' ') === '1,1 10,0 9,9 0,10');
 }
 
+// Card edges, steady corners and the card's true shape (raven575, 16:59 UTC 2026-12-28: "go from almost working to
+// absolutely working all the time without jumping around"). Made-up photos from scripts/cardBenchScenes.mjs only.
+{
+  const ce = await import(`${R}/modules/mod03-camera/cardEdges.js`);
+  const vf = await import(`${R}/modules/mod03-camera/viewfinder.js`);
+  const { quadOutputSize } = await import(`${R}/modules/mod03-camera/perspective.js`);
+  const { makeScene, renderScene, cornerError } = await import(new URL('../scripts/cardBenchScenes.mjs', import.meta.url).href);
+  // The true shape of a tilted card (Zhang and He): the truth corners of 30 made-up shots tilted up to 35 degrees
+  let worstNew = 0, sumOld = 0, sumNew = 0;
+  for (let s = 1; s <= 30; s++) {
+    const sc = makeScene(s, { background: 'grey' });
+    const want = sc.ratio, got = ce.cardRatio(sc.corners, sc.width, sc.height);
+    const oldSize = quadOutputSize(sc.corners), oldGot = oldSize.width / oldSize.height;
+    const err = Math.abs(got / want - 1), oldErr = Math.abs(oldGot / want - 1);
+    worstNew = Math.max(worstNew, err); sumNew += err; sumOld += oldErr;
+  }
+  ok('card shape: a tilted card\'s true width over height is found from its corners (every one of 30 shots within 3%)', worstNew < 0.03, worstNew.toFixed(4));
+  ok('card shape: on average far closer than sizing by the longer sides (the old stretch)', sumNew < sumOld / 3, `${(sumNew / 30).toFixed(4)} vs ${(sumOld / 30).toFixed(4)}`);
+  const tilted = makeScene(7, { background: 'grey', tilt: 30, upright: false });
+  const out = ce.cardOutputSize(tilted.corners, tilted.width, tilted.height);
+  ok('card shape: a card tilted 30 degrees is straightened to exactly 3.5 : 2 (snapped to the standard size)', Math.abs(out.width / out.height - 1.75) < 0.01, JSON.stringify(out));
+  ok('card shape: near a standard size snaps to it, an odd shape is left alone, upright stays upright', ce.snapRatio(1.73) === 1.75 && ce.snapRatio(1.2) === 1.2 && Math.abs(ce.snapRatio(1 / 1.72) - 1 / 1.75) < 1e-9 && ce.snapRatio(1.03) === 1);
+  ok('card shape: business card, square, or other', ce.shapeOf(1.75) === 'card' && ce.shapeOf(1 / 1.6) === 'card' && ce.shapeOf(1.05) === 'square' && ce.shapeOf(1.3) === 'other' && ce.shapeOf(3) === 'other');
+  // Straight lines through edge points: a third of the points sitting on a logo's edge do not pull the line
+  const pts = [];
+  for (let i = 0; i < 30; i++) pts.push({ x: i * 5, y: i < 10 ? 20 : 0.2 * Math.sin(i) });
+  const line = ce.fitLine(pts, 30);
+  ok('edges: a line fitted through edge points ignores a third that sit on something else', !!line && Math.abs(line.dy / line.dx) < 0.01 && Math.abs(line.y - line.x * line.dy / line.dx) < 0.5, JSON.stringify(line));
+  ok('edges: too few points give no line', ce.fitLine(pts.slice(0, 3), 30) === null);
+  // The finder on made-up shots (grey, wood, dark, beige tables; plain, dark, banded, logo and shiny cards)
+  let good = 0, n = 0, sureWrong = 0, sure = 0;
+  for (let s = 1; s <= 40; s++) {
+    const sc = makeScene(s);
+    if (sc.background === 'busy' || sc.background === 'white') continue;
+    n++;
+    const r = ce.findCard(renderScene(sc));
+    const right = !!r && cornerError(r.quad, sc) <= 0.02;
+    if (right) good++;
+    if (r && r.sure && r.shape === 'card') { sure++; if (!right) sureWrong++; }
+  }
+  ok('finder: corners within 2% of the diagonal on at least 80% of made-up shots (the old finder: about 55%)', good / n >= 0.8, `${good} of ${n}`);
+  ok('finder: never sure of a card whose corners are off (no wrong shot taken by itself)', sureWrong === 0 && sure / n >= 0.75, `${sureWrong} wrong of ${sure} sure, ${n} shots`);
+  const plain = makeScene(7, { background: 'grey', card: 'white' });
+  const pr = ce.findCard(renderScene(plain));
+  ok('finder: a plain card on a grey table: every corner within 1 px, card-shaped, sure', !!pr && cornerError(pr.quad, plain) * Math.hypot(400, 300) < 1 && pr.shape === 'card' && pr.sure, JSON.stringify(pr));
+  const lined = ce.findByLines(renderScene(plain));
+  ok('finder: four straight edges alone find the card too (within 2% of the diagonal)', !!lined && cornerError(lined, plain) <= 0.02, JSON.stringify(lined));
+  ok('finder: nothing in a flat picture', ce.findCard({ data: new Uint8ClampedArray(320 * 240 * 4).fill(128), width: 320, height: 240 }, { estimate: true }) === null);
+  // A card that fills the photo with a QR code printed on it (e2e printed QR): the code's straight edges are no card
+  const qrCard = (() => { const W = 450, H = 260, data = new Uint8ClampedArray(W * H * 4).fill(255); for (let y = 30; y < 200; y++) for (let x = 260; x < 430; x++) { if ((Math.floor(x / 6) * 7 + Math.floor(y / 6) * 13) % 3 === 0 || x < 266 || x > 423 || y < 36 || y > 193) { const o = (y * W + x) * 4; data[o] = data[o + 1] = data[o + 2] = 17; } } return { data, width: W, height: H }; })();
+  ok('finder: a QR code on a card that fills the photo is not taken for the card', ce.findCard(qrCard) === null, JSON.stringify(ce.findCard(qrCard)));
+  // A white card on a white table: no edge to see, so only a guess from the printing, never "found"
+  const faint = makeScene(3, { background: 'white', card: 'white', tilt: 0, roll: 5, upright: false, size: 0.6 });
+  const fimg = renderScene(faint);
+  for (let i = 0; i < fimg.data.length; i += 4) {   // the table lifted to the paper's own white: no edge at all
+    const x = (i / 4) % 400, y = Math.floor(i / 1600);
+    const d = faint.Hinv[6] * (x + 0.5) + faint.Hinv[7] * (y + 0.5) + faint.Hinv[8];
+    const u = (faint.Hinv[0] * (x + 0.5) + faint.Hinv[1] * (y + 0.5) + faint.Hinv[2]) / d, v = (faint.Hinv[3] * (x + 0.5) + faint.Hinv[4] * (y + 0.5) + faint.Hinv[5]) / d;
+    if (!(u >= 0 && u < 3.5 && v >= 0 && v < 2)) fimg.data[i] = fimg.data[i + 1] = fimg.data[i + 2] = 246;
+  }
+  const guess = ce.findCard(fimg, { estimate: true });
+  const mid = (q) => ({ x: q.reduce((s, p) => s + p.x, 0) / 4, y: q.reduce((s, p) => s + p.y, 0) / 4 });
+  const area = (q) => { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], r = q[(i + 1) % 4]; a += p.x * r.y - r.x * p.y; } return Math.abs(a) / 2; };
+  ok('faint edges: a guess from the printing sits on the card (centre within 8% of the diagonal, size within 40%) and is never sure',
+    !!guess && guess.how === 'print' && !guess.sure && Math.hypot(mid(guess.quad).x - mid(faint.corners).x, mid(guess.quad).y - mid(faint.corners).y) < 0.08 * 500 && Math.abs(area(guess.quad) / area(faint.corners) - 1) < 0.4,
+    JSON.stringify({ guess, truth: faint.corners }));
+  ok('faint edges: without asking for an estimate there is no card', ce.findCard(fimg) === null);
+  const quads = (() => { const W = 320, H = 180, data = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = (y * W + x) * 4, c = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]][(y >= 90 ? 2 : 0) + (x >= 160 ? 1 : 0)]; data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; data[o + 3] = 255; } return { data, width: W, height: H }; })();
+  ok('faint edges: where colours meet (the e2e test camera\'s four squares) is no print, so no guess', ce.findCard(quads, { estimate: true }) === null, JSON.stringify(ce.findCard(quads, { estimate: true })));
+  // Steady corners: a card held still, each look's corners wobbling by up to 3 px, moves the outline far less
+  let state = null, rawMove = 0, shownMove = 0, lastRaw = null, lastShown = null;
+  const base = [{ x: 60, y: 50 }, { x: 300, y: 60 }, { x: 290, y: 200 }, { x: 70, y: 190 }];
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  for (let k = 0; k < 40; k++) {
+    const q = base.map(p => ({ x: p.x + rnd() * 6, y: p.y + rnd() * 6 }));
+    state = vf.smoothQuad(state, q, 400, 300);
+    if (lastRaw) { rawMove += q.reduce((s, p, i) => s + Math.hypot(p.x - lastRaw[i].x, p.y - lastRaw[i].y), 0); shownMove += state.shown.reduce((s, p, i) => s + Math.hypot(p.x - lastShown[i].x, p.y - lastShown[i].y), 0); }
+    lastRaw = q; lastShown = state.shown.map(p => ({ ...p }));
+  }
+  ok('steady corners: a still card\'s outline moves under a fifth as much as the raw corners', shownMove < rawMove / 5, `${shownMove.toFixed(1)} vs ${rawMove.toFixed(1)}`);
+  const moved = base.map(p => ({ x: p.x + 80, y: p.y }));
+  const once = vf.smoothQuad(state, moved, 400, 300);
+  ok('steady corners: one wild look is ignored', once.shown[0].x < 70);
+  const twice = vf.smoothQuad(once, moved.map(p => ({ x: p.x + 1, y: p.y })), 400, 300);
+  ok('steady corners: a real move (two looks agree) is followed at once', twice.shown[0].x > 135, JSON.stringify(twice.shown[0]));
+  ok('steady corners: a missed look keeps the outline', vf.smoothQuad(twice, null, 400, 300).shown === twice.shown);
+}
+
 // QR engine (ESM, delegates to shared formatter)
 {
   const { VCGEQREngine, qrPalette, pairPalette, QR_PAIRS, QR_PAIR_MIN_CONTRAST, QR_EYES, QR_DOT_SIZES } = await import(`${R}/modules/mod07-qr/qrGenerator.js`);
