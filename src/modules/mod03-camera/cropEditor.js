@@ -20,8 +20,8 @@
  * at any zoom. The zoom is only a view: it never changes what is read.
  */
 import { isBlobUrl, photoAsDataUrl, releasePhotoUrl, toPhotoUrl } from './photoUrl.js';
-import { quadOutputSize, warpPerspective } from './perspective.js';
-import { findCardQuad } from './cardFinder.js';
+import { warpPerspective } from './perspective.js';
+import { findCard, cardOutputSize } from './cardEdges.js';
 import { tween } from './viewfinder.js';
 import { CROP_ZOOM_MAX, FIT_VIEW, clampView, zoomAbout, viewForCorners } from './cropView.js';
 
@@ -116,7 +116,8 @@ export class CropEditor {
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         let quad = null;
         try {
-            quad = findCardQuad(ctx.getImageData(0, 0, canvas.width, canvas.height));
+            const card = findCard(ctx.getImageData(0, 0, canvas.width, canvas.height));
+            quad = card ? card.quad : null;
         } finally {
             canvas.width = canvas.height = 0;
         }
@@ -322,7 +323,8 @@ export class CropEditor {
         source.height = img.naturalHeight;
         const sctx = source.getContext('2d');
         sctx.drawImage(img, 0, 0);
-        const flatSize = quadOutputSize(this.corners);
+        // The card's own shape, the tilt undone (a tilted card came out stretched when sized by its longer sides)
+        const flatSize = cardOutputSize(this.corners, img.naturalWidth, img.naturalHeight);
         const { width, height } = fit(flatSize.width, flatSize.height);
         const flat = warpPerspective(sctx.getImageData(0, 0, source.width, source.height), this.corners, width, height);
         const out = document.createElement('canvas');

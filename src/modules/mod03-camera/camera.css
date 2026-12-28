@@ -195,3 +195,6 @@ html[data-cb="1"]:not([data-edition="plain"]) .cap-shutter[data-pressed] .cap-sh
 /* HQ-0479 p2/p3: a card in view but too far to read well keeps amber, dashed corners (a shape cue, not colour alone)
    until it fills the corners or reaches about 300 dpi; then they turn green as before (camera.js showFound) */
 #cardCapture .r2-finder.far .cap-corner { border-color: #ffd166; border-style: dashed; }
+
+/* A guess from the card's printing alone (faint edges, cardEdges.js findByPrint): amber and dashed, never "found" */
+#scanOutline.guess polygon { stroke: #ffd166; stroke-dasharray: 10 7; fill: none; }
