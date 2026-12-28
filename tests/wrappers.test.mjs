@@ -457,6 +457,9 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   ok('Testers page: the banner has alt text naming the group', /class="banner"[^>]*alt="[^"]*groups\.google\.com\/g\/vcge-testers/.test(page.replace(/\n\s*/g, ' ')));
   ok('Testers page: no tagline until the trademark check (CASH-0053), and never "local contact management"',
     !/Never Lose Contact|Keep the person for good|local contact management/i.test(page));
+  // Round two of the closed test (Play asked for 14 more days on 12-16): the page says so and asks for feedback in words only.
+  ok('Testers page: round two note names the new end date and asks testers to Update and report in the group',
+    /Round two is on/.test(page) && /December 30/.test(page) && /<b>Update<\/b>/.test(page) && /tester group|in the group/.test(page));
   // Tester update page (raven575 14:43 UTC 11-23): same rules, plus a share image for link previews.
   const upd = read('site/testers/update.html');
   ok('Tester update: no scripts, and the same CSP that loads nothing from another site',

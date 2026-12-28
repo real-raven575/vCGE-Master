@@ -38,9 +38,9 @@ import { CropEditor, whenDrawable } from './modules/mod03-camera/cropEditor.js';
 import { isBlobUrl, photoAsDataUrl, releasePhotoUrl, toPhotoUrl } from './modules/mod03-camera/photoUrl.js';
 import { photoMeter, cleanMeter } from './modules/mod03-camera/photoMeter.js';
 import { executeOCRScan, shutdownOCREngine } from './modules/mod04-ocr/ocrWorker.js';
-import { readingSense, needsReread } from './modules/mod05-form/cardSense.js';
+import { readingSense, needsReread, SENSE_REREAD_BELOW } from './modules/mod05-form/cardSense.js';
 import { guessLogo } from './modules/mod04-ocr/logoGuess.js';
-import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS } from './modules/mod04-ocr/readingQuality.js';
+import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS, looksLikeWriting, writingShare } from './modules/mod04-ocr/readingQuality.js';
 import { readCardQr, withoutQr, parseQrPayload, withQrLines, isFullQrContact } from './modules/mod07-qr/qrReader.js';
 import { readIndicator, readThumb, renderReviewRows, initReadCard, resetBlink, READER_UNAVAILABLE_MESSAGE, READER_STOPPED_MESSAGE } from './modules/mod04-ocr/readCard.js';
 import { ContactFormMapper, LINE_ROLES, PHONE_FORMATS } from './modules/mod05-form/formMapper.js';
@@ -746,7 +746,7 @@ function onActivity() {
 // handwriting-style font was called "too blurry"). OK stays, as Try again, so the same photo can be read once more
 // (raven575, 2026-10-22: "so you don't get stuck on that card").
 const BLURRY_NOTICE = 'This photo is too blurry or unclear to read. Retake it closer, in good light, and hold steady.';
-const LETTERING_NOTICE = 'The photo looks sharp, but the reader can\'t make out this card\'s lettering. Fancy or handwriting-style fonts are hard for it. If it is handwritten, press Handwritten and Try again. Or type the details in, or try another photo.';
+const LETTERING_NOTICE = 'The photo looks sharp, but the reader can\'t make out this card\'s lettering. Fancy or handwriting-style fonts are hard for it. Type the details in, or try another photo.';
 function showRetakePrompt(show, sharp = false) {
     $('ocrRetakeNotice').textContent = sharp ? LETTERING_NOTICE : BLURRY_NOTICE;
     $('ocrRetakeNotice').classList.toggle('hidden', !show);
@@ -856,39 +856,40 @@ function turnPhoto(direction, times) {
         step();
     });
 }
-// Handwritten choice (raven575's yes, 2026-12-01, handwriting plan step 4): read as handwriting, so a shaky reading is kept
-// with every line marked to check instead of being turned down. Held only in memory, off again when the app restarts.
-let handwritten = false;
-function setHandwritten(on) {
-    handwritten = !!on;
-    $('handwrittenBtn').setAttribute('aria-pressed', String(handwritten));
-}
-// A shaky or failed card read may be handwriting read by the card reader (raven575's phone test, 2026-12-04: a
-// handwritten note read with Handwritten off). The app offers to read the same photo again as handwriting.
-// Beside "One more photo?" (details missing from the first photo) it is offered even when the read looked sure: the
-// card reader can read a note's words with confidence and still miss what a card would have.
-const TRY_HANDWRITTEN_MESSAGE = 'Hard to read. If this is handwritten, read it again as handwriting.';
-const TRY_HANDWRITTEN_ASK = 'Is this handwritten? Read it again as handwriting.';
-function offerHandwritten(photo = null, message = TRY_HANDWRITTEN_MESSAGE) {
-    cardView.showToast(message, {
-        label: 'Try Handwritten',
-        onClick: () => {
-            setHandwritten(true);
-            // Offered beside "One more photo?": that prompt has already set this photo aside, so it is put back on the
-            // crop step and read from there (its shaky reading is dropped).
-            if (photo && !$('ocrMorePhotoModal').classList.contains('hidden')) {
-                $('ocrMorePhotoModal').classList.add('hidden');
-                forgetReadings();
-                $('reviewImage').addEventListener('load', () => setTimeout(() => { if (!$('runOcrBtn').disabled) runOcr(); }, 0), { once: true });
-                camera.capturedImageDataUrl = photo;
-                camera.lastSource = morePhotoSource;
-                camera.publishCapture(photo, 'TRY_HANDWRITTEN');
-                return;
-            }
-            backToPhoto();
-            runOcr();
-        }
-    });
+// Printed or handwritten is found by the app, not chosen (raven575, 18:02 UTC 2026-12-15: "there shouldn't be an option
+// for business card or handwritten. The scan should automatically detect", and "whichever it finds, that's the scan
+// settings defaults it uses"). The card reader reads first; when it turns the photo down or is unsure, the handwriting
+// reader reads the same photo, and its reading is kept when it says enough and its fields make more sense (the
+// printed reading wins a tie). A handwriting reading has every line marked to check.
+function senseOf(lines) { return lines && lines.length ? readingSense(formMapper.classifyLines(lines)).score : -1; }
+async function readPrintedOrHandwritten(toRead, onStatus, tryHandwriting) {
+    let printed = null, failed = null;
+    try { printed = await executeOCRScan(toRead, { onStatus }); }
+    // (a blurry photo is not tried as handwriting: that reader cannot read blur either, so the retake advice comes at once)
+    catch (e) { if (!e || e.code !== 'OCR_UNREADABLE' || !e.sharp || !tryHandwriting) throw e; failed = e; }
+    if (!tryHandwriting) return printed;
+    // A sure reading of a first photo that still lacks the name or a way to reach the person may be handwriting too
+    // (WebKit CI 2026-12-15: a shaky note read sure as "AlniperV af mets"; the old app offered Try Handwritten here).
+    if (printed && !printed.lowConfidence && (heldReadings().length || !missingParts(formMapper.classifyLines(printed.lines || [])).length)) return printed;
+    readIndicator.status('handwriting');
+    const hw = await executeOCRScan(toRead, { onStatus: (status, fraction) => readIndicator.status(status === 'reading' ? 'handwriting' : status, fraction), handwriting: true })
+        .catch((e) => { if (e && e.code === 'OCR_CANCELLED') throw e; console.warn('[vCGE] Handwriting read skipped:', e && e.message); return null; });
+    const hwSense = hw && hw.reader === 'handwriting' && looksLikeWriting(hw.lines) ? senseOf(hw.lines) : -1;
+    const printedSense = printed ? senseOf(printed.lines) : -1;
+    console.log(`[vCGE-MOD04] Printed or handwritten: sense ${printedSense} printed, ${hwSense} handwritten; real words ${writingShare(printed ? printed.lines : []).toFixed(2)} printed, ${hw ? writingShare(hw.lines).toFixed(2) : "-"} handwritten`);
+    // Which reading wins: with a card reading to beat (unsure, or sure but missing the name or a way to reach the
+    // person), the one with more real-looking words, the handwriting one on a tie. A note's sense score is always low
+    // (its lines are not card fields), so sense cannot judge a note (WebKit CI 2026-12-15: "AlniperV af mets" scored 60,
+    // the handwriting reading 40). With no card reading at all, the handwriting one must make full sense on its own (a
+    // mirrored card's letter shapes read as words made sense 40 on Firefox CI).
+    const hwWins = hwSense >= 0 && (printed
+        ? writingShare(hw.lines) >= writingShare(printed.lines || [])
+        : hwSense >= SENSE_REREAD_BELOW);
+    if (hwWins) return hw;
+    // Both readers have now tried the photo, each turned every way, so the turned retries below are skipped: on a slow
+    // phone they only made the wait for the advice longer (Firefox CI 2026-12-15: past 90 s).
+    if (failed) throw Object.assign(failed, { bothReaders: true });
+    return printed;
 }
 async function runOcr(how) {
     if (!$('reviewImage').getAttribute('src')) return;
@@ -933,7 +934,8 @@ async function runOcr(how) {
             return;
         }
         const toRead = found && found.corners ? await withoutQr(photo, found.corners) : photo;
-        let { text, lines, boxes, lowConfidence, quarter } = await executeOCRScan(toRead, { onStatus, handwriting: handwritten });
+        let { text, lines, boxes, lowConfidence, quarter, reader } = await readPrintedOrHandwritten(toRead, onStatus, how !== AUTO_TURN);
+        const handwritten = reader === 'handwriting';
         // The card checks its own reading (raven575, 2026-12-07: "if it doesn't make sense, then it needs to go back and
         // reread"): a first photo whose fields make no sense (no phone or email, a phone filed as something else, most
         // lines left on Ignore...) is read once more, turned both quarter ways, and the reading that makes more sense is kept.
@@ -964,11 +966,9 @@ async function runOcr(how) {
             ocrVault.put(READINGS[readings.length - 1], { lines: read, qr, at: Date.now() });
             if (quickMode) { quickLookAgain(missing); return; }
             askForAnotherPhoto(missing, readings.length + 1);
-            if (!handwritten && readings.length === 1) offerHandwritten(photo, lowConfidence ? TRY_HANDWRITTEN_MESSAGE : TRY_HANDWRITTEN_ASK);
             return;
         }
         openReviewFrom(readings, photo, qr);
-        if (lowConfidence && !handwritten && readings.length === 1) offerHandwritten();
     } catch (e) {
         if (e && e.code === 'OCR_CANCELLED') {
             // Cancel: back to the photo on the Capture card, ready for OK again or a new one. A wipe already cleared everything.
@@ -977,7 +977,7 @@ async function runOcr(how) {
             return;
         }
         console.error('[vCGE] OCR failed:', e);
-        if (e && e.code === 'OCR_UNREADABLE' && turnsTried < 2 && !ocrStoppedByUser && !$('cropReviewModal').classList.contains('hidden')) {
+        if (e && e.code === 'OCR_UNREADABLE' && !e.bothReaders && turnsTried < 2 && !ocrStoppedByUser && !$('cropReviewModal').classList.contains('hidden')) {
             // A quarter turn right, then (from there) a half turn back to a quarter turn left; each is snapped to the card again
             turnsTried++;
             await turnPhoto(turnsTried === 1 ? 1 : -1, turnsTried === 1 ? 1 : 2);
@@ -988,7 +988,6 @@ async function runOcr(how) {
             if (turnsTried === 2) { turnsTried = 3; await turnPhoto(1, 1); }   // both turns failed: the photo goes back the way it was
             backToPhoto();
             showRetakePrompt(true, !!e.sharp);
-            if (!handwritten) offerHandwritten();
         } else if (e && e.code === 'OCR_TIMEOUT') {
             // The reader was restarted; the photo stays for Try Again.
             readIndicator.stop(); readIndicator.set(1);
@@ -1382,7 +1381,6 @@ function wireIntake() {
     $('rotateLeftBtn').addEventListener('click', () => { showRetakePrompt(false); cropEditor.rotate(-1); });
     $('rotateRightBtn').addEventListener('click', () => { showRetakePrompt(false); cropEditor.rotate(1); });
     // Snap to card moves the handles only when it finds a card; otherwise it says so and leaves them alone.
-    $('handwrittenBtn').addEventListener('click', () => setHandwritten(!handwritten));
     $('snapCardBtn').addEventListener('click', () => { if (!cropEditor.snapToCard()) deckToast('No card edges found. Drag the corners onto the card yourself.'); });
     // Cancel on the crop step drops the photo: back to the viewfinder (Start the camera, or Photo).
     $('cancelReviewBtn').addEventListener('click', () => { showRetakePrompt(false); camera.discardPhoto(); if (heldReadings().length) openReviewFrom(heldReadings()); });
