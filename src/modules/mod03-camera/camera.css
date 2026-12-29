@@ -279,4 +279,6 @@ html[data-cb="1"]:not([data-edition="plain"]) .cap-shutter[data-pressed] .cap-sh
 [data-step="right"] .sp-card { stroke: #26807A; }
 .sp-tick { fill: none; stroke: #26807A; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
 .scan-pro-tip { font-size: .8rem; margin: 0 0 .4rem; }
+/* The plain edition shows no pilots: Iris's cat and her name step aside, the tip reads on its own */
+html[data-edition="plain"] .scan-pro-pilot { display: none; }
 .scan-pro-link { display: inline-flex; align-items: center; min-height: 44px; color: #26807A; font-weight: 600; text-decoration: underline; }
