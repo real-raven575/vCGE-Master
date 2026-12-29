@@ -38,7 +38,7 @@ import { CropEditor, whenDrawable } from './modules/mod03-camera/cropEditor.js';
 import { isBlobUrl, photoAsDataUrl, releasePhotoUrl, toPhotoUrl } from './modules/mod03-camera/photoUrl.js';
 import { photoMeter, cleanMeter } from './modules/mod03-camera/photoMeter.js';
 import { createSnapConfirm } from './modules/mod03-camera/snapConfirm.js';
-import { executeOCRScan, shutdownOCREngine } from './modules/mod04-ocr/ocrWorker.js';
+import { executeOCRScan, shutdownOCREngine, warmOCREngine, coolOCREngine } from './modules/mod04-ocr/ocrWorker.js';
 import { readingSense, needsReread, SENSE_REREAD_BELOW } from './modules/mod05-form/cardSense.js';
 import { guessLogo } from './modules/mod04-ocr/logoGuess.js';
 import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS, looksLikeWriting, writingShare } from './modules/mod04-ocr/readingQuality.js';
@@ -658,10 +658,18 @@ function onPageShow(event) {
     cardView.showToast('Everything was wiped when you left the page.');
 }
 
+// Warm reader (f2, HQ-0479): the card reader starts while the camera is open, so the read after the shot skips most of
+// the "Preparing the reader" wait. It cools again when the camera closes without a photo, out of view, or unused (ocrWorker).
+function openCamera() {
+    warmOCREngine();
+    camera.initCamera();
+}
+
 function onVisibilityChange() {
     if (document.visibilityState === 'hidden') {
         hiddenDeadline = 0;
         if (Date.now() < externalAppUntil) return;   // the photo picker or share sheet the app opened
+        coolOCREngine();   // a reader warmed for the camera lets go out of view; a read still running is left alone
         // With a PIN: lock at once, so nothing is on screen when the phone wakes. Without one: wipe after 30 s.
         if (sessionPin.isSet()) {
             if (vaultMode === 'open' && hasWork()) quickLock('out of view');
@@ -1095,7 +1103,7 @@ function closeMorePhotoPrompt(another) {
     if (!another) return openReviewFrom(heldReadings());
     backToPhoto();
     showPhotoCount();
-    if (morePhotoSource === 'camera') camera.initCamera();
+    if (morePhotoSource === 'camera') openCamera();
     else $('imageUpload').click();
 }
 
@@ -1202,7 +1210,7 @@ async function startQuickScan() {
     setQuick(true);
     await showCard('capture');
     camera.discardPhoto();
-    camera.initCamera();
+    openCamera();
     return true;
 }
 function quickLookAgain(missing) {
@@ -1210,7 +1218,7 @@ function quickLookAgain(missing) {
     backToPhoto();
     showPhotoCount();
     deckToast(`One more look for ${describeMissing(missing)}: hold the card still.`);
-    camera.initCamera();
+    openCamera();
 }
 // Check it (raven575, 2026-12-01): Quick Scan always, and Easy mode's Go, open the one-page check before anything leaves.
 const easyMode = () => document.documentElement.dataset.easymode === 'on';
@@ -1338,10 +1346,10 @@ function wireIntake() {
         camera.handleGalleryUpload(e.target.files[0]);
         e.target.value = '';
     });
-    $('startCameraBtn').addEventListener('click', () => { camera.discardPhoto(); showRetakePrompt(false); camera.initCamera(); });
+    $('startCameraBtn').addEventListener('click', () => { camera.discardPhoto(); showRetakePrompt(false); openCamera(); });
     $('captureBtn').addEventListener('click', () => camera.captureFrame());
     $('switchCameraBtn').addEventListener('click', () => camera.switchCamera());
-    $('stopCameraBtn').addEventListener('click', () => camera.closeCamera());
+    $('stopCameraBtn').addEventListener('click', () => { camera.closeCamera(); coolOCREngine(); });
     $('runOcrBtn').addEventListener('click', runOcr);
     // Go (easy + premium step 4): the camera opens; once a photo is in, it is read straight away and the review opens
     // with Go's two ways out. Step by step (the dock's Scan a card) is untouched.
@@ -1419,7 +1427,7 @@ function wireIntake() {
     $('retakePhotoBtn').addEventListener('click', () => {
         showRetakePrompt(false);
         backToPhoto();
-        if (camera.lastSource === 'camera') { camera.discardPhoto(); camera.initCamera(); }
+        if (camera.lastSource === 'camera') { camera.discardPhoto(); openCamera(); }
         else $('imageUpload').click();
     });
     // A new photo starts over at the crop step on the Capture card and drops any text extracted from the previous one.
