@@ -1417,7 +1417,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('practice cards: the build copies the page and the Scan like a pro strip links it', vite.includes("dist/practice-cards.html") && /<details id="scanPro"[\s\S]*href="practice-cards\.html"/.test(html));
   const pro = html.slice(html.indexOf('<details id="scanPro"'), html.indexOf('</details>', html.indexOf('<details id="scanPro"')));
   const css = readFileSync(new URL('../src/modules/mod03-camera/camera.css', import.meta.url), 'utf8');
-  ok('plain edition: every Iris mark in the strip sits in .scan-pro-pilot, which plain hides; the practice page names no pilot', (pro.match(/🐈/g) || []).length === (pro.match(/class="scan-pro-pilot"[^>]*>(<span aria-hidden="true">)?🐈/g) || []).length && /Iris says/.test(pro.match(/class="scan-pro-pilot"><span aria-hidden="true">🐈<\/span> Iris says: <\/span>/)?.[0] || '') && /html\[data-edition="plain"\] \.scan-pro-pilot \{ display: none; \}/.test(css) && !/🐈|Iris/.test(page.replace(/<!--[\s\S]*?-->/g, '')));
+  ok('plain edition: every Iris mark in the strip sits in .scan-pro-pilot, which plain hides; the practice page names no pilot', (pro.match(/🐈/g) || []).length === (pro.match(/class="scan-pro-pilot"[^>]*>(<span aria-hidden="true">)?🐈/g) || []).length && /Iris says/.test(pro.match(/class="scan-pro-pilot"><span aria-hidden="true">🐈<\/span> Iris says: <\/span>/)?.[0] || '') && /html\[data-edition="plain"\] \.scan-pro-pilot \{ display: none; \}/.test(css) && !/🐈|Iris/.test(page.slice(page.indexOf('<body>'))));
   ok('scan like a pro: Too far, Just right and Too close, in that order', /Too far[\s\S]*Just right[\s\S]*Too close/.test(html.slice(html.indexOf('id="scanPro"'))));
 }
 
