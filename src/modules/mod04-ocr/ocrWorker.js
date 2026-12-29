@@ -143,6 +143,17 @@ export const DIGITS_LOOK_MIN_GAIN = 10;
 export const DIGITS_LOOK_SURE = 90;
 export const DIGITS_LOOK_GOOD_ENOUGH = 90;
 export const DIGITS_LOOK_BUDGET_MS = 8000;
+// Email look (format check l2, HQ-0479): an email address that fails the email shape ("dana©example.corn", "jo @ acme.com"),
+// or that was read unsurely, is read again as a strip that may hold only the characters of an email address.
+export const EMAIL_LOOK_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@._-+';
+export const EMAIL_LOOK_SHEARS = [0, -0.15, 0.15];
+export const EMAIL_LOOK_MAX_LINES = 2;
+export const EMAIL_LOOK_MIN_CONFIDENCE = 60;
+export const EMAIL_LOOK_MIN_GAIN = 10;
+// An address read this surely, already in the email shape, is not read again.
+export const EMAIL_LOOK_SURE = 90;
+export const EMAIL_LOOK_GOOD_ENOUGH = 90;
+export const EMAIL_LOOK_BUDGET_MS = 6000;
 // Letters and marks the reader gives for digits in a phone number.
 const DIGIT_LOOKALIKES = { O: '0', o: '0', D: '0', Q: '0', I: '1', l: '1', i: '1', '|': '1', '!': '1', Z: '2', z: '2', S: '5', s: '5', $: '5', G: '6', b: '6', T: '7', B: '8', g: '9', q: '9' };
 
@@ -170,11 +181,11 @@ export const COLOUR_LOOK_BUDGET_MS = 6000;
 /** Thrown when the photo is too blurry or unclear to read; the caller should ask for a new photo. */
 // Look-win log (Team HomeLab idea #8, HQ-0427): how many lines each extra look changed on the last scan, so the lab
 // can see which looks earn their time and retire the weak ones. Counts only, never text; reset when a scan starts.
-const LOOK_NAMES = ['second', 'digits', 'faint', 'colour'];
+const LOOK_NAMES = ['second', 'digits', 'email', 'faint', 'colour'];
 let lookWins = Object.fromEntries(LOOK_NAMES.map(n => [n, 0]));
 function resetLookWins() { lookWins = Object.fromEntries(LOOK_NAMES.map(n => [n, 0])); }
 function countLookWin(name) { lookWins[name] += 1; }
-/** The per-look win counts of the last scan, as a fresh copy: { second, digits, faint, colour }. */
+/** The per-look win counts of the last scan, as a fresh copy: { second, digits, email, faint, colour }. */
 export function lookWinsOfLastScan() { return { ...lookWins }; }
 
 export class OcrUnreadableError extends Error {
@@ -627,6 +638,45 @@ export function joinDigitsLook(text, words, reread) {
     return null;
 }
 
+/** Is `text` one whole email address: name@domain.tld, nothing else? */
+export function isEmailShape(text) {
+    return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(String(text || ''));
+}
+
+// A word that holds an at sign or one of its look-alikes (©, ®, "(at)").
+const atWord = (text) => /[@©®]|\(at\)|\[at\]/i.test(text);
+
+/**
+ * What an email look at `line` would re-read: the word holding the at sign (or a look-alike), with the word before it
+ * when the at sign starts the word ("jo @acme.com") and the word after it when the at sign or a dot ends it or the next
+ * word starts with one ("jo@ acme.com", "jo@acme .com"). Null when the line has no such word, or the address is
+ * already in the email shape and read surely.
+ */
+export function emailLookTarget(line) {
+    const words = (line.words || []).filter(w => w.text && w.text.trim());
+    if (!line.bbox) return null;
+    const at = words.findIndex(w => atWord(w.text));
+    if (at < 0) return null;
+    let start = at, end = at;
+    if (start > 0 && /^[@©®]/.test(words[at].text)) start--;
+    while (end + 1 < words.length && end - at < 2 && (/[@©®.]$/.test(words[end].text) || /^[@©®.,]/.test(words[end + 1].text))) end++;
+    const run = words.slice(start, end + 1);
+    if (!run.every(w => w.bbox)) return null;
+    const text = run.map(w => w.text).join(' ');
+    const confidence = run.reduce((sum, w) => sum + (w.confidence || 0), 0) / run.length;
+    if (run.length === 1 && isEmailShape(text) && run.every(w => w.confidence >= EMAIL_LOOK_SURE)) return null;
+    return {
+        box: { x0: run[0].bbox.x0, y0: line.bbox.y0, x1: run[run.length - 1].bbox.x1, y1: line.bbox.y1 },
+        words: run.map(w => w.text), before: words.slice(0, start), after: words.slice(end + 1), text, confidence
+    };
+}
+
+/** Does an email-characters reading (`best`: { text, confidence }) replace the first reading of the address (`target`)? */
+export function emailLookWins(target, best) {
+    if (!target || !best || !best.text || best.text === target.text || best.confidence < EMAIL_LOOK_MIN_CONFIDENCE || !isEmailShape(best.text)) return false;
+    return !isEmailShape(target.text) || best.confidence >= target.confidence + EMAIL_LOOK_MIN_GAIN;
+}
+
 /** The strip of `page` (an image) inside `box`, padded, enlarged and sheared, as a PNG data URL. */
 function stripImage(page, box, shear, scale = SECOND_LOOK_SCALE) {
     const h = box.y1 - box.y0;
@@ -754,6 +804,52 @@ async function digitsLook(worker, processedImage, lines, started) {
     } catch (error) {
         if (error instanceof OcrCancelledError) throw error;
         console.warn(`[${MODULE_ID}] Digits look stopped, first reading kept:`, error);
+    } finally {
+        if (tesseractWorker === worker) await worker.setParameters({ tessedit_pageseg_mode: OCR_PAGE_SEG_MODE, tessedit_char_whitelist: '' }).catch(() => {});
+    }
+}
+
+/**
+ * Email look at the lines holding an email address that fails the email shape or was read unsurely (at most
+ * EMAIL_LOOK_MAX_LINES, least sure first): the address is read again as a strip that may hold only EMAIL_LOOK_CHARS, and
+ * replaces the first reading when emailLookWins. Changes `lines` in place. Best effort like the digits look.
+ */
+async function emailLook(worker, processedImage, lines, started) {
+    const todo = lines.filter(l => l.email).sort((a, b) => a.email.confidence - b.email.confidence).slice(0, EMAIL_LOOK_MAX_LINES);
+    if (!todo.length) return;
+    const until = Date.now() + EMAIL_LOOK_BUDGET_MS;
+    try {
+        const page = new Image();
+        page.src = processedImage;
+        await page.decode();
+        await setParams(worker, { tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE, tessedit_char_whitelist: EMAIL_LOOK_CHARS });
+        for (const line of todo) {
+            let best = null;
+            for (const shear of EMAIL_LOOK_SHEARS) {
+                if (Date.now() > until) break;
+                const { data } = await readWithin(worker, stripImage(page, line.email.box, shear), OCR_READ_TIMEOUT_MS);
+                if (generation !== started) throw new OcrCancelledError();
+                // An address has no spaces: the strip's words are one address, joined.
+                const words = digitWords(data);
+                if (!words.length) continue;
+                const confidence = words.reduce((sum, w) => sum + w.confidence, 0) / words.length;
+                const read = { text: words.map(w => w.text).join(''), words: [{ ...words[0], text: words.map(w => w.text).join(''), confidence }], confidence };
+                if (!best || confidence > best.confidence) best = read;
+                if (confidence >= EMAIL_LOOK_GOOD_ENOUGH && isEmailShape(best.text)) break;
+            }
+            const text = emailLookWins(line.email, best) && joinDigitsLook(line.text, line.email.words, best.text);
+            if (!text) continue;
+            countLookWin('email');
+            console.log(`[${MODULE_ID}] Email look: an email address read again in email characters only, confidence ${Math.round(best.confidence)} (was ${Math.round(line.email.confidence)})`);
+            const all = [...line.email.before, ...best.words, ...line.email.after];
+            line.alts = mergeReadingAlts(line.text, line.alts, text, altsForText(text, all));
+            line.text = text;
+            line.unsure = unsureWords(text, all);
+            line.confidence = meanConfidence(all);
+        }
+    } catch (error) {
+        if (error instanceof OcrCancelledError) throw error;
+        console.warn(`[${MODULE_ID}] Email look stopped, first reading kept:`, error);
     } finally {
         if (tesseractWorker === worker) await worker.setParameters({ tessedit_pageseg_mode: OCR_PAGE_SEG_MODE, tessedit_char_whitelist: '' }).catch(() => {});
     }
@@ -920,7 +1016,7 @@ export function lineSize(line, usual) {
  * never a failed scan. Returns [{ text, icon, alts, unsure, confidence, look? }] in card order (lines that were only an icon are dropped);
  * `alts` are the engine's close second guesses for letters of `text` ([{ at, chars }], see glyphChoices.js), `unsure`
  * the words of 2+ characters it read with confidence below OCR_UNSURE_WORD_CONFIDENCE, `look` what a second look would
- * re-read (secondLookTarget) and `digits` what a digits look would (digitsLookTarget); both dropped before the lines are returned.
+ * re-read (secondLookTarget), `digits` what a digits look would (digitsLookTarget) and `email` what an email look would (emailLookTarget); all dropped before the lines are returned.
  */
 async function linesWithIcons(processedImage, data) {
     // Two columns side by side are read one at a time, left first (readingOrder.js; raven575's phone run 2026-12-07).
@@ -929,8 +1025,8 @@ async function linesWithIcons(processedImage, data) {
     if (!lines.length) return String(data.text || '').split('\n').map(text => ({ text: text.trim(), icon: null, alts: [], unsure: [] })).filter(l => l.text);
     const withAlts = (found) => found.map((l, i) => {
         const out = { text: l.text, icon: l.icon, alts: altsForText(l.text, lines[i].words), unsure: unsureWords(l.text, lines[i].words), confidence: meanConfidence(lines[i].words), y: lines[i].bbox ? lines[i].bbox.y0 : undefined, ...lineSize(lines[i], usual), ...(lines[i].column !== undefined ? { column: lines[i].column } : {}) };
-        const look = secondLookTarget(lines[i], out.unsure), digits = digitsLookTarget(lines[i]);
-        return { ...out, ...(look ? { look } : {}), ...(digits ? { digits } : {}) };
+        const look = secondLookTarget(lines[i], out.unsure), digits = digitsLookTarget(lines[i]), email = emailLookTarget(lines[i]);
+        return { ...out, ...(look ? { look } : {}), ...(digits ? { digits } : {}), ...(email ? { email } : {}) };
     }).filter(l => l.text);
     try {
         const [templates, image] = await Promise.all([loadIconTemplates(), grayFromDataUrl(processedImage)]);
@@ -1082,12 +1178,14 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     if (generation !== started) throw new OcrCancelledError();
     await digitsLook(worker, processedImage, found, started);
     if (generation !== started) throw new OcrCancelledError();
+    await emailLook(worker, processedImage, found, started);
+    if (generation !== started) throw new OcrCancelledError();
     await faintLook(worker, processedImage, result.data, found, started);
     if (generation !== started) throw new OcrCancelledError();
     if (!turn.quarter) await colourLook(worker, imageSrc, result.data, found, started);
     if (generation !== started) throw new OcrCancelledError();
     lap('looksMs');
-    const lines = found.map(({ look, digits, y, ...line }) => (lowConfidence ? { ...line, lowConfidence: true } : line));
+    const lines = found.map(({ look, digits, email, y, ...line }) => (lowConfidence ? { ...line, lowConfidence: true } : line));
     // Where each line sits, in the reader's pixels (the photo times readerScale): the logo finder blanks out the contact
     // text with these (logoGuess.js). Boxes and text only, like the lines themselves. A turned reading's boxes are put
     // back on the upright photo, which is the one the logo finder looks at.
