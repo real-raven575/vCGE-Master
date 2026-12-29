@@ -3602,7 +3602,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     }
     }
     // Scan mode (raven575 11-16): a made-up card on a plain table. The outline follows its edges, Scan shows, and Scan crops
-    // to the card and reads it at once. The crop step fits above the dock (Android run 11-16: X and OK sat under it).
+    // to the card and shows it straightened to check (raven575 12-28: Looks good or Adjust corners). The crop step fits above the dock (Android run 11-16: X and OK sat under it).
     {
       const ctxS = await browser.newContext({ viewport: { width: 412, height: 800 } });
       await ctxS.addInitScript(() => {
@@ -3632,7 +3632,19 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       // 8 s (PR run 45035471345: captured, on the crop step, corners still at the full photo, no answer yet).
       const SCAN_NO_EDGES = 'Couldn\'t find the card\'s edges';
       const scanStart = Date.now();
-      await pS.waitForFunction((noEdges) => document.documentElement.dataset.card === 'read' || (document.getElementById('toastMessage') || {}).textContent?.includes(noEdges), SCAN_NO_EDGES, { timeout: 30000 }).catch(() => {});
+      await pS.waitForFunction((noEdges) => document.documentElement.dataset.card === 'read' || !document.getElementById('snapConfirm').classList.contains('hidden') || (document.getElementById('toastMessage') || {}).textContent?.includes(noEdges), SCAN_NO_EDGES, { timeout: 30000 }).catch(() => {});
+      // The check after the snap (raven575 12-28): the card as it will be read, Looks good or Adjust corners
+      const check = await pS.evaluate(() => { const p = document.getElementById('snapPreview'); return { open: !document.getElementById('snapConfirm').classList.contains('hidden'),
+        w: p.naturalWidth, h: p.naturalHeight, cropHidden: getComputedStyle(document.getElementById('cropStage')).display === 'none', card: document.documentElement.dataset.card,
+        ok: document.getElementById('snapOkBtn').getBoundingClientRect().height, adjust: document.getElementById('snapAdjustBtn').getBoundingClientRect().height }; });
+      ok('scan check: after the snap the straightened card shows (wide, about 3.5 : 2) with Looks good and Adjust corners, 48 px tall, before any reading', check.open && check.card === 'capture' && check.cropHidden
+        && Math.abs(check.w / check.h - 1.75) < 0.1 && check.ok >= 48 && check.adjust >= 48, JSON.stringify(check));
+      await pS.click('#snapAdjustBtn');
+      const adjusted = await pS.evaluate(() => ({ open: !document.getElementById('snapConfirm').classList.contains('hidden'), crop: getComputedStyle(document.getElementById('cropStage')).display !== 'none',
+        handles: Array.from(document.querySelectorAll('.crop-handle')).filter(h => h.offsetParent).length, card: document.documentElement.dataset.card }));
+      ok('scan check: Adjust corners shows the photo with its four corners to drag, and reads nothing', !adjusted.open && adjusted.crop && adjusted.handles === 4 && adjusted.card === 'capture', JSON.stringify(adjusted));
+      await pS.click('#runOcrBtn');
+      await pS.waitForFunction(() => document.documentElement.dataset.card === 'read', null, { timeout: 30000 }).catch(() => {});
       const scanned = await pS.evaluate(() => ({ card: document.documentElement.dataset.card, log: document.getElementById('eventLog').textContent, pts: document.getElementById('cropPolygon').getAttribute('points'),
         w: document.getElementById('reviewImage').naturalWidth, h: document.getElementById('reviewImage').naturalHeight, toast: (document.getElementById('toastMessage') || {}).textContent || '',
         // What the photo holds, as a 16 x 12 grid of brightness (0-f): the made-up card shows as a light block on a dark
@@ -3648,7 +3660,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       if (scanned.card !== 'read' && scanned.w) scanned.snapLater = await pS.evaluate(async () => { const before = document.getElementById('cropPolygon').getAttribute('points');
         const b = document.getElementById('snapCardBtn'); if (!b) return 'no button'; b.click(); await new Promise(r => setTimeout(r, 50));
         return document.getElementById('cropPolygon').getAttribute('points') !== before; }).catch(e => String(e));
-      ok('scan: Scan takes the burst, snaps the corners to the card and starts reading at once', scanned.card === 'read' && /SCAN: best of \d+ frames/.test(scanned.log) && scanned.pts !== `0,0 ${scanned.w},0 ${scanned.w},${scanned.h} 0,${scanned.h}`, JSON.stringify(scanned));
+      ok('scan: Scan takes the burst, snaps the corners to the card, and OK after adjusting reads it', scanned.card === 'read' && /SCAN: best of \d+ frames/.test(scanned.log) && scanned.pts !== `0,0 ${scanned.w},0 ${scanned.w},${scanned.h} 0,${scanned.h}`, JSON.stringify(scanned));
       await ctxS.close();
       // The crop step on a phone with a tall photo: Cancel and OK sit above the dock
       const ctxF = await browser.newContext({ viewport: { width: 412, height: 800 } });
@@ -3680,6 +3692,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         await pQ.waitForSelector('#cameraPanel:not(.hidden)', { timeout: 8000 }).catch(() => {});
         const opened = await pQ.evaluate(() => ({ quick: document.documentElement.dataset.quick, url: location.search, camera: !document.getElementById('cameraPanel').classList.contains('hidden') }));
         ok('quick scan: ?quick opens the camera straight away, and the word comes off the address', opened.quick === 'on' && opened.camera && opened.url === '', JSON.stringify(opened));
+        ok('scan like a pro: the help strip steps aside while the camera is live, so the viewfinder keeps its room', await pQ.evaluate(() => getComputedStyle(document.getElementById('scanPro')).display === 'none'));
         await pQ.waitForFunction(() => /the photo takes itself/.test(document.getElementById('camHint').textContent), null, { timeout: 8000 }).catch(() => {});
         ok('quick scan: the hint says the photo takes itself once the card is found', /Hold still: the photo takes itself/.test(await pQ.textContent('#camHint')));
         // Check it (raven575, 2026-12-01: Quick Scan always checks first): one page, a row per field, ✓ and ✗ on each
