@@ -72,6 +72,33 @@ export function isGarbage({ text, confidence }) {
     return confidence < GARBAGE_CONFIDENCE || (confidence < GARBAGE_UNSURE_CONFIDENCE && odd >= 1 / 3);
 }
 
+// A reading counts as writing when at least this share of its words look like words (looksLikeWriting).
+export const WRITING_WORD_SHARE = 0.75;
+
+/** A word that does not look like one: letters and digits mixed, a capital after a small letter, 4 vowels in a row, or oddWord. */
+function junkWord(word) {
+    const w = word.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+    if (isFieldShaped(w) || !/[A-Za-z]/.test(w)) return false;
+    return (/[A-Za-z]/.test(w) && /\d/.test(w)) || /[a-z][A-Z]/.test(w) || /[aeiouAEIOU]{4,}/.test(w) || /[^A-Za-z'’-]/.test(w) || oddWord(w);
+}
+
+/**
+ * Does a reading ([{ text }]) look like real writing, not shapes the reader made letters of? Used when the app finds by
+ * itself whether a photo is printed or handwritten (raven575, 2026-12-15): the handwriting reader reads a mirrored or
+ * patterned photo with high confidence as "S9IS5nI00 SIUSM", so its confidence alone cannot tell. Words of 3+ letters
+ * are judged; numbers, emails and web addresses always pass.
+ */
+export function looksLikeWriting(lines) {
+    return writingShare(lines) >= WRITING_WORD_SHARE;
+}
+
+/** The share (0 to 1) of a reading's words of 3+ letters that look like words; 0 when it has none. */
+export function writingShare(lines) {
+    const words = (lines || []).flatMap(l => String(l && l.text || '').split(/\s+/)).filter(w => (w.match(/[A-Za-z]/g) || []).length >= 3);
+    if (!words.length) return 0;
+    return words.filter(w => !junkWord(w)).length / words.length;
+}
+
 /**
  * What a reviewed reading ([{ text, role }], MOD05's classifyLines) still lacks: 'name' when no line is the name, 'reach'
  * when no line is a phone (other than a fax) or an email. Empty when the card has what it needs.

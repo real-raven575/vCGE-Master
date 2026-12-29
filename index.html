@@ -219,7 +219,6 @@
                             <button id="rotateLeftBtn" type="button" class="cap-quiet" aria-label="Rotate left 90°, counter-clockwise" title="Rotate left 90° (counter-clockwise)"><svg class="vcge-icon" aria-hidden="true"><use href="src/vendor/icons/app/sprite.svg#rotate"></use></svg><span>Left</span></button>
                             <button id="rotateRightBtn" type="button" class="cap-quiet" aria-label="Rotate right 90°, clockwise" title="Rotate right 90° (clockwise)"><svg class="vcge-icon" aria-hidden="true"><use href="src/vendor/icons/app/sprite.svg#rotate-clockwise"></use></svg><span>Right</span></button>
                         </span>
-                        <button id="handwrittenBtn" type="button" class="cap-quiet" aria-pressed="false" title="Read it as handwriting: shaky words are kept and marked for you to check"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#pencil"></use></svg>Handwritten</button>
                         <button id="snapCardBtn" type="button" class="cap-quiet"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#crop"></use></svg>Snap to card</button>
                         <button id="retakePhotoBtn" type="button" class="cap-quiet hidden"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#camera-rotate"></use></svg>Retake photo</button>
                         <button id="typeItInBtn" type="button" class="cap-quiet hidden"><svg class="vcge-icon ic-btn" aria-hidden="true" focusable="false"><use href="src/vendor/icons/app/sprite.svg#keyboard"></use></svg>Type it in</button>
@@ -378,6 +377,7 @@
                     </div>
                     <label class="block"><span class="field-label">Middle name</span><input id="middleName" type="text" autocomplete="off" class="field-input"></label>
                     <label class="block"><span class="field-label">Nickname</span><input id="nickname" type="text" autocomplete="off" class="field-input"></label>
+                    <label class="block"><span class="field-label">Pronouns</span><input id="pronouns" type="text" autocomplete="off" placeholder="she/her, he/him, they/them" class="field-input"></label>
                     <label class="block"><span class="field-label">Birthday</span><input id="birthday" type="date" class="field-input"></label>
                 </div>
                 <!-- The "Unknown" tray (MOD05, F4): scan lines nothing claimed wait here to be filed by hand; on-screen only -->
@@ -481,6 +481,14 @@
                 <p class="vcge-sr-only" aria-live="polite">Card colour: <span id="currentPaletteLabel">Ocean Blue</span></p>
                 <div class="r4-tip r4-logo">
                     <p class="r4-tip-line"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/></svg><span>Add a logo. You will see a safe-area guide so the rounded corners never clip it.</span></p>
+                    <!-- The logo from the card (raven575, 2026-11-16): the reader's guess, cut from the photo in colour
+                         (vault slot logoGuess); it goes on the card only on a tap (card3dView.js offerLogoGuess). First in the panel, so
+                         a tall card on a big phone never pushes it out of sight (raven575's phone run, 2026-12-15) -->
+                    <div id="logoGuessRow" class="r4-guess hidden" role="group" aria-labelledby="logoGuessName">
+                        <span class="r4-guess-prev"><img id="logoGuessImg" alt=""></span>
+                        <span class="r4-guess-text"><b id="logoGuessName">Logo from your card</b><small>Found on the photo. Tap Use it to put it on the card.</small></span>
+                        <button id="useLogoGuessBtn" type="button" class="r4-pill r4-guess-use">Use it</button>
+                    </div>
                     <!-- Logo (MOD06): upload on the right with the preview; Remove on the far left, away from it.
                          Remove logo asks first (raven575, 2026-10-17 test): No keeps it, Yes removes it -->
                     <div class="r4-logo-row">
@@ -494,13 +502,6 @@
                             <div id="formAvatarPreview" class="w-11 h-11"></div>
                             <label class="r4-pill r4-upload">Logo<input id="avatarUpload" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" class="hidden"></label>
                         </div>
-                    </div>
-                    <!-- The logo from the card (raven575, 2026-11-16): the reader's guess, cut from the photo in colour
-                         (vault slot logoGuess); it goes on the card only on a tap (card3dView.js offerLogoGuess) -->
-                    <div id="logoGuessRow" class="r4-guess hidden" role="group" aria-labelledby="logoGuessName">
-                        <span class="r4-guess-prev"><img id="logoGuessImg" alt=""></span>
-                        <span class="r4-guess-text"><b id="logoGuessName">Logo from your card</b><small>Found on the photo. Tap Use it to put it on the card.</small></span>
-                        <button id="useLogoGuessBtn" type="button" class="r4-pill r4-guess-use">Use it</button>
                     </div>
                 </div>
                 <section class="r4-group" aria-labelledby="r4StyleHead">
@@ -873,7 +874,7 @@
                         <li><b>Spanish reading model</b> (spa.traineddata, tessdata best): Apache-2.0, Google / Tesseract OCR contributors.</li>
                         <li><b>Portuguese reading model</b> (por.traineddata, tessdata best): Apache-2.0, Google / Tesseract OCR contributors.</li>
                         <li><b>ONNX Runtime Web 1.31.1</b> (runs the handwriting reader): MIT, &copy; Microsoft Corporation.</li>
-                        <li><b>AccuScan</b> handwriting model (Handwritten mode): MIT, &copy; 2026 Shashank Yadav. Trained on the GNHK dataset (CC BY 4.0, GoodNotes).</li>
+                        <li><b>AccuScan</b> handwriting model (reads handwritten cards and notes): MIT, &copy; 2026 Shashank Yadav. Trained on the GNHK dataset (CC BY 4.0, GoodNotes).</li>
                         <li><b>jsQR 1.4.0</b>: Apache-2.0, jsQR contributors (Cosmo Wolfe).</li>
                         <li><b>qrcode-generator 1.4.4</b>: MIT, &copy; 2009 Kazuhiko Arase.</li>
                         <li><b>zipcodes 8.0.0</b> (US ZIP code to town table): BSD, &copy; 2007 Dav Glass.</li>

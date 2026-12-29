@@ -25,6 +25,16 @@ export const ENABLED_ICONS = new Set(['phone', 'mobile', 'email', 'web', 'addres
 
 // Single letters that are real line labels (E jdoe@..., T 555..., M 555...), never icon debris.
 const LABEL_LETTERS = /^[ETMWFPCOHDetmwfpcohd][:.]?$/;
+
+/**
+ * Can this text carry a label letter in front? Only a phone number (7+ digits), an email or a web address can. A lone
+ * "T" before a name or a pronoun line is the edge of a logo or a stripe, not a label (raven575's phone run 2026-12-15:
+ * "T Dane Grams", "T he/him/his" beside a logo of two bars).
+ */
+export function takesLabel(text) {
+    const t = String(text || '');
+    return (t.match(/\d/g) || []).length >= 7 || t.includes('@') || /(^|\s)(www\.|https?:)|[a-z0-9-]\.[a-z]{2,}(\/|\s|$)/i.test(t);
+}
 const RENDER = 96;
 
 const vendorUrl = (file) => new URL(`src/vendor/icons/${file}`, document.baseURI).href;
@@ -170,6 +180,7 @@ export function detectLineIcons(gray, width, height, lines, templates, opts = IC
         if (!labelOnly(o)) return;
         const target = rightNeighbour(o, o.line.bbox);
         if (!target) return;
+        if (!takesLabel(target.text)) { o.text = ''; return; }   // logo debris beside a name: not a label
         target.text = `${o.text} ${target.text}`;
         target.labelBox = o.line.bbox;
         labelled.add(target);
@@ -179,7 +190,10 @@ export function detectLineIcons(gray, width, height, lines, templates, opts = IC
     out.forEach(o => {
         if (!o.words.length || iconOnly(o) || labelOnly(o) || labelled.has(o)) return;
         const h = lineHeight(o.line, o.words);
-        const debris = isIconDebris(o.words[0], o.words[1], h);
+        const rest = o.words.slice(1).map(w => w.text).join(' ');
+        // A bare label letter ("T", not "T.") before text that takes no label is logo or stripe debris, not a label.
+        const strayLabel = o.words.length > 1 && /^[A-Za-z]$/.test(o.words[0].text.trim()) && LABEL_LETTERS.test(o.words[0].text) && !takesLabel(rest);
+        const debris = strayLabel || isIconDebris(o.words[0], o.words[1], h);
         const textStart = (debris ? o.words[1] : o.words[0]).bbox.x0;
         const region = debris
             ? { x0: o.words[0].bbox.x0 - 0.3 * h, x1: textStart - 0.1 * h }
@@ -189,7 +203,7 @@ export function detectLineIcons(gray, width, height, lines, templates, opts = IC
         if (debris) o.text = o.words.slice(1).map(w => w.text).join(' ');
         if (!debris && LABEL_LETTERS.test(o.words[0].text)) return;   // starts with its own label: no icon expected
         const m = matchRegion(gray, width, height, region, h, templates, opts);
-        if (m && m.label) { o.text = `${m.label} ${o.text}`; m.best = null; }   // an unread label letter, not an icon
+        if (m && m.label) { if (takesLabel(o.text)) o.text = `${m.label} ${o.text}`; m.best = null; }   // an unread label letter, not an icon
         Object.assign(o, m || {});
     });
 
@@ -202,7 +216,7 @@ export function detectLineIcons(gray, width, height, lines, templates, opts = IC
         const h = lineHeight(target.line, target.words);
         const m = matchRegion(gray, width, height, { x0: b.x0 - 0.3 * h, x1: b.x1 + 0.3 * h, y0: b.y0 - 0.35 * h, y1: b.y1 + 0.35 * h }, h, templates, opts);
         o.text = '';
-        if (m && m.label) { if (!target.label) { target.text = `${m.label} ${target.text}`; target.label = m.label; } return; }
+        if (m && m.label) { if (!target.label && takesLabel(target.text)) { target.text = `${m.label} ${target.text}`; target.label = m.label; } return; }
         if (m && (!target.best || m.score > target.score)) Object.assign(target, m);
     });
     return out.map(({ text, icon, score, margin, best, shape }) => ({ text, icon, score, margin, best, ...(opts.keepShape ? { shape } : {}) }));

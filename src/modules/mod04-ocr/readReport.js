@@ -19,7 +19,8 @@ export const REPORT_FIELDS = Object.freeze({
     fax: ['phoneFax'],
     email: ['email'],
     web: ['website'],
-    address: ['street', 'unit', 'cityStateZip', 'address']
+    address: ['street', 'unit', 'cityStateZip', 'address'],
+    pronouns: ['pronouns']
 });
 const FIELD_OF = Object.fromEntries(Object.entries(REPORT_FIELDS).flatMap(([field, roles]) => roles.map(r => [r, field])));
 

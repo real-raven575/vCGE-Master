@@ -80,6 +80,40 @@ export function steadyRun(state, quad, w, h) {
     return { quad: quad.map(p => ({ x: p.x, y: p.y })), run: still ? state.run + 1 : 0 };
 }
 
+// Steady corners (raven575, 16:59 UTC 2026-12-28: "without jumping around"). Each look's corners wobble by a pixel or two
+// (sensor noise, a hand's tremor), and redrawing the outline from every raw look made it hop. The outline now shows the
+// per-corner median of the last SMOOTH_LOOKS looks (one odd look is outvoted), eased towards it, and a corner that would
+// move less than HOLD_STILL of the picture's diagonal stays where it is. A real move (past JUMP) is followed at once.
+export const SMOOTH_LOOKS = 3;
+export const HOLD_STILL = 0.008;
+export const EASE = 0.5;
+export const JUMP = 0.08;
+
+/** The next outline after a look: `state` is { recent, shown } (or null), `quad` the look's corners (or null: a miss keeps the outline). */
+export function smoothQuad(state, quad, w, h) {
+    const recent = (state && state.recent) || [], shown = (state && state.shown) || null;
+    if (!quad || quad.length !== 4) return { recent, shown };
+    const diag = Math.hypot(w, h);
+    const far = shown && quad.some((p, i) => Math.hypot(p.x - shown[i].x, p.y - shown[i].y) > JUMP * diag);
+    // A big jump starts afresh only once a second look agrees; a single wild look is ignored
+    if (far) {
+        const last = recent[recent.length - 1];
+        const agrees = last && quad.every((p, i) => Math.hypot(p.x - last[i].x, p.y - last[i].y) <= JUMP * diag * 0.5);
+        const copy = quad.map(p => ({ x: p.x, y: p.y }));
+        return agrees ? { recent: [last, copy], shown: copy } : { recent: [...recent.slice(-(SMOOTH_LOOKS - 1)), copy], shown };
+    }
+    const next = [...recent.slice(-(SMOOTH_LOOKS - 1)), quad.map(p => ({ x: p.x, y: p.y }))];
+    const median = (vals) => { const v = vals.slice().sort((a, b) => a - b); return v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2; };
+    const target = [0, 1, 2, 3].map(i => ({ x: median(next.map(q => q[i].x)), y: median(next.map(q => q[i].y)) }));
+    if (!shown) return { recent: next, shown: target };
+    const still = HOLD_STILL * diag;
+    const moved = shown.map((p, i) => {
+        const dx = target[i].x - p.x, dy = target[i].y - p.y;
+        return Math.hypot(dx, dy) < still ? p : { x: p.x + dx * EASE, y: p.y + dy * EASE };
+    });
+    return { recent: next, shown: moved };
+}
+
 /** The index of the zoom chip whose value is `zoom` (within CHIP_NEAR), or -1 for a zoom between them. */
 export function chipFor(zoom, values) {
     const z = Number(zoom);

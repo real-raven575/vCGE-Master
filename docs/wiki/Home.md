@@ -9,7 +9,7 @@
 - The source code stays free and open. The store builds cost $0.99 once, with no ads and no subscription.
 
 ## ✨ What's new
-- **Handwritten mode:** reads handwritten notes and cards with an on-device handwriting model.
+- **Handwriting, found by itself:** a handwritten note or card is noticed and read with an on-device handwriting model; nothing to switch on.
 - **Languages:** Spanish and Português (Brasil) screens, and Spanish and Portuguese card reading.
 - **Easy mode:** a first-start choice between Easy and Expert, and Check it on Quick Scan.
 

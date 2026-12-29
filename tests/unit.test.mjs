@@ -1275,6 +1275,94 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('corners are ordered top-left, top-right, bottom-right, bottom-left', orderCorners([{ x: 9, y: 9 }, { x: 0, y: 10 }, { x: 10, y: 0 }, { x: 1, y: 1 }]).map(p => `${p.x},${p.y}`).join(' ') === '1,1 10,0 9,9 0,10');
 }
 
+// Card edges, steady corners and the card's true shape (raven575, 16:59 UTC 2026-12-28: "go from almost working to
+// absolutely working all the time without jumping around"). Made-up photos from scripts/cardBenchScenes.mjs only.
+{
+  const ce = await import(`${R}/modules/mod03-camera/cardEdges.js`);
+  const vf = await import(`${R}/modules/mod03-camera/viewfinder.js`);
+  const { quadOutputSize } = await import(`${R}/modules/mod03-camera/perspective.js`);
+  const { makeScene, renderScene, cornerError } = await import(new URL('../scripts/cardBenchScenes.mjs', import.meta.url).href);
+  // The true shape of a tilted card (Zhang and He): the truth corners of 30 made-up shots tilted up to 35 degrees
+  let worstNew = 0, sumOld = 0, sumNew = 0;
+  for (let s = 1; s <= 30; s++) {
+    const sc = makeScene(s, { background: 'grey' });
+    const want = sc.ratio, got = ce.cardRatio(sc.corners, sc.width, sc.height);
+    const oldSize = quadOutputSize(sc.corners), oldGot = oldSize.width / oldSize.height;
+    const err = Math.abs(got / want - 1), oldErr = Math.abs(oldGot / want - 1);
+    worstNew = Math.max(worstNew, err); sumNew += err; sumOld += oldErr;
+  }
+  ok('card shape: a tilted card\'s true width over height is found from its corners (every one of 30 shots within 3%)', worstNew < 0.03, worstNew.toFixed(4));
+  ok('card shape: on average far closer than sizing by the longer sides (the old stretch)', sumNew < sumOld / 3, `${(sumNew / 30).toFixed(4)} vs ${(sumOld / 30).toFixed(4)}`);
+  const tilted = makeScene(7, { background: 'grey', tilt: 30, upright: false });
+  const out = ce.cardOutputSize(tilted.corners, tilted.width, tilted.height);
+  ok('card shape: a card tilted 30 degrees is straightened to exactly 3.5 : 2 (snapped to the standard size)', Math.abs(out.width / out.height - 1.75) < 0.01, JSON.stringify(out));
+  ok('card shape: near a standard size snaps to it, an odd shape is left alone, upright stays upright', ce.snapRatio(1.73) === 1.75 && ce.snapRatio(1.2) === 1.2 && Math.abs(ce.snapRatio(1 / 1.72) - 1 / 1.75) < 1e-9 && ce.snapRatio(1.03) === 1);
+  ok('card shape: business card, square, or other', ce.shapeOf(1.75) === 'card' && ce.shapeOf(1 / 1.6) === 'card' && ce.shapeOf(1.05) === 'square' && ce.shapeOf(1.3) === 'other' && ce.shapeOf(3) === 'other');
+  // Straight lines through edge points: a third of the points sitting on a logo's edge do not pull the line
+  const pts = [];
+  for (let i = 0; i < 30; i++) pts.push({ x: i * 5, y: i < 10 ? 20 : 0.2 * Math.sin(i) });
+  const line = ce.fitLine(pts, 30);
+  ok('edges: a line fitted through edge points ignores a third that sit on something else', !!line && Math.abs(line.dy / line.dx) < 0.01 && Math.abs(line.y - line.x * line.dy / line.dx) < 0.5, JSON.stringify(line));
+  ok('edges: too few points give no line', ce.fitLine(pts.slice(0, 3), 30) === null);
+  // The finder on made-up shots (grey, wood, dark, beige tables; plain, dark, banded, logo and shiny cards)
+  let good = 0, n = 0, sureWrong = 0, sure = 0;
+  for (let s = 1; s <= 40; s++) {
+    const sc = makeScene(s);
+    if (sc.background === 'busy' || sc.background === 'white') continue;
+    n++;
+    const r = ce.findCard(renderScene(sc));
+    const right = !!r && cornerError(r.quad, sc) <= 0.02;
+    if (right) good++;
+    if (r && r.sure && r.shape === 'card') { sure++; if (!right) sureWrong++; }
+  }
+  ok('finder: corners within 2% of the diagonal on at least 80% of made-up shots (the old finder: about 55%)', good / n >= 0.8, `${good} of ${n}`);
+  ok('finder: never sure of a card whose corners are off (no wrong shot taken by itself)', sureWrong === 0 && sure / n >= 0.75, `${sureWrong} wrong of ${sure} sure, ${n} shots`);
+  const plain = makeScene(7, { background: 'grey', card: 'white' });
+  const pr = ce.findCard(renderScene(plain));
+  ok('finder: a plain card on a grey table: every corner within 1 px, card-shaped, sure', !!pr && cornerError(pr.quad, plain) * Math.hypot(400, 300) < 1 && pr.shape === 'card' && pr.sure, JSON.stringify(pr));
+  const lined = ce.findByLines(renderScene(plain));
+  ok('finder: four straight edges alone find the card too (within 2% of the diagonal)', !!lined && cornerError(lined, plain) <= 0.02, JSON.stringify(lined));
+  ok('finder: nothing in a flat picture', ce.findCard({ data: new Uint8ClampedArray(320 * 240 * 4).fill(128), width: 320, height: 240 }, { estimate: true }) === null);
+  // A card that fills the photo with a QR code printed on it (e2e printed QR): the code's straight edges are no card
+  const qrCard = (() => { const W = 450, H = 260, data = new Uint8ClampedArray(W * H * 4).fill(255); for (let y = 30; y < 200; y++) for (let x = 260; x < 430; x++) { if ((Math.floor(x / 6) * 7 + Math.floor(y / 6) * 13) % 3 === 0 || x < 266 || x > 423 || y < 36 || y > 193) { const o = (y * W + x) * 4; data[o] = data[o + 1] = data[o + 2] = 17; } } return { data, width: W, height: H }; })();
+  ok('finder: a QR code on a card that fills the photo is not taken for the card', ce.findCard(qrCard) === null, JSON.stringify(ce.findCard(qrCard)));
+  // A white card on a white table: no edge to see, so only a guess from the printing, never "found"
+  const faint = makeScene(3, { background: 'white', card: 'white', tilt: 0, roll: 5, upright: false, size: 0.6 });
+  const fimg = renderScene(faint);
+  for (let i = 0; i < fimg.data.length; i += 4) {   // the table lifted to the paper's own white: no edge at all
+    const x = (i / 4) % 400, y = Math.floor(i / 1600);
+    const d = faint.Hinv[6] * (x + 0.5) + faint.Hinv[7] * (y + 0.5) + faint.Hinv[8];
+    const u = (faint.Hinv[0] * (x + 0.5) + faint.Hinv[1] * (y + 0.5) + faint.Hinv[2]) / d, v = (faint.Hinv[3] * (x + 0.5) + faint.Hinv[4] * (y + 0.5) + faint.Hinv[5]) / d;
+    if (!(u >= 0 && u < 3.5 && v >= 0 && v < 2)) fimg.data[i] = fimg.data[i + 1] = fimg.data[i + 2] = 246;
+  }
+  const guess = ce.findCard(fimg, { estimate: true });
+  const mid = (q) => ({ x: q.reduce((s, p) => s + p.x, 0) / 4, y: q.reduce((s, p) => s + p.y, 0) / 4 });
+  const area = (q) => { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], r = q[(i + 1) % 4]; a += p.x * r.y - r.x * p.y; } return Math.abs(a) / 2; };
+  ok('faint edges: a guess from the printing sits on the card (centre within 8% of the diagonal, size within 40%) and is never sure',
+    !!guess && guess.how === 'print' && !guess.sure && Math.hypot(mid(guess.quad).x - mid(faint.corners).x, mid(guess.quad).y - mid(faint.corners).y) < 0.08 * 500 && Math.abs(area(guess.quad) / area(faint.corners) - 1) < 0.4,
+    JSON.stringify({ guess, truth: faint.corners }));
+  ok('faint edges: without asking for an estimate there is no card', ce.findCard(fimg) === null);
+  const quads = (() => { const W = 320, H = 180, data = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = (y * W + x) * 4, c = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]][(y >= 90 ? 2 : 0) + (x >= 160 ? 1 : 0)]; data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; data[o + 3] = 255; } return { data, width: W, height: H }; })();
+  ok('faint edges: where colours meet (the e2e test camera\'s four squares) is no print, so no guess', ce.findCard(quads, { estimate: true }) === null, JSON.stringify(ce.findCard(quads, { estimate: true })));
+  // Steady corners: a card held still, each look's corners wobbling by up to 3 px, moves the outline far less
+  let state = null, rawMove = 0, shownMove = 0, lastRaw = null, lastShown = null;
+  const base = [{ x: 60, y: 50 }, { x: 300, y: 60 }, { x: 290, y: 200 }, { x: 70, y: 190 }];
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  for (let k = 0; k < 40; k++) {
+    const q = base.map(p => ({ x: p.x + rnd() * 6, y: p.y + rnd() * 6 }));
+    state = vf.smoothQuad(state, q, 400, 300);
+    if (lastRaw) { rawMove += q.reduce((s, p, i) => s + Math.hypot(p.x - lastRaw[i].x, p.y - lastRaw[i].y), 0); shownMove += state.shown.reduce((s, p, i) => s + Math.hypot(p.x - lastShown[i].x, p.y - lastShown[i].y), 0); }
+    lastRaw = q; lastShown = state.shown.map(p => ({ ...p }));
+  }
+  ok('steady corners: a still card\'s outline moves under a fifth as much as the raw corners', shownMove < rawMove / 5, `${shownMove.toFixed(1)} vs ${rawMove.toFixed(1)}`);
+  const moved = base.map(p => ({ x: p.x + 80, y: p.y }));
+  const once = vf.smoothQuad(state, moved, 400, 300);
+  ok('steady corners: one wild look is ignored', once.shown[0].x < 70);
+  const twice = vf.smoothQuad(once, moved.map(p => ({ x: p.x + 1, y: p.y })), 400, 300);
+  ok('steady corners: a real move (two looks agree) is followed at once', twice.shown[0].x > 135, JSON.stringify(twice.shown[0]));
+  ok('steady corners: a missed look keeps the outline', vf.smoothQuad(twice, null, 400, 300).shown === twice.shown);
+}
+
 // QR engine (ESM, delegates to shared formatter)
 {
   const { VCGEQREngine, qrPalette, pairPalette, QR_PAIRS, QR_PAIR_MIN_CONTRAST, QR_EYES, QR_DOT_SIZES } = await import(`${R}/modules/mod07-qr/qrGenerator.js`);
@@ -2804,7 +2892,7 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('F2: the stamp press is 180 ms in the code and the style sheet, and reduce motion turns it off', fc.STAMP_MS === 180 && /\.fields-ok\.is-stamping \.fields-stamp \{ animation: fields-stamp 180ms/.test(fieldsCss)
     && /prefers-reduced-motion: reduce\) \{\s*\.fields-ok\.is-stamping \.fields-stamp \{ animation: none; \}/.test(fieldsCss));
   ok('F1/F2: the plain edition hides the tabs and the stamp', fieldsCss.includes('html[data-edition="plain"] .fields-slot, html[data-edition="plain"] .fields-stamp { display: none; }'));
-  ok('0.8 "+ Add a field": the rarer boxes are prefix, suffix, middle name, nickname and birthday', fc.MORE_FIELDS.join() === 'namePrefix,nameSuffix,middleName,nickname,birthday');
+  ok('0.8 "+ Add a field": the rarer boxes are prefix, suffix, middle name, nickname, pronouns (12-15) and birthday', fc.MORE_FIELDS.join() === 'namePrefix,nameSuffix,middleName,nickname,pronouns,birthday');
   ok('0.8 "+ Add a field": the boxes show once pressed open, or while one holds something (spaces do not count)', !fc.moreFieldsShown(false, ['', '  ', undefined]) && fc.moreFieldsShown(true, []) && fc.moreFieldsShown(false, ['', 'Dr.']));
   {
     const html = (await import('node:fs')).readFileSync(`${R}/../index.html`, 'utf8');
@@ -3913,6 +4001,92 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const lines = [{ text: 'Dana Whitlock', role: 'name' }];
   const withMeter = readReport(lines, lines, { at: 'T', capture: cam });
   ok('m1/m2: the read report carries the meter only when given', withMeter.capture && withMeter.capture.dpi === 300 && !('capture' in readReport(lines, lines, { at: 'T' })));
+}
+
+// raven575's phone run (2026-12-15): a logo of two bars left of the name and pronoun lines was read as a "T" in front of
+// both ("T Dane Grams", "T he/him/his"). "T" is a real label letter ("T 555..."), so it was kept. Made-up card lines.
+{
+  const det = await import(`${R}/modules/mod04-ocr/iconDetector.js`);
+  ok('12-15 stray T: only a phone, email or web line takes a label letter',
+    det.takesLabel('555 201 0147') && det.takesLabel('rowan@example.org') && det.takesLabel('example.org/join') && det.takesLabel('www.example.org')
+    && !det.takesLabel('Rowan Ellery') && !det.takesLabel('he/him/his') && !det.takesLabel('Vice President, Outreach') && !det.takesLabel('Suite 12'));
+  const W = 1000, H = 400, gray = new Uint8Array(W * H).fill(255);   // a blank page: no icon or label shape to find
+  const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  const w = (text, x0, y0, x1, confidence = 90) => ({ text, confidence, bbox: box(x0, y0, x1, y0 + 20) });
+  const line = (...words) => ({ text: words.map(x => x.text).join(' '), words, bbox: box(words[0].bbox.x0, words[0].bbox.y0, words[words.length - 1].bbox.x1, words[0].bbox.y0 + 20) });
+  const got = det.detectLineIcons(gray, W, H, [
+    line(w('T', 100, 20, 112), w('Rowan', 140, 20, 220), w('Ellery', 228, 20, 300)),
+    line(w('T', 100, 60, 112), w('she/her/hers', 140, 60, 300)),
+    line(w('T', 100, 100, 112), w('555-201-0147', 140, 100, 300)),
+    line(w('E', 100, 140, 112), w('rowan@example.org', 140, 140, 340)),
+    line(w('T.', 100, 180, 116), w('Rowan', 140, 180, 220))
+  ], []).map(l => l.text);
+  ok('12-15 stray T: dropped before a name and a pronoun line, kept before a phone and an email, "T." (an initial) kept',
+    got.join('|') === 'Rowan Ellery|she/her/hers|T 555-201-0147|E rowan@example.org|T. Rowan', got.join('|'));
+  const alone = det.detectLineIcons(gray, W, H, [
+    line(w('T', 100, 20, 112)), line(w('Rowan', 140, 20, 220), w('Ellery', 228, 20, 300)),
+    line(w('M', 100, 60, 112)), line(w('555-201-0148', 140, 60, 300))
+  ], []).map(l => l.text).filter(Boolean);
+  ok('12-15 stray T: a lone "T" read as its own line is not glued onto the name beside it, an "M" still goes on its phone',
+    alone.join('|') === 'Rowan Ellery|M 555-201-0148', alone.join('|'));
+}
+
+// raven575's phone run (2026-12-15), rest of the card: the company's words stacked one to a line left of the contact
+// lines ("HUMAN" / "RIGHTS" / "CAMPAIGN"), each on the same row as an email or web line. Made-up names and domains.
+{
+  const order = await import(`${R}/modules/mod04-ocr/readingOrder.js`);
+  const box = (x0, y0, x1, y1) => ({ x0, y0, x1, y1 });
+  const w = (text, x0, y0, x1) => ({ text, bbox: box(x0, y0, x1, y0 + 20) });
+  const line = (...ws) => ({ text: ws.map(x => x.text).join(' '), words: ws, bbox: box(ws[0].bbox.x0, ws[0].bbox.y0, ws[ws.length - 1].bbox.x1, ws[0].bbox.y0 + 20) });
+  const split = order.splitWideGaps([line(w('HARBOR', 20, 100, 120), w('@', 300, 100, 316), w('rowan.ellery@hrcoalition.org', 324, 100, 600)),
+    line(w('Tel', 300, 140, 340), w('555-201-0147', 420, 140, 560)), line(w('Director,', 300, 180, 400), w('Outreach', 410, 180, 500))]);
+  ok('12-15 wide gap: a logo word and a contact line on one row become two lines; a label and its value, and a normal line, stay whole',
+    split.map(l => l.text).join('|') === 'HARBOR|@ rowan.ellery@hrcoalition.org|Tel 555-201-0147|Director, Outreach' && split[1].bbox.x0 === 300 && split[1].words.length === 2, split.map(l => l.text).join('|'));
+  ok('12-15 wide gap: lines without word boxes pass through', order.splitWideGaps([{ text: 'Rowan Ellery' }])[0].text === 'Rowan Ellery');
+
+  const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const mapper = new fm.ContactFormMapper();
+  const fill = (texts) => { const lines = mapper.classifyLines(texts.map(text => ({ text }))); return { lines, f: mapper.buildFields(lines).fields }; };
+  for (const glued of ['HARBOR @ rowan.ellery@hrcoalition.org', 'HARBOR@rowan.ellery@hrcoalition.org']) {
+    const { f } = fill(['Rowan Ellery', glued]);
+    ok(`12-15 email: a logo word glued in front by a misread icon is not taken for the user name (${glued})`, f.emails.length === 1 && f.emails[0].value === 'rowan.ellery@hrcoalition.org', JSON.stringify(f.emails));
+  }
+  ok('12-15 email: spaces around the @ are still mended', fill(['Rowan Ellery', 'rowan.ellery @ hrcoalition.org']).f.emails[0].value === 'rowan.ellery@hrcoalition.org');
+  const stacked = fill(['Rowan Ellery', 'Director, Outreach', 'HARBOR', 'RIVERS', 'COALITION', '555-201-0147', 'rowan.ellery@hrcoalition.org', 'hrcoalition.org/join']);
+  ok('12-15 company: one word to a line that spells the domain by first letters is one company line',
+    stacked.f.organization === 'Harbor Rivers Coalition' && stacked.lines.filter(l => /^(RIVERS|COALITION)$/.test(l.text)).every(l => l.role === 'ignore'), stacked.f.organization);
+  ok('12-15 company: two words that spell the domain whole beat the first word alone', fill(['Rowan Ellery', 'NORTH', 'WIND', 'rowan@northwind.com']).f.organization === 'North Wind');
+}
+
+// Pronouns (raven575, 2026-12-15: "we also need a spot for pronouns"): read off the card, a Details field, and in the
+// .vcf as PRONOUNS plus the first line of the note (most contact apps do not read PRONOUNS yet). Made-up names.
+{
+  const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
+  const mapper = new fm.ContactFormMapper();
+  const fill = (texts) => { const lines = mapper.classifyLines(texts.map(text => ({ text }))); return { lines, f: mapper.buildFields(lines).fields }; };
+  const a = fill(['Rowan Ellery', 'he/him/his', '555-201-0147']);
+  ok('12-15 pronouns: a line of only pronouns is Pronouns and fills the field', a.lines[1].role === 'pronouns' && a.f.pronouns === 'he/him/his' && a.f.firstName === 'Rowan', JSON.stringify(a.f.pronouns));
+  const b = fill(['Rowan Ellery (they/them)', 'rowan@northwind.com']);
+  ok('12-15 pronouns: pronouns in brackets after the name come off the name line', b.f.firstName === 'Rowan' && b.f.lastName === 'Ellery' && b.f.pronouns === 'they/them', JSON.stringify([b.f.firstName, b.f.lastName, b.f.pronouns]));
+  ok('12-15 pronouns: "Pronouns: She / Her" is tidied to she/her', fill(['Rowan Ellery', 'Pronouns: She / Her', '555-201-0147']).f.pronouns === 'she/her');
+  const c = fill(['Rowan Ellery', 'Hers Truly Bakery', 'and/or', '555-201-0147']);
+  ok('12-15 pronouns: a company with a pronoun word in it, and other slashed words, are not pronouns', !c.f.pronouns && c.lines.every(l => l.role !== 'pronouns'), JSON.stringify(c.lines.map(l => l.role)));
+  ok('12-15 pronouns: Pronouns is a role the review offers', fm.LINE_ROLES.some(([k]) => k === 'pronouns'));
+  const { formatVCard } = await import(`${R}/share/vcardFormatter.js`);
+  const { CONTACT_FIELDS } = await import(`${R}/share/cardSchema.js`);
+  const vcf = formatVCard({ firstName: 'Rowan', lastName: 'Ellery', pronouns: 'they/them', notes: 'met at the expo' });
+  ok('12-15 pronouns: the .vcf has a PRONOUNS line and the note starts with them', /\nPRONOUNS:they\/them\r?\n/.test(vcf) && /\nNOTE:Pronouns: they\/them\\nmet at the expo/.test(vcf) && CONTACT_FIELDS.includes('pronouns'), vcf);
+  ok('12-15 pronouns: no pronouns, no PRONOUNS line and the note as before', !/PRONOUNS/.test(formatVCard({ firstName: 'Rowan', notes: 'met at the expo' })) && /NOTE:met at the expo/.test(formatVCard({ firstName: 'Rowan', notes: 'met at the expo' })));
+}
+
+// Printed or handwritten, found by the app (raven575, 2026-12-15): the handwriting reader's reading of a mirrored card
+// came back sure of itself and was junk; it must not count as writing. Made-up note text.
+{
+  const rq = await import(`${R}/modules/mod04-ocr/readingQuality.js`);
+  ok('12-15 writing check: a real note counts as writing', rq.looksLikeWriting([{ text: 'Juniper Vale meets' }, { text: 'call 555 0119 today' }, { text: 'Tuesday at noon by the river' }, { text: 'juniper@example.org' }]));
+  ok('12-15 writing check: letter shapes from a mirrored card do not', !rq.looksLikeWriting([{ text: 'S9IS5nI00 SIUSM' }, { text: 'Dniii9snipra to lotasvia' }, { text: 'IAIO-CCC (SIE) I+' }, { text: 'moz. bniiwrltion(Os9l55roQ. Siusm' }]));
+  ok('12-15 writing check: a reading with fewer junk words has the higher share', rq.writingShare([{ text: 'Juniper Vale meets' }]) === 1 && rq.writingShare([{ text: 'AlniperV af mets' }]) === 0.5 && rq.writingShare([]) === 0);
+  ok('12-15 writing check: nothing read is not writing', !rq.looksLikeWriting([]) && !rq.looksLikeWriting([{ text: '555 0119' }]));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -51,6 +51,9 @@ export function formatVCard(contact) {
     if (contact.organization) lines.push(`ORG:${e(contact.organization)}`);
     if (contact.jobTitle) lines.push(`TITLE:${e(contact.jobTitle)}`);
     if (contact.nickname) lines.push(`NICKNAME:${e(contact.nickname)}`);
+    // Pronouns: the standard PRONOUNS line (RFC 9554), which few contact apps read yet, and the same words at the top of
+    // the note, so every phone shows them (raven575, 2026-12-15: "we also need a spot for pronouns").
+    if (contact.pronouns) lines.push(`PRONOUNS:${e(contact.pronouns)}`);
     if (contact.birthday) lines.push(`BDAY:${contact.birthday}`);
     (contact.phones || []).forEach(({ type, value }) => { if (value) lines.push(`TEL;TYPE=${TEL_TYPES[type] || 'VOICE'}:${value}`); });
     (contact.emails || []).forEach(({ type, value }) => { if (value) lines.push(`EMAIL;TYPE=${EMAIL_TYPES[type] || 'INTERNET'}:${value}`); });
@@ -67,7 +70,8 @@ export function formatVCard(contact) {
         lines.push(`ADR${type}:${e(poBox)};;${e(street)};${e(contact.city)};${e(contact.state)};${e(contact.zip)};${e(contact.country)}`);
     }
 
-    if (contact.notes) lines.push(`NOTE:${e(contact.notes)}`);
+    const note = [contact.pronouns ? `Pronouns: ${contact.pronouns}` : '', contact.notes].filter(Boolean).join('\n');
+    if (note) lines.push(`NOTE:${e(note)}`);
     // Categories: each tag escaped on its own, joined by plain commas (RFC 2426 3.6.1). Google Contacts and Outlook
     // show them as labels; iPhone Contacts drops them (notes/vcard-categories.md).
     const tags = categoryTags(contact.categories);
