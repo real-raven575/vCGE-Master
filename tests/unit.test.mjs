@@ -1839,6 +1839,22 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
       result = reads2(digitStrip('(616)555-014', 96));
       const short = await ocr.executeOCRScan('data:image/png;base64,x');
       ok('digits look: a digits reading that is not a whole number changes nothing', short.lines.find(l => l.text.startsWith('T ')).text === 'T (616) S55-O140', JSON.stringify(short.lines));
+
+      // Email look (format check l2, HQ-0479): an address that fails the email shape is read again in email characters only
+      const mailRead = { text: 'Jane Doe\njane©acme.corn', confidence: 80, words: words(6, 90), lines: [
+        { text: 'Jane Doe', bbox: box(40, 40, 400, 90), words: [{ text: 'Jane', confidence: 95, bbox: box(40, 40, 200, 90), symbols: sym('Jane') }, { text: 'Doe', confidence: 92, bbox: box(220, 40, 400, 90), symbols: sym('Doe') }] },
+        { text: 'jane©acme.corn', bbox: box(40, 300, 600, 340), words: [{ text: 'jane©acme.corn', confidence: 72, bbox: box(40, 300, 600, 340), symbols: sym('jane©acme.corn') }] }] };
+      const mailReads = (strip) => { let n = 0; return () => (n++ === 0 ? mailRead : strip); };
+      psms = []; seenParams = [];
+      result = mailReads(digitStrip('jane@acme.com', 94));
+      const mailed = await ocr.executeOCRScan('data:image/png;base64,x');
+      ok('email look: an address read as "jane©acme.corn" is read again in email characters only and fixed', mailed.lines.some(l => l.text === 'jane@acme.com') && mailed.lines.every(l => !('email' in l)), JSON.stringify(mailed.lines));
+      ok('email look: the strip allows only email characters, and the engine goes back to no character list after',
+        seenParams.some(p => p.tessedit_char_whitelist === ocr.EMAIL_LOOK_CHARS) && params.tessedit_char_whitelist === '' && !/[ ©]/.test(ocr.EMAIL_LOOK_CHARS), JSON.stringify(seenParams));
+      ok('email look: a win is counted in the look-win log', ocr.lookWinsOfLastScan().email === 1, JSON.stringify(ocr.lookWinsOfLastScan()));
+      result = mailReads(digitStrip('janeacme.com', 99));
+      const noAt = await ocr.executeOCRScan('data:image/png;base64,x');
+      ok('email look: a reading that is not an email address changes nothing', noAt.lines.some(l => l.text === 'jane©acme.corn'), JSON.stringify(noAt.lines));
       globalThis.Image = savedImage; globalThis.document.createElement = savedCreate;
     }
     ok('digits look: look-alike letters become digits', ocr.asDigits('(6l6) S55-O14O') === '(616) 555-0140' && ocr.asDigits('Sales') === '5a1e5');
@@ -1858,6 +1874,19 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
         ocr.digitsLookWins(target, { text: '(616) 555-0140', confidence: 65 }) && !ocr.digitsLookWins(target, { text: '(616) 555-014', confidence: 99 }) && !ocr.digitsLookWins(target, { text: '(616) 555-0140', confidence: 55 })
         && !ocr.digitsLookWins({ text: '(616) 555-0140', confidence: 80 }, { text: '(616) 556-0140', confidence: 85 }) && ocr.digitsLookWins({ text: '(616) 555-0140', confidence: 80 }, { text: '(616) 556-0140', confidence: 95 })
         && !ocr.digitsLookWins({ text: '(616) 555-0140', confidence: 80 }, { text: '(616) 555-01400', confidence: 99 }) && !ocr.digitsLookWins(target, null));
+      ok('email look: an email address is name@domain.tld and nothing else', ocr.isEmailShape('jane@acme.com') && ocr.isEmailShape('j.doe+cards@mail.acme.co.uk')
+        && !ocr.isEmailShape('jane©acme.com') && !ocr.isEmailShape('jane@acme') && !ocr.isEmailShape('jane @acme.com') && !ocr.isEmailShape('acme.com') && !ocr.isEmailShape(''));
+      const et = ocr.emailLookTarget(line(w('E', 95, 0), w('jo', 80, 60), w('@acme.com', 70, 120)));
+      ok('email look: an at sign that starts a word takes the word before it; the label word is kept', et && et.text === 'jo @acme.com' && et.box.x0 === 60 && et.box.x1 === 170 && et.before.length === 1, JSON.stringify(et));
+      const et2 = ocr.emailLookTarget(line(w('jo@', 80, 0), w('acme', 80, 60), w('.com', 80, 120), w('Suite', 90, 180)));
+      ok('email look: a word ending in @ or a dot takes the next word too, never past the address', et2 && et2.text === 'jo@ acme .com' && et2.after.length === 1, JSON.stringify(et2));
+      ok('email look: a sure address already in the email shape, a web address and a name are not read again',
+        ocr.emailLookTarget(line(w('jo@acme.com', 95, 0))) === null && ocr.emailLookTarget(line(w('www.acme.com', 60, 0))) === null && ocr.emailLookTarget(line(w('Bob', 40, 0))) === null
+        && ocr.emailLookTarget(line(w('jo@acme.com', 70, 0))) !== null && ocr.emailLookTarget(line(w('jo(at)acme.com', 95, 0))) !== null);
+      const mt = { text: 'jo©acme.corn', confidence: 70 };
+      ok('email look: only whole addresses win; an address already in shape needs a clearly surer reading',
+        ocr.emailLookWins(mt, { text: 'jo@acme.com', confidence: 65 }) && !ocr.emailLookWins(mt, { text: 'joacme.com', confidence: 99 }) && !ocr.emailLookWins(mt, { text: 'jo@acme.com', confidence: 55 })
+        && !ocr.emailLookWins({ text: 'jo@acme.com', confidence: 80 }, { text: 'jo@acne.com', confidence: 85 }) && ocr.emailLookWins({ text: 'jo@acme.com', confidence: 80 }, { text: 'jo@acne.com', confidence: 95 }) && !ocr.emailLookWins(mt, null));
       ok('digits look: the new digits replace just the run', ocr.joinDigitsLook('M 269.38O.6655 ext', ['269.38O.6655'], '269.380.6655') === 'M 269.380.6655 ext' && ocr.joinDigitsLook('T a b', ['x'], 'y') === null);
       const dw = ocr.digitWords({ words: [{ text: '555', confidence: 0, symbols: [{ text: '5', confidence: 24 }, { text: '5', confidence: 99 }, { text: '5', confidence: 99 }] }, { text: ' ', confidence: 0 }] });
       ok('digits look: words keep every digit (no echo clean-up) and score by their digits', dw.length === 1 && dw[0].text === '555' && Math.round(dw[0].confidence) === 74, JSON.stringify(dw));
@@ -3578,11 +3607,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const { lookWinsOfLastScan } = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
   const wins = lookWinsOfLastScan();
   wins.second = 99;
-  ok('look-win log: four looks start at zero and the getter hands out a copy (HomeLab #8, HQ-0427)',
-    JSON.stringify(lookWinsOfLastScan()) === JSON.stringify({ second: 0, digits: 0, faint: 0, colour: 0 }));
+  ok('look-win log: five looks start at zero and the getter hands out a copy (HomeLab #8, HQ-0427)',
+    JSON.stringify(lookWinsOfLastScan()) === JSON.stringify({ second: 0, digits: 0, email: 0, faint: 0, colour: 0 }));
   const ocrSrc = (await import('node:fs')).readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
   ok('look-win log: every extra look counts its wins, and a scan starts the count over',
-    ['second', 'digits', 'faint', 'colour'].every(n => ocrSrc.includes(`countLookWin('${n}')`)) && /const started = generation;\n    resetLookWins\(\);/.test(ocrSrc));
+    ['second', 'digits', 'email', 'faint', 'colour'].every(n => ocrSrc.includes(`countLookWin('${n}')`)) && /const started = generation;\n    resetLookWins\(\);/.test(ocrSrc));
   ok('line size: a line 1.5 times a usual line is size 1.5; unknown sizes give nothing', lineSize({ bbox: { y0: 0, y1: 45 } }, 30).size === 1.5 && Object.keys(lineSize({}, 30)).length === 0 && Object.keys(lineSize({ bbox: { y0: 0, y1: 45 } }, 0)).length === 0);
 
   const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
