@@ -143,6 +143,17 @@ export const DIGITS_LOOK_MIN_GAIN = 10;
 export const DIGITS_LOOK_SURE = 90;
 export const DIGITS_LOOK_GOOD_ENOUGH = 90;
 export const DIGITS_LOOK_BUDGET_MS = 8000;
+// Email look (format check l2, HQ-0479): an email address that fails the email shape ("dana©example.corn", "jo @ acme.com"),
+// or that was read unsurely, is read again as a strip that may hold only the characters of an email address.
+export const EMAIL_LOOK_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@._-+';
+export const EMAIL_LOOK_SHEARS = [0, -0.15, 0.15];
+export const EMAIL_LOOK_MAX_LINES = 2;
+export const EMAIL_LOOK_MIN_CONFIDENCE = 60;
+export const EMAIL_LOOK_MIN_GAIN = 10;
+// An address read this surely, already in the email shape, is not read again.
+export const EMAIL_LOOK_SURE = 90;
+export const EMAIL_LOOK_GOOD_ENOUGH = 90;
+export const EMAIL_LOOK_BUDGET_MS = 6000;
 // Letters and marks the reader gives for digits in a phone number.
 const DIGIT_LOOKALIKES = { O: '0', o: '0', D: '0', Q: '0', I: '1', l: '1', i: '1', '|': '1', '!': '1', Z: '2', z: '2', S: '5', s: '5', $: '5', G: '6', b: '6', T: '7', B: '8', g: '9', q: '9' };
 
@@ -170,11 +181,11 @@ export const COLOUR_LOOK_BUDGET_MS = 6000;
 /** Thrown when the photo is too blurry or unclear to read; the caller should ask for a new photo. */
 // Look-win log (Team HomeLab idea #8, HQ-0427): how many lines each extra look changed on the last scan, so the lab
 // can see which looks earn their time and retire the weak ones. Counts only, never text; reset when a scan starts.
-const LOOK_NAMES = ['second', 'digits', 'faint', 'colour'];
+const LOOK_NAMES = ['second', 'digits', 'email', 'faint', 'colour'];
 let lookWins = Object.fromEntries(LOOK_NAMES.map(n => [n, 0]));
 function resetLookWins() { lookWins = Object.fromEntries(LOOK_NAMES.map(n => [n, 0])); }
 function countLookWin(name) { lookWins[name] += 1; }
-/** The per-look win counts of the last scan, as a fresh copy: { second, digits, faint, colour }. */
+/** The per-look win counts of the last scan, as a fresh copy: { second, digits, email, faint, colour }. */
 export function lookWinsOfLastScan() { return { ...lookWins }; }
 
 export class OcrUnreadableError extends Error {
@@ -261,7 +272,50 @@ export class OcrStartFailedError extends Error {
  * Tesseract.js 5 swallows failures of its language/initialize steps inside createWorker, whose promise then never
  * settles, so errors are caught through `errorHandler` and raced against the returned promise.
  */
-async function initOCREngine(timeoutMs, onStep = () => {}) {
+// One start at a time: a scan that begins while the reader is warming (warmOCREngine) joins that start instead of
+// starting a second reader, and sees its "Preparing the reader" progress from then on.
+let starting = null;
+function initOCREngine(timeoutMs, onStep = () => {}) {
+    const models = readingModelsFromPage();
+    if (starting && starting.models === models && starting.generation === generation) { starting.steps.add(onStep); return starting.promise; }
+    const steps = new Set([onStep]);
+    // Cleared as the start settles, before anyone waiting on it goes on: a retry after a failed start starts afresh.
+    const done = () => { if (starting === entry) starting = null; };
+    const promise = startReader(timeoutMs, (step, progress) => steps.forEach(f => f(step, progress)))
+        .then(worker => { done(); return worker; }, error => { done(); throw error; });
+    const entry = { models, generation, steps, promise };
+    starting = entry;
+    return promise;
+}
+
+// Warm reader (f2, HQ-0479): the reader starts while the camera is open, so the read after the shot skips the
+// "Preparing the reader" wait. A warmed reader no scan has used within WARM_COOL_MS is stopped again (it holds tens of
+// MB), as it is when the camera closes without a photo or the app goes out of view (coolOCREngine).
+export const WARM_COOL_MS = 90000;
+let coolTimer = null;
+function stopCoolTimer() { if (coolTimer) { clearTimeout(coolTimer); coolTimer = null; } }
+
+/** Starts the reader ahead of a scan, quietly: resolves true once it is ready, false when it could not start (the scan will say why). */
+export function warmOCREngine() {
+    stopCoolTimer();
+    coolTimer = setTimeout(() => { coolTimer = null; coolOCREngine(); }, WARM_COOL_MS);
+    if (tesseractWorker && tesseractModels === readingModelsFromPage()) return Promise.resolve(true);
+    return initOCREngine(OCR_INIT_TIMEOUT_MS).then(() => true, (error) => {
+        if (!(error instanceof OcrCancelledError)) console.warn(`[${MODULE_ID}] Warming the reader: ${error.message}`);
+        return false;
+    });
+}
+
+/** Stops a reader that no scan is using (warmed, or idle after a scan); a scan still running is left alone. Returns true when it stopped one. */
+export function coolOCREngine() {
+    stopCoolTimer();
+    if (cancelRunning) return false;
+    const had = !!(tesseractWorker || starting);
+    shutdownOCREngine();
+    return had;
+}
+
+async function startReader(timeoutMs, onStep = () => {}) {
     // Card reading changed since the reader started: retire the old reader and start one with the new models. Not a
     // shutdown: that would also cancel the scan that is starting now (bench, 2026-12-01).
     const models = readingModelsFromPage();
@@ -310,7 +364,12 @@ async function initOCREngine(timeoutMs, onStep = () => {}) {
     } catch (error) {
         // A worker that still finishes starting after a failure is not kept.
         created.then(w => w.terminate(), () => {});
-        console.error(`[${MODULE_ID}] Failed to initialize OCR worker:`, error);
+        // A start stopped on purpose (a wipe, or a warmed reader cooled before it was up) is not a failure.
+        if (error instanceof OcrCancelledError) console.log(`[${MODULE_ID}] Reader start stopped: ${error.message}`);
+        // The engine stopping in its own start-up step (WebKit) is a warning here: the scan starts a fresh reader once
+        // and logs the error only if that one stops too (main CI 52781909506: a retried start turned "no page errors" red).
+        else if (error instanceof OcrStartFailedError) console.warn(`[${MODULE_ID}] Reader start crashed: ${error.message}`);
+        else console.error(`[${MODULE_ID}] Failed to initialize OCR worker:`, error);
         throw error instanceof OcrUnavailableError || error instanceof OcrStartFailedError || error instanceof OcrCancelledError ? error : new OcrUnavailableError(error && error.message || String(error));
     } finally {
         clearTimeout(timer);
@@ -322,6 +381,7 @@ async function initOCREngine(timeoutMs, onStep = () => {}) {
  * scan starts a fresh engine. Runs on every wipe and idle purge, so nothing from a photo outlives them.
  */
 export function shutdownOCREngine() {
+    stopCoolTimer();
     generation++;
     if (cancelRunning) cancelRunning(new OcrCancelledError());
     const worker = tesseractWorker;
@@ -581,6 +641,45 @@ export function joinDigitsLook(text, words, reread) {
     return null;
 }
 
+/** Is `text` one whole email address: name@domain.tld, nothing else? */
+export function isEmailShape(text) {
+    return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(String(text || ''));
+}
+
+// A word that holds an at sign or one of its look-alikes (©, ®, "(at)").
+const atWord = (text) => /[@©®]|\(at\)|\[at\]/i.test(text);
+
+/**
+ * What an email look at `line` would re-read: the word holding the at sign (or a look-alike), with the word before it
+ * when the at sign starts the word ("jo @acme.com") and the word after it when the at sign or a dot ends it or the next
+ * word starts with one ("jo@ acme.com", "jo@acme .com"). Null when the line has no such word, or the address is
+ * already in the email shape and read surely.
+ */
+export function emailLookTarget(line) {
+    const words = (line.words || []).filter(w => w.text && w.text.trim());
+    if (!line.bbox) return null;
+    const at = words.findIndex(w => atWord(w.text));
+    if (at < 0) return null;
+    let start = at, end = at;
+    if (start > 0 && /^[@©®]/.test(words[at].text)) start--;
+    while (end + 1 < words.length && end - at < 2 && (/[@©®.]$/.test(words[end].text) || /^[@©®.,]/.test(words[end + 1].text))) end++;
+    const run = words.slice(start, end + 1);
+    if (!run.every(w => w.bbox)) return null;
+    const text = run.map(w => w.text).join(' ');
+    const confidence = run.reduce((sum, w) => sum + (w.confidence || 0), 0) / run.length;
+    if (run.length === 1 && isEmailShape(text) && run.every(w => w.confidence >= EMAIL_LOOK_SURE)) return null;
+    return {
+        box: { x0: run[0].bbox.x0, y0: line.bbox.y0, x1: run[run.length - 1].bbox.x1, y1: line.bbox.y1 },
+        words: run.map(w => w.text), before: words.slice(0, start), after: words.slice(end + 1), text, confidence
+    };
+}
+
+/** Does an email-characters reading (`best`: { text, confidence }) replace the first reading of the address (`target`)? */
+export function emailLookWins(target, best) {
+    if (!target || !best || !best.text || best.text === target.text || best.confidence < EMAIL_LOOK_MIN_CONFIDENCE || !isEmailShape(best.text)) return false;
+    return !isEmailShape(target.text) || best.confidence >= target.confidence + EMAIL_LOOK_MIN_GAIN;
+}
+
 /** The strip of `page` (an image) inside `box`, padded, enlarged and sheared, as a PNG data URL. */
 function stripImage(page, box, shear, scale = SECOND_LOOK_SCALE) {
     const h = box.y1 - box.y0;
@@ -708,6 +807,52 @@ async function digitsLook(worker, processedImage, lines, started) {
     } catch (error) {
         if (error instanceof OcrCancelledError) throw error;
         console.warn(`[${MODULE_ID}] Digits look stopped, first reading kept:`, error);
+    } finally {
+        if (tesseractWorker === worker) await worker.setParameters({ tessedit_pageseg_mode: OCR_PAGE_SEG_MODE, tessedit_char_whitelist: '' }).catch(() => {});
+    }
+}
+
+/**
+ * Email look at the lines holding an email address that fails the email shape or was read unsurely (at most
+ * EMAIL_LOOK_MAX_LINES, least sure first): the address is read again as a strip that may hold only EMAIL_LOOK_CHARS, and
+ * replaces the first reading when emailLookWins. Changes `lines` in place. Best effort like the digits look.
+ */
+async function emailLook(worker, processedImage, lines, started) {
+    const todo = lines.filter(l => l.email).sort((a, b) => a.email.confidence - b.email.confidence).slice(0, EMAIL_LOOK_MAX_LINES);
+    if (!todo.length) return;
+    const until = Date.now() + EMAIL_LOOK_BUDGET_MS;
+    try {
+        const page = new Image();
+        page.src = processedImage;
+        await page.decode();
+        await setParams(worker, { tessedit_pageseg_mode: SECOND_LOOK_PAGE_SEG_MODE, tessedit_char_whitelist: EMAIL_LOOK_CHARS });
+        for (const line of todo) {
+            let best = null;
+            for (const shear of EMAIL_LOOK_SHEARS) {
+                if (Date.now() > until) break;
+                const { data } = await readWithin(worker, stripImage(page, line.email.box, shear), OCR_READ_TIMEOUT_MS);
+                if (generation !== started) throw new OcrCancelledError();
+                // An address has no spaces: the strip's words are one address, joined.
+                const words = digitWords(data);
+                if (!words.length) continue;
+                const confidence = words.reduce((sum, w) => sum + w.confidence, 0) / words.length;
+                const read = { text: words.map(w => w.text).join(''), words: [{ ...words[0], text: words.map(w => w.text).join(''), confidence }], confidence };
+                if (!best || confidence > best.confidence) best = read;
+                if (confidence >= EMAIL_LOOK_GOOD_ENOUGH && isEmailShape(best.text)) break;
+            }
+            const text = emailLookWins(line.email, best) && joinDigitsLook(line.text, line.email.words, best.text);
+            if (!text) continue;
+            countLookWin('email');
+            console.log(`[${MODULE_ID}] Email look: an email address read again in email characters only, confidence ${Math.round(best.confidence)} (was ${Math.round(line.email.confidence)})`);
+            const all = [...line.email.before, ...best.words, ...line.email.after];
+            line.alts = mergeReadingAlts(line.text, line.alts, text, altsForText(text, all));
+            line.text = text;
+            line.unsure = unsureWords(text, all);
+            line.confidence = meanConfidence(all);
+        }
+    } catch (error) {
+        if (error instanceof OcrCancelledError) throw error;
+        console.warn(`[${MODULE_ID}] Email look stopped, first reading kept:`, error);
     } finally {
         if (tesseractWorker === worker) await worker.setParameters({ tessedit_pageseg_mode: OCR_PAGE_SEG_MODE, tessedit_char_whitelist: '' }).catch(() => {});
     }
@@ -874,7 +1019,7 @@ export function lineSize(line, usual) {
  * never a failed scan. Returns [{ text, icon, alts, unsure, confidence, look? }] in card order (lines that were only an icon are dropped);
  * `alts` are the engine's close second guesses for letters of `text` ([{ at, chars }], see glyphChoices.js), `unsure`
  * the words of 2+ characters it read with confidence below OCR_UNSURE_WORD_CONFIDENCE, `look` what a second look would
- * re-read (secondLookTarget) and `digits` what a digits look would (digitsLookTarget); both dropped before the lines are returned.
+ * re-read (secondLookTarget), `digits` what a digits look would (digitsLookTarget) and `email` what an email look would (emailLookTarget); all dropped before the lines are returned.
  */
 async function linesWithIcons(processedImage, data) {
     // Two columns side by side are read one at a time, left first (readingOrder.js; raven575's phone run 2026-12-07).
@@ -883,8 +1028,8 @@ async function linesWithIcons(processedImage, data) {
     if (!lines.length) return String(data.text || '').split('\n').map(text => ({ text: text.trim(), icon: null, alts: [], unsure: [] })).filter(l => l.text);
     const withAlts = (found) => found.map((l, i) => {
         const out = { text: l.text, icon: l.icon, alts: altsForText(l.text, lines[i].words), unsure: unsureWords(l.text, lines[i].words), confidence: meanConfidence(lines[i].words), y: lines[i].bbox ? lines[i].bbox.y0 : undefined, ...lineSize(lines[i], usual), ...(lines[i].column !== undefined ? { column: lines[i].column } : {}) };
-        const look = secondLookTarget(lines[i], out.unsure), digits = digitsLookTarget(lines[i]);
-        return { ...out, ...(look ? { look } : {}), ...(digits ? { digits } : {}) };
+        const look = secondLookTarget(lines[i], out.unsure), digits = digitsLookTarget(lines[i]), email = emailLookTarget(lines[i]);
+        return { ...out, ...(look ? { look } : {}), ...(digits ? { digits } : {}), ...(email ? { email } : {}) };
     }).filter(l => l.text);
     try {
         const [templates, image] = await Promise.all([loadIconTemplates(), grayFromDataUrl(processedImage)]);
@@ -915,6 +1060,7 @@ export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOU
     console.log(`[${MODULE_ID}] Starting OCR extraction pipeline...`);
     const started = generation;
     resetLookWins();
+    stopCoolTimer();   // a warmed reader is in use now
     let cancel;
     const cancelled = new Promise((_, reject) => { cancel = reject; });
     cancelled.catch(() => {});
@@ -926,11 +1072,24 @@ export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOU
     }
 }
 
+// Stage timings (m2, HQ-0479): how long each step of a scan took, in whole ms, returned as `timings` for the read report
+// (photoMeter). prepMs readies the photo, startMs starts the reader, readMs reads (all reads of the page), turnsMs reads
+// it turned, looksMs is every second look at single lines. Numbers only: no text, so nothing private.
+export const TIMING_STAGES = ['prepMs', 'startMs', 'readMs', 'turnsMs', 'looksMs'];
+function stageClock() {
+    const timings = Object.fromEntries(TIMING_STAGES.map(k => [k, 0]));
+    let last = Date.now();
+    const lap = (stage) => { const now = Date.now(); timings[stage] += Math.max(0, Math.round(now - last)); last = now; };
+    return { timings, lap };
+}
+
 async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting, forceTurns) {
+    const { timings, lap } = stageClock();
     // Preparing the photo counts as start-up: a photo the browser never finishes decoding ends at the same time limit.
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new OcrUnavailableError(`preparing the photo took longer than ${Math.round(initTimeoutMs / 1000)} s`)), initTimeoutMs); });
     let processedImage = await Promise.race([preProcessImageBuffer(imageSrc), late]).finally(() => clearTimeout(timer));
+    lap('prepMs');
     // Handwritten mode reads with the AccuScan handwriting reader first (raven575's pick, 2026-12-03 21:17 UTC). If it
     // cannot start, finds no writing or reads nothing, the usual reader reads the photo in Handwritten mode as before.
     if (handwriting) {
@@ -941,7 +1100,8 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
                 return null;
             });
         if (generation !== started) throw new OcrCancelledError();
-        if (hw) return handwritingResult(hw);
+        lap('readMs');
+        if (hw) return { ...handwritingResult(hw), timings };
     }
     // Each start-up step moves the "Preparing the reader" percentage, so a slow first load (about 7 MB) is seen moving
     // and not taken for a freeze (raven575's first phone run of 0.8, 2026-11-03).
@@ -953,11 +1113,15 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
         catch (error) {
             if (!(error instanceof OcrStartFailedError) || generation !== started) throw error;
             console.warn(`[${MODULE_ID}] ${error.message}; starting a fresh reader once more`);
-            return initOCREngine(initTimeoutMs, onStep);
+            return initOCREngine(initTimeoutMs, onStep).catch((again) => {
+                if (again instanceof OcrStartFailedError) console.error(`[${MODULE_ID}] Failed to initialize OCR worker after a fresh start:`, again);
+                throw again;
+            });
         }
     };
     if (!tesseractWorker) onStatus('starting', 0);
     let worker = await startEngine();
+    lap('startMs');
     onStatus('reading');
     let result;
     try {
@@ -969,14 +1133,17 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
         console.warn(`[${MODULE_ID}] The reader crashed (${error.message}); reading once more with a fresh reader`);
         if (tesseractWorker === worker) tesseractWorker = null;
         retire(worker);
+        lap('readMs');
         onStatus('starting', 0);
         worker = await startEngine();
         if (generation !== started) throw new OcrCancelledError();
+        lap('startMs');
         onStatus('reading');   // the fresh reader's start-up said "Preparing the reader"; the read is back on
         result = await readWithin(worker, processedImage, readTimeoutMs);
     }
     if (generation !== started) throw new OcrCancelledError();
     if (Math.round(result.data.confidence || 0) < SECOND_BINARIZE_BELOW) result = await secondBinarize(worker, processedImage, result, readTimeoutMs, started);
+    lap('readMs');
     // A card held the other way reads as near nothing, or as words standing on end: the photo is read turned and the
     // best kept. `forceTurns` (the app's second try when the fields made no sense) reads it turned whatever the first read.
     const turn = await tryTurns(worker, processedImage, result, readTimeoutMs, started, forceTurns);
@@ -984,6 +1151,7 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     processedImage = turn.image;
     result = turn.result;
     if (turn.quarter && Math.round(result.data.confidence || 0) < SECOND_BINARIZE_BELOW) result = await secondBinarize(worker, processedImage, result, readTimeoutMs, started);
+    lap('turnsMs');
     const text = result.data.text || '';
     const confidence = Math.round(result.data.confidence || 0);
     const readableWords = readableWordCount(result.data);
@@ -1009,17 +1177,21 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
         if (gate) throw new OcrUnreadableError(confidence, readableWords, blur <= OCR_SHARP_BLUR);
         failedGate = { confidence, readableWords, sharp: blur <= OCR_SHARP_BLUR };
     }
+    lap('readMs');   // the blur check of a weak read
     const found = await linesWithIcons(processedImage, result.data);
     if (generation !== started) throw new OcrCancelledError();
     await secondLook(worker, processedImage, found, started);
     if (generation !== started) throw new OcrCancelledError();
     await digitsLook(worker, processedImage, found, started);
     if (generation !== started) throw new OcrCancelledError();
+    await emailLook(worker, processedImage, found, started);
+    if (generation !== started) throw new OcrCancelledError();
     await faintLook(worker, processedImage, result.data, found, started);
     if (generation !== started) throw new OcrCancelledError();
     if (!turn.quarter) await colourLook(worker, imageSrc, result.data, found, started);
     if (generation !== started) throw new OcrCancelledError();
-    const lines = found.map(({ look, digits, y, ...line }) => (lowConfidence ? { ...line, lowConfidence: true } : line));
+    lap('looksMs');
+    const lines = found.map(({ look, digits, email, y, ...line }) => (lowConfidence ? { ...line, lowConfidence: true } : line));
     // Where each line sits, in the reader's pixels (the photo times readerScale): the logo finder blanks out the contact
     // text with these (logoGuess.js). Boxes and text only, like the lines themselves. A turned reading's boxes are put
     // back on the upright photo, which is the one the logo finder looks at.
@@ -1029,8 +1201,8 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     globalEventBus.publish(Events.OCR_TEXT_EXTRACTED, { sourceModule: MODULE_ID, confidence, icons: lines.filter(l => l.icon).length, timestamp: Date.now() });
     // `quarter`: the quarter turns clockwise (0 to 3) the photo was read at, so the app can show the card upright too.
     const quarter = turn.quarter || 0;
-    if (failedGate) return { text, confidence, lines, boxes, quarter, failedGate };
-    return lowConfidence ? { text, confidence, lines, boxes, quarter, lowConfidence } : { text, confidence, lines, boxes, quarter };
+    if (failedGate) return { text, confidence, lines, boxes, quarter, failedGate, timings };
+    return lowConfidence ? { text, confidence, lines, boxes, quarter, lowConfidence, timings } : { text, confidence, lines, boxes, quarter, timings };
 }
 
 /**

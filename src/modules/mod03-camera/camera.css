@@ -198,3 +198,87 @@ html[data-cb="1"]:not([data-edition="plain"]) .cap-shutter[data-pressed] .cap-sh
 
 /* A guess from the card's printing alone (faint edges, cardEdges.js findByPrint): amber and dashed, never "found" */
 #scanOutline.guess polygon { stroke: #ffd166; stroke-dasharray: 10 7; fill: none; }
+
+/* The check after a Scan snaps (snapConfirm.js, raven575 12-28): the card as it will be read, then Looks good or Adjust
+   corners. While it shows, the crop step's photo and buttons step aside. */
+#cardCapture #captureReview.confirming > #cropStage, #cardCapture #captureReview.confirming #captureActions,
+#captureReview.confirming #cropStage, #captureReview.confirming #captureActions { display: none; }
+.snap-confirm { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; padding: 0.5rem 0; }
+.snap-confirm.hidden { display: none; }
+.snap-confirm-title { font-weight: 600; font-size: 1rem; text-align: center; }
+.snap-box { position: relative; width: 100%; display: flex; justify-content: center; padding-bottom: 6px; }
+.snap-preview { display: block; max-width: 100%; max-height: 14rem; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25); background: #fff; }
+.snap-confirm-actions { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; }
+.snap-confirm-actions button { min-height: 48px; min-width: 9rem; }
+/* "Into the box" (Creative's HQ-0481 o8 draft): once, in four steps at 0, 250, 500 and 800 ms, the card shrinks and settles
+   into an open box that appears under it. No flashing, no repeat; with reduced motion nothing moves (the read just starts). */
+.snap-box::after { content: ""; position: absolute; left: 50%; bottom: 0; width: 46%; height: 0; transform: translateX(-50%);
+    border: 3px solid currentColor; border-top: none; border-radius: 0 0 8px 8px; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+    .snap-confirm.into-box .snap-preview { animation: vcge-into-box 800ms steps(1, end) forwards; }
+    .snap-confirm.into-box .snap-box::after { animation: vcge-box-open 800ms steps(1, end) forwards; }
+}
+@keyframes vcge-into-box {
+    0% { transform: none; }
+    31% { transform: translateY(-6%) scale(0.9); }
+    62% { transform: translateY(18%) scale(0.6); }
+    100% { transform: translateY(42%) scale(0.4); opacity: 0.9; }
+}
+@keyframes vcge-box-open { 0% { opacity: 0; height: 0; } 31% { opacity: 1; height: 18%; } 62%, 100% { opacity: 1; height: 34%; } }
+
+/* Creative's live guides (HQ-0481 g4/g5, guides.js). Herd palette: teal 26807A, gold E0B43A, orange E88038, ink 3C2E28.
+   They sit on the live picture, so each carries its own background. Calm: no blinking; every state changes shape too. */
+.cam-chip { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
+    padding: 6px 12px 6px 8px; border-radius: 999px; background: #FAF4E4; color: #3C2E28; font-weight: 700; font-size: 15px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); pointer-events: none; z-index: 3; }
+.cam-chip.hidden, .edge-arrows.hidden, .edge-arrow.hidden, .count-in.hidden { display: none; }
+.cam-chip svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; display: none; }
+.cam-chip[data-chip="closer"] svg[data-chip="closer"], .cam-chip[data-chip="flat"] svg[data-chip="flat"],
+.cam-chip[data-chip="hold"] svg[data-chip="hold"], .cam-chip[data-chip="shine"] svg[data-chip="shine"] { display: block; }
+.edge-arrows { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.edge-arrow { position: absolute; width: 40px; height: 40px; }
+.edge-arrow svg { width: 100%; height: 100%; }
+.edge-arrow circle { fill: #E0B43A; stroke: #3C2E28; stroke-width: 1.2; }
+.edge-arrow path { fill: none; stroke: #3C2E28; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
+/* each arrow points back into the picture, away from the side the card runs off */
+.edge-arrow[data-edge="left"] { left: 8px; top: 50%; margin-top: -20px; }
+.edge-arrow[data-edge="right"] { right: 8px; top: 50%; margin-top: -20px; transform: rotate(180deg); }
+.edge-arrow[data-edge="top"] { top: 8px; left: 50%; margin-left: -20px; transform: rotate(90deg); }
+.edge-arrow[data-edge="bottom"] { bottom: 64px; left: 50%; margin-left: -20px; transform: rotate(-90deg); }
+.count-in { position: absolute; top: 100px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; pointer-events: none; z-index: 3; }
+.count-in i { width: 14px; height: 14px; border-radius: 999px; border: 2.5px solid #FAF4E4; background: transparent; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
+.count-in i.on { background: #26807A; border-color: #FAF4E4; transform: scale(1.15); }
+.r2-shut { position: relative; }
+.sharp-ring { position: absolute; top: -8px; left: 50%; width: 96px; height: 96px; margin-left: -48px; pointer-events: none; overflow: visible; }
+.sharp-ring circle { fill: none; stroke-width: 4; }
+.sharp-ring .ring-track { stroke: transparent; }
+.sharp-ring .ring-arc { stroke: transparent; stroke-dasharray: 100 100; stroke-dashoffset: 0; transform: rotate(-90deg); transform-origin: 50px 50px; }
+.sharp-ring path { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; display: none; }
+.sharp-ring[data-level="blurry"] .ring-arc { stroke: #E88038; stroke-dasharray: 6 5; }
+.sharp-ring[data-level="blurry"] .ring-wave { display: block; stroke: #E88038; }
+.sharp-ring[data-level="almost"] .ring-arc { stroke: #E0B43A; stroke-dasharray: 60 100; }
+.sharp-ring[data-level="sharp"] .ring-arc, .sharp-ring[data-level="done"] .ring-arc { stroke: #26807A; }
+.sharp-ring[data-level="sharp"] .ring-check, .sharp-ring[data-level="done"] .ring-check { display: block; stroke: #26807A; }
+/* the burst's hold ring: one sweep over the 0.9 s burst, a pause, then the check */
+.sharp-ring[data-level="hold"] .ring-track { stroke: rgba(250, 244, 228, 0.45); }
+.sharp-ring[data-level="hold"] .ring-arc { stroke: #26807A; stroke-dashoffset: 100; }
+.sharp-ring[data-level="hold"].sweep .ring-arc { stroke-dashoffset: 0; }
+@media (prefers-reduced-motion: no-preference) { .sharp-ring[data-level="hold"].sweep .ring-arc { transition: stroke-dashoffset 900ms linear; } }
+
+/* Scan like a pro (Creative HQ-0481 g9): three pictures, closed until opened. Only while the camera is off: it never
+   takes room from the live viewfinder or the crop step (the viewfinder takes the room the rest leaves). */
+.r2-capbody:has(#cameraPanel:not(.hidden)) #scanPro, .r2-capbody:has(#captureReview:not(.hidden)) #scanPro { display: none; }
+.scan-pro { margin-top: .5rem; border-radius: .75rem; background: #FAF4E4; color: #3C2E28; padding: .4rem .75rem; }
+.scan-pro summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: .4rem; }
+.scan-pro-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin: .25rem 0 .5rem; padding: 0; list-style: none; }
+.scan-pro-row li { display: flex; flex-direction: column; align-items: center; text-align: center; font-size: .75rem; }
+.scan-pro-row svg { width: 100%; max-width: 96px; overflow: hidden; }
+.scan-pro-row small { opacity: .8; }
+.sp-frame { fill: #3C2E28; }
+.sp-card { fill: #fff; stroke: #E0B43A; stroke-width: 2; }
+[data-step="right"] .sp-card { stroke: #26807A; }
+.sp-tick { fill: none; stroke: #26807A; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.scan-pro-tip { font-size: .8rem; margin: 0 0 .4rem; }
+/* The plain edition shows no pilots: Iris's cat and her name step aside, the tip reads on its own */
+html[data-edition="plain"] .scan-pro-pilot { display: none; }
+.scan-pro-link { display: inline-flex; align-items: center; min-height: 44px; color: #26807A; font-weight: 600; text-decoration: underline; }
