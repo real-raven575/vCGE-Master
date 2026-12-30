@@ -293,11 +293,13 @@ function initOCREngine(timeoutMs, onStep = () => {}) {
 // MB), as it is when the camera closes without a photo or the app goes out of view (coolOCREngine).
 export const WARM_COOL_MS = 90000;
 let coolTimer = null;
+let coolAfterStart = null;   // the start that is stopped once it is up (coolOCREngine while it was under way)
 function stopCoolTimer() { if (coolTimer) { clearTimeout(coolTimer); coolTimer = null; } }
 
 /** Starts the reader ahead of a scan, quietly: resolves true once it is ready, false when it could not start (the scan will say why). */
 export function warmOCREngine() {
     stopCoolTimer();
+    coolAfterStart = null;   // wanted again: a start marked to cool is kept
     coolTimer = setTimeout(() => { coolTimer = null; coolOCREngine(); }, WARM_COOL_MS);
     if (tesseractWorker && tesseractModels === readingModelsFromPage()) return Promise.resolve(true);
     return initOCREngine(OCR_INIT_TIMEOUT_MS).then(() => true, (error) => {
@@ -310,7 +312,19 @@ export function warmOCREngine() {
 export function coolOCREngine() {
     stopCoolTimer();
     if (cancelRunning) return false;
-    const had = !!(tesseractWorker || starting);
+    // A start still under way is let finish and then stopped, never cut off inside the engine's own start-up (WebKit's
+    // page died when the camera opened and closed fast, each time starting and killing the reader, #143's CI run). A scan
+    // or a new warm-up before it is up keeps it.
+    if (starting && !tesseractWorker) {
+        const entry = starting;
+        if (coolAfterStart !== entry) {
+            coolAfterStart = entry;
+            entry.promise.then(() => { if (coolAfterStart === entry && !cancelRunning) coolOCREngine(); }, () => {})
+                .finally(() => { if (coolAfterStart === entry) coolAfterStart = null; });
+        }
+        return true;
+    }
+    const had = !!tesseractWorker;
     shutdownOCREngine();
     return had;
 }
@@ -382,6 +396,7 @@ async function startReader(timeoutMs, onStep = () => {}) {
  */
 export function shutdownOCREngine() {
     stopCoolTimer();
+    coolAfterStart = null;
     generation++;
     if (cancelRunning) cancelRunning(new OcrCancelledError());
     const worker = tesseractWorker;
@@ -1061,6 +1076,7 @@ export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOU
     const started = generation;
     resetLookWins();
     stopCoolTimer();   // a warmed reader is in use now
+    coolAfterStart = null;
     let cancel;
     const cancelled = new Promise((_, reject) => { cancel = reject; });
     cancelled.catch(() => {});

@@ -1995,6 +1995,34 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
     await held; await tick();
     hold = false;
     ok('warm reader: the reader cools after 90 s unused', ocr.WARM_COOL_MS === 90000);
+    // A start under way is never cut off (raven575's yes 21:11 UTC 2026-12-30: WebKit's page died when the camera opened
+    // and closed fast, each time starting and killing the reader): cooling lets it finish, then stops it.
+    const quickWorker = globalThis.Tesseract.createWorker;
+    let letStart;
+    globalThis.Tesseract.createWorker = async (...a) => { await new Promise(res => { letStart = res; }); return quickWorker(...a); };
+    const c2 = created, t2 = terminated;
+    const warmingSlowly = ocr.warmOCREngine();
+    await tick();
+    const markedCool = ocr.coolOCREngine();
+    await tick();
+    ok('warm reader: cooling while the reader is starting stops nothing yet', markedCool === true && terminated === t2, String(terminated - t2));
+    letStart(); 
+    const startedFine = await warmingSlowly;
+    for (let i = 0; i < 5; i++) await tick();
+    ok('warm reader: a start cooled while under way finishes, then the reader is stopped', startedFine === true && created === c2 + 1 && terminated === t2 + 1, `${startedFine} ${created - c2} ${terminated - t2}`);
+    const c3 = created, t3 = terminated;
+    const warmingAgain = ocr.warmOCREngine();
+    await tick();
+    ocr.coolOCREngine();
+    const scanning = ocr.executeOCRScan('data:image/png;base64,x');
+    await tick();
+    letStart();
+    const kept = await scanning;
+    await warmingAgain;
+    for (let i = 0; i < 5; i++) await tick();
+    ok('warm reader: a scan that joins a start marked to cool reads with it, and the reader is kept', kept.text.startsWith('Jane Doe') && created === c3 + 1 && terminated === t3, `${created - c3} ${terminated - t3}`);
+    globalThis.Tesseract.createWorker = quickWorker;
+    ok('warm reader: cooling a reader that is up stops it at once', ocr.coolOCREngine() === true && (await tick(), terminated === t3 + 1), String(terminated - t3));
   }
   // The engine crashing inside Recognize (WebKit, CI run 160): one more read with a fresh reader; other errors are not retried
   {
@@ -2418,8 +2446,8 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('deck: six cards in step order, the Welcome card first', deck.CARDS.join('|') === 'welcome|capture|read|fields|card|share');
   ok('deck: tour steps name real cards', welcome.TOUR_STEPS.every(s => !s.card || deck.CARDS.includes(s.card)));
   const welcomeCode = fs.readFileSync(`${R}/modules/mod01-shell/welcome.js`, 'utf8'), mainCode = fs.readFileSync(`${R}/main.js`, 'utf8');
-  ok('warm reader: every camera opening warms the reader; closing the camera and leaving the app cool it; the photo is still kept out of view',
-    mainCode.split('camera.initCamera()').length === 2 && /function openCamera\(\) \{\s*warmOCREngine\(\);\s*camera\.initCamera\(\);/.test(mainCode)
+  ok('warm reader: every camera opening warms the reader once the picture is live (a busy, virtual or missing camera starts none); closing the camera and leaving the app cool it; the photo is still kept out of view',
+    mainCode.split('camera.initCamera()').length === 2 && /async function openCamera\(\) \{\s*await camera\.initCamera\(\);\s*if \(camera\.activeStream\) warmOCREngine\(\);\s*\}/.test(mainCode)
     && /stopCameraBtn'\)\.addEventListener\('click', \(\) => \{ camera\.closeCamera\(\); coolOCREngine\(\); \}\)/.test(mainCode)
     && /externalAppUntil\) return;[^\n]*\n\s*coolOCREngine\(\);/.test(mainCode) && /parkPhoto/.test(mainCode));
   ok('welcome: START OVER goes through the deck hook to the Vault\'s startFresh, never a reload', /thankYouStartOverBtn'\)\.addEventListener\('click', \(\) => requestStartOver\(\)\)/.test(welcomeCode)
