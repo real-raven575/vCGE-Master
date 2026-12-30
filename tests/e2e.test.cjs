@@ -3482,16 +3482,21 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('zoom chips: 2× zooms the camera to 2x and shows pressed; 1× takes it back', chip2Top && chip1Top && chipLanded && chipPressed === 'false,false,true' && chipBack && (await pV.$eval('#zoomChips [data-zoom="1"]', b => b.getAttribute('aria-pressed'))) === 'true', `${chip2Top} ${chip1Top} ${chipLanded} ${chipPressed} ${chipBack}${chipRetry}${chipAfter ? ' | 1× tap at ' + chipHit + ' | after: ' + chipAfter : ''}`);
     ok('viewfinder: the shutter sits in the middle 60 percent of the screen height', (shutter.t + shutter.b) / 2 > 844 * 0.2 && (shutter.t + shutter.b) / 2 < 844 * 0.8, String((shutter.t + shutter.b) / 2));
 
-    // The fader eases into a change: the readout passes through a value between 1 and 2 before landing on 2.0x
-    await pV.evaluate(() => { const s = document.getElementById('zoomSlider'); s.value = '2'; s.dispatchEvent(new Event('input', { bubbles: true })); });
-    await pV.waitForTimeout(120);
-    const midway = await pV.textContent('#zoomDisplay');
+    // The fader eases into a change: the readout passes through a value between 1 and 2 before landing on 2.0x. The test
+    // watches the readout itself (every value it shows), not a fixed clock, so a slow runner can't read it too early; a snap
+    // straight to 2.0x still fails (12-30: a fixed 120 ms sample read 1.0x on a slow iPhone run).
+    await pV.evaluate(() => { const d = document.getElementById('zoomDisplay'); window.__zoomSeen = [d.textContent];
+      window.__zoomWatch = new MutationObserver(() => { const t = d.textContent; if (t !== window.__zoomSeen[window.__zoomSeen.length - 1]) window.__zoomSeen.push(t); });
+      window.__zoomWatch.observe(d, { childList: true, characterData: true, subtree: true });
+      const s = document.getElementById('zoomSlider'); s.value = '2'; s.dispatchEvent(new Event('input', { bubbles: true })); });
     // The ease takes ZOOM_EASE_MS (320 ms); 5 s only absorbs a slow test machine (an iPhone CI run missed 2 s once). A miss is
     // a failed check that says where the zoom and the camera stood, not a thrown wait that stops the whole run.
     const landed = await pV.waitForFunction(() => document.getElementById('cameraStream').style.transform === 'scale(2)', null, { timeout: 5000 }).then(() => true, () => false);
     const zoomState = landed ? '' : await pV.evaluate(() => { const v = document.getElementById('cameraStream');
       return `transform "${v.style.transform}", readout ${document.getElementById('zoomDisplay').textContent}, camera ${v.srcObject ? 'on' : 'off'}, viewfinder ${document.getElementById('cameraPanel').classList.contains('hidden') ? 'hidden' : 'shown'}, log: ${document.getElementById('eventLog').textContent.trim()}`; });
-    ok('zoom: the fader eases into the change instead of snapping', landed && /^1\.[1-9]x$/.test(midway) && (await pV.textContent('#zoomDisplay')) === '2.0x', `midway ${midway}${zoomState ? ' | did not land on 2x within 5 s: ' + zoomState : ''}`);
+    const seen = await pV.evaluate(() => { window.__zoomWatch.disconnect(); return window.__zoomSeen; });
+    const firstMove = seen.find(t => t !== '1.0x');
+    ok('zoom: the fader eases into the change instead of snapping', landed && /^1\.[1-9]x$/.test(firstMove || '') && seen[seen.length - 1] === '2.0x' && (await pV.textContent('#zoomDisplay')) === '2.0x', `readouts ${seen.join(' > ')}${zoomState ? ' | did not land on 2x within 5 s: ' + zoomState : ''}`);
     // A pinch on the viewfinder zooms the camera, not the page (raven575, Chrome on Android, 2026-10-24), up to 4x, and
     // turns back at once after going past 4x; the fader follows the fingers
     const camPinch = await pV.evaluate(() => {
