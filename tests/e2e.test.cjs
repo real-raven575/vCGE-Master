@@ -4304,13 +4304,23 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await pH.evaluate(() => { window.close = () => {}; });   // a tab the user opened cannot be closed by the page; the note covers that
     await pH.click('#thankYouCloseBtn'); await pH.waitForTimeout(500);
     ok('thank you: CLOSE WINDOW in a browser tab says the tab can be closed', (await pH.textContent('#thankYouNote')).includes('close this tab'));
-    await pH.click('#thankYouStartOverBtn'); await pH.waitForTimeout(600);
-    ok('thank you: START OVER starts fresh on the Welcome card', (await state()).welcomeCurrent && !(await state()).thanks && (await stored()) === 0);
+    // START OVER opens vCGE afresh (startFresh: location.replace), a full page load. The test waits for that load and then for
+    // the app's own ready state (the Welcome card current, the Thank You page gone), never a fixed clock: a slow phone run
+    // read the page before it had booted. A START OVER that does nothing never loads, so the wait runs out and the check fails.
+    const startOver = async () => {
+      const loaded = pH.waitForEvent('load', { timeout: 15000 }).then(() => true, () => false);
+      await pH.click('#thankYouStartOverBtn');
+      const fresh = await loaded && await pH.waitForFunction(() => { const w = document.getElementById('cardWelcome'), t = document.getElementById('thankYouPage');
+        return !!(w && t && w.classList.contains('is-current') && t.classList.contains('hidden')); }, null, { timeout: 15000 }).then(() => true, () => false);
+      return { fresh, ...(await state()), stored: await stored() };
+    };
+    const over1 = await startOver();
+    ok('thank you: START OVER starts fresh on the Welcome card', over1.fresh && over1.welcomeCurrent && !over1.thanks && over1.stored === 0, JSON.stringify(over1));
     // A second round: START OVER opens vCGE afresh the way a wipe does, in place of the page's history entry. A reload
     // of the Back guard's entry hung WebKit (Safari's engine) on the second time round.
     await pH.click('#welcomeCancelBtn'); await pH.waitForTimeout(300);
-    await pH.click('#thankYouStartOverBtn'); await pH.waitForTimeout(600);
-    ok('thank you: START OVER a second time starts fresh again', (await state()).welcomeCurrent && !(await state()).thanks && (await stored()) === 0);
+    const over2 = await startOver();
+    ok('thank you: START OVER a second time starts fresh again', over2.fresh && over2.welcomeCurrent && !over2.thanks && over2.stored === 0, JSON.stringify(over2));
 
     await pH.click('#welcomeTourBtn');
     await pH.waitForTimeout(700);
@@ -5017,7 +5027,10 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     console.log('toast hit:', JSON.stringify(toastTap));
     ok('toast: a tap at its middle reaches the toast, not the card under it', toastTap.onToast, JSON.stringify(toastTap));
     await p6.mouse.click(toastTap.x, toastTap.y);
-    ok('toast: a tap dismisses it at once', await p6.$eval('#toast', t => t.classList.contains('opacity-0')));
+    // Waits for the app's own signal (hideToast adds opacity-0), never a fixed clock. 1.5 s is well inside the toast's own 3 s
+    // timer, so the timer cannot pass this check for a tap that failed to dismiss.
+    const tapGone = await p6.waitForFunction(() => document.getElementById('toast').classList.contains('opacity-0'), null, { timeout: 1500 }).then(() => true, () => false);
+    ok('toast: a tap dismisses it at once', tapGone);
     ok('toast: the tap does not turn the card', (await p6.$eval('#card3DFlipper', f => f.style.transform)) === toastTap.turn, JSON.stringify(toastTap));
     await p6.click('#paletteListContainer [data-theme="spruce"]');
     await p6.waitForTimeout(400);   // measured after the slide-in, or the press lands where the toast was, not where it is
