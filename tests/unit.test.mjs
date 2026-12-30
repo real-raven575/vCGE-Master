@@ -2267,6 +2267,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('rim tint: white lettering on an opaque red logo gives the red', card.logoTint(photo([200, 0, 0, 255], [255, 255, 255, 255]), 100) === 'rgb(200, 0, 0)');
   ok('rim tint: a grey logo on white gives its grey; a photo of its background only gives none', card.logoTint(photo([255, 255, 255, 255], [90, 90, 90, 255]), 100) === 'rgb(90, 90, 90)' && card.logoTint(photo([255, 255, 255, 255], [250, 250, 250, 255]), 100) === null);
   ok('a hold on a toast is 0.4 s or longer', card.TOAST_HOLD_MS === 400);
+  const card3dSrc = (await import('node:fs')).readFileSync(`${R}/modules/mod06-gui/card3dView.js`, 'utf8');
+  ok('a toast press is timed by its events (finger down to finger up), not by when the page ran the handler',
+    card.isHold(1000, 1399) === false && card.isHold(1000, 1400) === true
+    && /downAt = e\.timeStamp/.test(card3dSrc) && /upAt = e\.timeStamp/.test(card3dSrc)
+    && !/downAt = Date\.now\(\)/.test(card3dSrc));
   ok('a blank image is too faint to trace', card.traceLogo(image([255, 255, 255, 255], [255, 255, 255, 255]), 20, box).reason === 'faint');
   const half = new Uint8ClampedArray(20 * 10 * 4).fill(255);
   for (let y = 0; y < 10; y++) for (let x = 0; x < 10; x++) half.set([20, 20, 20, 255], (y * 20 + x) * 4);   // the left half black
