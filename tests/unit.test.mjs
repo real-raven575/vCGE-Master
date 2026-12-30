@@ -1415,6 +1415,9 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('practice cards: three true-size 3.5 x 2 in cards at 9, 8 and 7 pt, and a 3 in ruler, on US Letter', /width: 3\.5in; height: 2in/.test(page) && ['pt9', 'pt8', 'pt7'].every(c => page.includes(`card ${c}`)) && /\.ruler \{ margin-top: 0\.35in; width: 3in/.test(page) && /size: letter/.test(page));
   ok('practice cards: only made-up 555-01xx numbers and example domains', (page.match(/555-\d{4}/g) || []).every(n => /^555-01\d\d$/.test(n)) && (page.match(/[\w.-]+@[\w.-]+/g) || []).every(m => /@example\.(com|org|net)$/.test(m)));
   ok('practice cards: the build copies the page and the Scan like a pro strip links it', vite.includes("dist/practice-cards.html") && /<details id="scanPro"[\s\S]*href="practice-cards\.html"/.test(html));
+  const pro = html.slice(html.indexOf('<details id="scanPro"'), html.indexOf('</details>', html.indexOf('<details id="scanPro"')));
+  const css = readFileSync(new URL('../src/modules/mod03-camera/camera.css', import.meta.url), 'utf8');
+  ok('plain edition: every Iris mark in the strip sits in .scan-pro-pilot, which plain hides; the practice page names no pilot', (pro.match(/🐈/g) || []).length === (pro.match(/class="scan-pro-pilot"[^>]*>(<span aria-hidden="true">)?🐈/g) || []).length && /Iris says/.test(pro.match(/class="scan-pro-pilot"><span aria-hidden="true">🐈<\/span> Iris says: <\/span>/)?.[0] || '') && /html\[data-edition="plain"\] \.scan-pro-pilot \{ display: none; \}/.test(css) && !/🐈|Iris/.test(page.slice(page.indexOf('<body>'))));
   ok('scan like a pro: Too far, Just right and Too close, in that order', /Too far[\s\S]*Just right[\s\S]*Too close/.test(html.slice(html.indexOf('id="scanPro"'))));
 }
 

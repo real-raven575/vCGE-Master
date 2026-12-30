@@ -3692,6 +3692,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         await pQ.waitForSelector('#cameraPanel:not(.hidden)', { timeout: 8000 }).catch(() => {});
         const opened = await pQ.evaluate(() => ({ quick: document.documentElement.dataset.quick, url: location.search, camera: !document.getElementById('cameraPanel').classList.contains('hidden') }));
         ok('quick scan: ?quick opens the camera straight away, and the word comes off the address', opened.quick === 'on' && opened.camera && opened.url === '', JSON.stringify(opened));
+        const pilots = await pQ.evaluate(() => [...document.querySelectorAll('#scanPro .scan-pro-pilot')].map(e => getComputedStyle(e).display));
+        ok(`scan like a pro: Iris's cat and "Iris says" ${EDITION_PLAIN ? 'stay hidden in the plain edition' : 'show in the main edition'}`, pilots.length === 2 && pilots.every(d => EDITION_PLAIN ? d === 'none' : d !== 'none'), pilots.join());
         ok('scan like a pro: the help strip steps aside while the camera is live, so the viewfinder keeps its room', await pQ.evaluate(() => getComputedStyle(document.getElementById('scanPro')).display === 'none'));
         await pQ.waitForFunction(() => /the photo takes itself/.test(document.getElementById('camHint').textContent), null, { timeout: 8000 }).catch(() => {});
         ok('quick scan: the hint says the photo takes itself once the card is found', /Hold still: the photo takes itself/.test(await pQ.textContent('#camHint')));
