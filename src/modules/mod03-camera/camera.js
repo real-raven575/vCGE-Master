@@ -18,6 +18,7 @@ import { visibleSourceRect, cardFrameRect, tween, nextSeen, steadyRun, smoothQua
 import { tipSeen, rememberTipSeen, optionalSoundLevel } from '../mod01-shell/settings.js';
 import { SMALL_SIDE } from './cardFinder.js';
 import { findCard } from './cardEdges.js';
+import { CHIPS, hintChip, edgeArrows, sharpRing, countInDots } from './guides.js';
 import { readyClick, playShutterClick } from './shutterClick.js';
 import { playLockChime, playPaperSlide } from './cameraSounds.js';
 import { isPhotoUrl, toPhotoUrl, releasePhotoUrl } from './photoUrl.js';
@@ -78,6 +79,14 @@ export class VCGEActiveCamera {
         this.startButton = config.startButton || byId('startCameraBtn');
         this.lightButton = config.lightButton || byId('lightBtn');
         this.outline = config.outline || byId('scanOutline');
+        // Creative's live guides (HQ-0481 g4/g5, guides.js)
+        this.chip = config.chip || byId('camChip');
+        this.chipWord = config.chipWord || byId('camChipWord');
+        this.arrows = config.arrows || byId('edgeArrows');
+        this.countIn = config.countIn || byId('countIn');
+        this.ring = config.ring || byId('sharpRing');
+        this.sharp = null;            // the sharpness ring's last few looks (guides.js sharpRing)
+        this.glare = 0;               // the share of the card blown out to white in the last look
         this.scanButton = config.scanButton || byId('scanBtn');
 
         this.currentFacingMode = config.facingMode || 'environment';
@@ -457,7 +466,8 @@ export class VCGEActiveCamera {
             c.width = w; c.height = h;
             const ctx = c.getContext('2d', { willReadFrequently: true });
             ctx.drawImage(v, r.x, r.y, r.width, r.height, 0, 0, w, h);
-            const card = findCard(ctx.getImageData(0, 0, w, h), { estimate: true });
+            const pixels = ctx.getImageData(0, 0, w, h);
+            const card = findCard(pixels, { estimate: true });
             c.width = c.height = 0;                         // no copy of the picture is kept
             // A guess from the printing alone (faint edges) is shown amber and never counts as found
             const quad = card && card.how !== 'print' ? card.quad : null;
@@ -473,6 +483,10 @@ export class VCGEActiveCamera {
                 this.watchQuad = { quad: this.smooth.shown, w, h };
             }
             if (!this.seen.found) { this.liveQuad = null; this.watchQuad = null; this.smooth = null; this.cardShape = null; this.cardSure = false; }
+            // Shine on the card and how sharp it is, inside the card's own box (smartBurst.js), for the chips and the ring
+            const box = this.seen.found && this.watchQuad ? cardBox(this.watchQuad.quad, w, h, w, h) : null;
+            this.glare = box ? glareIn(pixels.data, w, box) : 0;
+            this.sharp = sharpRing(this.sharp, box ? sharpness(pixels.data, w, h, box) : null);
             // Close enough to read: the card's size in video pixels (dots per inch across it), or how much of the corners it fills
             if (this.seen.found && this.liveQuad) {
                 const frame = cardFrameRect(viewW, viewH, this.frameTurn);
@@ -483,8 +497,8 @@ export class VCGEActiveCamera {
                 const turn = quadOrientation(quad);
                 if (turn !== this.frameTurn) { this.frameTurn = turn; this.layoutFrame(); }
             }
-            this.showFound(this.seen.found);
             this.steady = steadyRun(this.steady, this.seen.found ? quad : null, w, h);
+            this.showFound(this.seen.found);
             // The shot takes itself only for a business card's shape whose four edges are all clearly seen (raven575, 12-28)
             if (this.autoScan && this.reach.close && this.cardSure && this.cardShape === 'card' && this.steady.run >= STEADY_LOOKS) { this.steady = { quad: null, run: 0 }; this.scan(); }
         } catch {
@@ -503,6 +517,8 @@ export class VCGEActiveCamera {
         this.guessQuad = null;
         this.cardShape = null;
         this.cardSure = false;
+        this.sharp = null;
+        this.glare = 0;
         this.reach = { dpi: 0, fill: 0, close: false };
         this.wasNear = false;
         if (this.frameTurn) { this.frameTurn = null; this.layoutFrame(); }
@@ -533,7 +549,47 @@ export class VCGEActiveCamera {
             if (pts) this.outline.classList.remove('hidden'); else this.outline.classList.add('hidden');
         }
         if (this.scanButton) { if (on && !this.bursting) this.scanButton.classList.remove('hidden'); else this.scanButton.classList.add('hidden'); }
+        this.showGuides(on, near);
         if (this.shutterLabel) this.shutterLabel.textContent = near ? 'Card found' : odd ? 'Not a card shape' : far ? 'Move closer' : (this.activeStream ? 'Looking…' : 'Camera off');
+    }
+
+    // Creative's live guides (HQ-0481 g4/g5): one chip, the edge arrows, the 3-dot count-in (Quick Scan) and the
+    // sharpness ring. Nothing shows while the card is not in view, and the ring is left alone during a burst (its hold ring).
+    showGuides(on, near) {
+        const live = on && !this.bursting && !!this.activeStream;
+        const chip = live ? hintChip({ found: true, close: this.reach.close, shape: this.cardShape, quad: this.liveQuad, glare: this.glare, steady: this.steady ? this.steady.run : 0 }) : null;
+        if (this.chip) {
+            if (chip) { this.chip.dataset.chip = chip; if (this.chipWord) this.chipWord.textContent = CHIPS[chip]; this.chip.classList.remove('hidden'); }
+            else { this.chip.classList.add('hidden'); delete this.chip.dataset.chip; }
+        }
+        const viewW = this.viewfinderArea ? this.viewfinderArea.clientWidth : 0, viewH = this.viewfinderArea ? this.viewfinderArea.clientHeight : 0;
+        const sides = live && this.liveQuad ? edgeArrows(this.liveQuad, viewW, viewH) : [];
+        if (this.arrows) {
+            this.arrows.classList[sides.length ? 'remove' : 'add']('hidden');
+            if (this.arrows.querySelectorAll) this.arrows.querySelectorAll('.edge-arrow').forEach(a => a.classList[sides.includes(a.dataset.edge) ? 'remove' : 'add']('hidden'));
+        }
+        const dots = live && this.autoScan && near && this.cardSure && this.cardShape === 'card' ? countInDots(this.steady ? this.steady.run : 0, STEADY_LOOKS) : 0;
+        if (this.countIn) {
+            this.countIn.classList[dots ? 'remove' : 'add']('hidden');
+            if (this.countIn.querySelectorAll) this.countIn.querySelectorAll('i').forEach((d, i) => d.classList[i < dots ? 'add' : 'remove']('on'));
+        }
+        if (this.ring && !this.bursting) this.ring.dataset.level = live && this.sharp && this.sharp.level ? this.sharp.level : '';
+    }
+
+    // The burst's hold ring (HQ-0481 g5): one sweep over the burst, then a check as the photo is made
+    holdRing(state) {
+        if (!this.ring) return;
+        if (state === 'hold') {
+            this.ring.classList.remove('sweep');
+            this.ring.dataset.level = 'hold';
+            void this.ring.getBoundingClientRect?.();       // start the sweep from empty
+            this.ring.classList.add('sweep');
+        } else {
+            this.ring.classList.remove('sweep');
+            this.ring.dataset.level = state === 'done' ? 'done' : '';
+            // the check stays a moment, then the ring is clear for the next look
+            if (state === 'done') setTimeout(() => { if (this.ring.dataset.level === 'done') this.ring.dataset.level = ''; }, 900);
+        }
     }
 
     stopCamera() {
@@ -659,6 +715,7 @@ export class VCGEActiveCamera {
         if (this.bursting) return;
         this.bursting = true;
         playShutterClick();
+        this.holdRing('hold');
         if (this.hint) this.hint.textContent = HINT_BURST;
         const video = this.videoEl;
         const videoW = video.videoWidth || 1280, videoH = video.videoHeight || 720;
@@ -683,6 +740,7 @@ export class VCGEActiveCamera {
             kept = []; spare.length = 0;
             this.bursting = false;
             this.scanNext = false;
+            this.holdRing(null);
         };
         const grab = () => {
             if (!this.activeStream) { free(); return; }
@@ -740,6 +798,7 @@ export class VCGEActiveCamera {
             free();
             this.lastSource = 'camera';
             this.closeCamera();                                 // the shot is taken; Retake opens the camera again
+            this.holdRing('done');
             playPaperSlide(readyClick(), optionalSoundLevel());   // the photo slides onto the crop step (HQ-0479 g11)
             this.publishCapture(this.capturedImageDataUrl, `${scan ? 'SCAN' : 'SMART_BURST'}: ${used > 1 ? `${used} frames blended of ${frames}` : `best of ${frames} frames`}`, { scan });
             if (advice) this.toast(advice.kind === 'light-on' || advice.kind === 'light-off' ? `${advice.text} Tap Retake, then the light button.` : advice.text);

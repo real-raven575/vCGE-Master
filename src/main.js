@@ -37,7 +37,8 @@ import { VCGEActiveCamera } from './modules/mod03-camera/camera.js';
 import { CropEditor, whenDrawable } from './modules/mod03-camera/cropEditor.js';
 import { isBlobUrl, photoAsDataUrl, releasePhotoUrl, toPhotoUrl } from './modules/mod03-camera/photoUrl.js';
 import { photoMeter, cleanMeter } from './modules/mod03-camera/photoMeter.js';
-import { executeOCRScan, shutdownOCREngine } from './modules/mod04-ocr/ocrWorker.js';
+import { createSnapConfirm } from './modules/mod03-camera/snapConfirm.js';
+import { executeOCRScan, shutdownOCREngine, warmOCREngine, coolOCREngine } from './modules/mod04-ocr/ocrWorker.js';
 import { readingSense, needsReread, SENSE_REREAD_BELOW } from './modules/mod05-form/cardSense.js';
 import { guessLogo } from './modules/mod04-ocr/logoGuess.js';
 import { mergeReadings, missingParts, describeMissing, MAX_PHOTOS, looksLikeWriting, writingShare } from './modules/mod04-ocr/readingQuality.js';
@@ -657,10 +658,18 @@ function onPageShow(event) {
     cardView.showToast('Everything was wiped when you left the page.');
 }
 
+// Warm reader (f2, HQ-0479): the card reader starts while the camera is open, so the read after the shot skips most of
+// the "Preparing the reader" wait. It cools again when the camera closes without a photo, out of view, or unused (ocrWorker).
+function openCamera() {
+    warmOCREngine();
+    camera.initCamera();
+}
+
 function onVisibilityChange() {
     if (document.visibilityState === 'hidden') {
         hiddenDeadline = 0;
         if (Date.now() < externalAppUntil) return;   // the photo picker or share sheet the app opened
+        coolOCREngine();   // a reader warmed for the camera lets go out of view; a read still running is left alone
         // With a PIN: lock at once, so nothing is on screen when the phone wakes. Without one: wipe after 30 s.
         if (sessionPin.isSet()) {
             if (vaultMode === 'open' && hasWork()) quickLock('out of view');
@@ -841,6 +850,8 @@ let ocrStoppedByUser = false;
 // OK on the Capture card: the deck moves to the Read card, where the photo is read; the crop step stays behind on
 // the Capture card for Back, Cancel and Retake.
 const SCAN_NO_EDGES = 'Couldn\'t find the card\'s edges. Drag the corners onto the card, then press OK.';
+const SNAP_ADJUST = 'Drag the corners onto the card\'s edges, then press OK.';
+let snapConfirm = null;   // the check after a Scan snaps (snapConfirm.js): Looks good or Adjust corners
 // Auto-turn (Android run 11-16: a card held sideways read as nothing until it was turned): a photo the reader can't make
 // out is turned a quarter each way and read again before the retake prompt; then it goes back the way it was.
 const AUTO_TURN = Symbol('auto-turn');
@@ -896,6 +907,7 @@ async function runOcr(how) {
     if (how !== AUTO_TURN) turnsTried = 0;
     showRetakePrompt(false);
     ocrStoppedByUser = false;
+    if (snapConfirm) snapConfirm.hide();
     $('runOcrBtn').disabled = true;
     showReviewStep('photo');
     $('cropReviewModal').classList.remove('hidden');
@@ -1091,7 +1103,7 @@ function closeMorePhotoPrompt(another) {
     if (!another) return openReviewFrom(heldReadings());
     backToPhoto();
     showPhotoCount();
-    if (morePhotoSource === 'camera') camera.initCamera();
+    if (morePhotoSource === 'camera') openCamera();
     else $('imageUpload').click();
 }
 
@@ -1198,7 +1210,7 @@ async function startQuickScan() {
     setQuick(true);
     await showCard('capture');
     camera.discardPhoto();
-    camera.initCamera();
+    openCamera();
     return true;
 }
 function quickLookAgain(missing) {
@@ -1206,7 +1218,7 @@ function quickLookAgain(missing) {
     backToPhoto();
     showPhotoCount();
     deckToast(`One more look for ${describeMissing(missing)}: hold the card still.`);
-    camera.initCamera();
+    openCamera();
 }
 // Check it (raven575, 2026-12-01): Quick Scan always, and Easy mode's Go, open the one-page check before anything leaves.
 const easyMode = () => document.documentElement.dataset.easymode === 'on';
@@ -1334,10 +1346,10 @@ function wireIntake() {
         camera.handleGalleryUpload(e.target.files[0]);
         e.target.value = '';
     });
-    $('startCameraBtn').addEventListener('click', () => { camera.discardPhoto(); showRetakePrompt(false); camera.initCamera(); });
+    $('startCameraBtn').addEventListener('click', () => { camera.discardPhoto(); showRetakePrompt(false); openCamera(); });
     $('captureBtn').addEventListener('click', () => camera.captureFrame());
     $('switchCameraBtn').addEventListener('click', () => camera.switchCamera());
-    $('stopCameraBtn').addEventListener('click', () => camera.closeCamera());
+    $('stopCameraBtn').addEventListener('click', () => { camera.closeCamera(); coolOCREngine(); });
     $('runOcrBtn').addEventListener('click', runOcr);
     // Go (easy + premium step 4): the camera opens; once a photo is in, it is read straight away and the review opens
     // with Go's two ways out. Step by step (the dock's Scan a card) is untouched.
@@ -1381,9 +1393,14 @@ function wireIntake() {
     $('rotateLeftBtn').addEventListener('click', () => { showRetakePrompt(false); cropEditor.rotate(-1); });
     $('rotateRightBtn').addEventListener('click', () => { showRetakePrompt(false); cropEditor.rotate(1); });
     // Snap to card moves the handles only when it finds a card; otherwise it says so and leaves them alone.
+    snapConfirm = createSnapConfirm({ panel: $('snapConfirm'), preview: $('snapPreview'), okBtn: $('snapOkBtn'), adjustBtn: $('snapAdjustBtn'), host: $('captureReview') }, {
+        onOk: () => runOcr(),
+        onAdjust: () => deckToast(SNAP_ADJUST),
+        reducedMotion: () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+    });
     $('snapCardBtn').addEventListener('click', () => { if (!cropEditor.snapToCard()) deckToast('No card edges found. Drag the corners onto the card yourself.'); });
     // Cancel on the crop step drops the photo: back to the viewfinder (Start the camera, or Photo).
-    $('cancelReviewBtn').addEventListener('click', () => { showRetakePrompt(false); camera.discardPhoto(); if (heldReadings().length) openReviewFrom(heldReadings()); });
+    $('cancelReviewBtn').addEventListener('click', () => { if (snapConfirm) snapConfirm.hide(); showRetakePrompt(false); camera.discardPhoto(); if (heldReadings().length) openReviewFrom(heldReadings()); });
     // Type it in: the unreadable photo is dropped and the Fields card opens for typing (or the review, if earlier photos
     // of this card were read).
     $('typeItInBtn').addEventListener('click', async () => {
@@ -1410,12 +1427,13 @@ function wireIntake() {
     $('retakePhotoBtn').addEventListener('click', () => {
         showRetakePrompt(false);
         backToPhoto();
-        if (camera.lastSource === 'camera') { camera.discardPhoto(); camera.initCamera(); }
+        if (camera.lastSource === 'camera') { camera.discardPhoto(); openCamera(); }
         else $('imageUpload').click();
     });
     // A new photo starts over at the crop step on the Capture card and drops any text extracted from the previous one.
     globalEventBus.subscribe(Events.IMAGE_CAPTURED, (shot) => {
         showRetakePrompt(false); closeReviewDialog(); forgetLastScan(); $('ocrBackBtn').classList.remove('hidden'); showCard('capture');
+        if (snapConfirm) snapConfirm.hide();
         turnsTried = 0;
         // Scan: crop and straighten to the card, then read at once; Back to photo opens the corners to adjust. No card edges
         // in the photo: the crop step stays open and says so.
@@ -1423,7 +1441,12 @@ function wireIntake() {
         // before its pixels are ready to draw (iPhone CI, PR #65: a clear card in the photo, yet the snap found no edges).
         if (shot && shot.scan) $('reviewImage').addEventListener('load', () => whenDrawable($('reviewImage')).then(() => setTimeout(() => {
             if ($('runOcrBtn').disabled) return;
-            if (cropEditor.snapToCard() || quickMode) runOcr();
+            // Quick Scan keeps its one press (its check step is the phone's own contact screen); Scan shows the card as it
+            // will be read, with Looks good or Adjust corners (raven575, 12-28)
+            const snapped = cropEditor.snapToCard();
+            if (quickMode) runOcr();
+            else if (snapped && snapConfirm && snapConfirm.show(cropEditor.getCroppedImage({ maxSide: 900 }))) return;
+            else if (snapped) runOcr();
             else deckToast(SCAN_NO_EDGES);
         }, 0)), { once: true });
         // Go: read the photo as soon as it is on the crop step (its whole frame, as OK would)

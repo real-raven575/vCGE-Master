@@ -1363,6 +1363,64 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('steady corners: a missed look keeps the outline', vf.smoothQuad(twice, null, 400, 300).shown === twice.shown);
 }
 
+// The check after a Scan snaps (raven575, 16:59 UTC 2026-12-28: "continue or adjust those corners")
+{
+  const { createSnapConfirm, INTO_BOX_MS } = await import(`${R}/modules/mod03-camera/snapConfirm.js`);
+  const el = () => { const cls = new Set(['hidden']); const h = {}; return { classList: { add: (...c) => c.forEach(x => cls.add(x)), remove: (...c) => c.forEach(x => cls.delete(x)), contains: (c) => cls.has(c) },
+    addEventListener: (k, f) => { h[k] = f; }, click: () => h.click && h.click(), focus() { this.focused = true; }, attrs: {}, removeAttribute(k) { delete this.attrs[k]; this.src = undefined; } }; };
+  const els = { panel: el(), preview: el(), okBtn: el(), adjustBtn: el(), host: el() };
+  const log = [], waits = [];
+  const sc = createSnapConfirm(els, { onOk: () => log.push('read'), onAdjust: () => log.push('adjust'), wait: (ms) => { waits.push(ms); return Promise.resolve(); } });
+  ok('snap check: shows the straightened card with Looks good in focus, and the crop step steps aside', sc.show('data:image/png;base64,AA') && els.preview.src === 'data:image/png;base64,AA' && !els.panel.classList.contains('hidden') && els.host.classList.contains('confirming') && els.okBtn.focused);
+  await els.okBtn.click();
+  ok('snap check: Looks good plays the into-the-box finish once (0.8 s), then reads; the preview copy is dropped', log.join() === 'read' && waits.join() === String(INTO_BOX_MS) && els.panel.classList.contains('hidden') && !els.host.classList.contains('confirming') && els.preview.src === undefined);
+  sc.show('data:image/png;base64,AA');
+  els.adjustBtn.click();
+  ok('snap check: Adjust corners closes it and leaves the corners to drag (no read)', log.join() === 'read,adjust' && !sc.isOpen() && !els.host.classList.contains('confirming'));
+  els.okBtn.click(); els.adjustBtn.click();
+  ok('snap check: its buttons do nothing while it is closed', log.join() === 'read,adjust');
+  const calmOk = el();
+  const calm = createSnapConfirm({ ...els, okBtn: calmOk, adjustBtn: el() }, { onOk: () => log.push('calm read'), reducedMotion: () => true, wait: (ms) => { waits.push('calm ' + ms); return Promise.resolve(); } });
+  calm.show('x'); await calmOk.click();
+  ok('snap check: with reduced motion Looks good reads at once (nothing moves)', log.includes('calm read') && !waits.some(w => String(w).startsWith('calm')));
+  ok('snap check: no image, no check (the read goes on as before)', createSnapConfirm(els).show('') === false);
+}
+
+// Creative's live camera guides (HQ-0481 g4/g5): one-word chips, edge arrows, the sharpness ring and the count-in
+{
+  const g = await import(`${R}/modules/mod03-camera/guides.js`);
+  const flat = [{ x: 60, y: 50 }, { x: 300, y: 50 }, { x: 300, y: 190 }, { x: 60, y: 190 }];
+  const tilted = [{ x: 100, y: 50 }, { x: 260, y: 50 }, { x: 300, y: 190 }, { x: 60, y: 190 }];
+  ok('guides: no card, no chip', g.hintChip({ found: false }) === null);
+  ok('guides: shine on the card asks for Less shine first', g.hintChip({ found: true, close: false, quad: tilted, glare: 0.05 }) === 'shine');
+  ok('guides: a card tilted well off flat (or not a card\'s shape) asks for Flat', g.hintChip({ found: true, close: true, quad: tilted, glare: 0 }) === 'flat' && g.hintChip({ found: true, close: true, shape: 'other', quad: flat }) === 'flat');
+  ok('guides: a flat card too far asks for Closer; close but moving asks for Hold; close and still, nothing', g.hintChip({ found: true, close: false, quad: flat }) === 'closer' && g.hintChip({ found: true, close: true, quad: flat, steady: 0 }) === 'hold' && g.hintChip({ found: true, close: true, quad: flat, steady: 2 }) === null);
+  ok('guides: every chip is one word or two, with its own picture name', Object.keys(g.CHIPS).join() === 'closer,flat,hold,shine' && Object.values(g.CHIPS).every(w => w.split(' ').length <= 2));
+  ok('guides: edge arrows on each side the card runs off, none when it is inside', g.edgeArrows([{ x: 2, y: 40 }, { x: 200, y: 1 }, { x: 200, y: 150 }, { x: 5, y: 150 }], 320, 240).join() === 'left,top' && g.edgeArrows(flat, 320, 240).length === 0);
+  let ring = null;
+  for (const v of [100, 100, 100]) ring = g.sharpRing(ring, v);
+  ok('guides: a steady sharp card rings Sharp', ring.level === 'sharp');
+  ok('guides: a look well under the best of the last few rings Almost, then Blurry', g.sharpRing(ring, 70).level === 'almost' && g.sharpRing(ring, 40).level === 'blurry');
+  ok('guides: no card clears the ring', g.sharpRing(ring, null).level === null && g.sharpRing(ring, null).recent.length === 0);
+  ok('guides: the count-in fills one dot per still look before the shot (4 looks: 1, 2, 3 dots, then the shot)', [0, 1, 2, 3].map(r => g.countInDots(r, 4)).join() === '0,1,2,3');
+}
+
+// Scan like a pro strip (g9) and the printable practice cards (m5): no script, true size, made-up text only
+{
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('../practice-cards.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const vite = readFileSync(new URL('../vite.config.mjs', import.meta.url), 'utf8');
+  ok('practice cards: the page has no script and the same egress lock', !/<script/i.test(page) && /default-src 'self'/.test(page));
+  ok('practice cards: three true-size 3.5 x 2 in cards at 9, 8 and 7 pt, and a 3 in ruler, on US Letter', /width: 3\.5in; height: 2in/.test(page) && ['pt9', 'pt8', 'pt7'].every(c => page.includes(`card ${c}`)) && /\.ruler \{ margin-top: 0\.35in; width: 3in/.test(page) && /size: letter/.test(page));
+  ok('practice cards: only made-up 555-01xx numbers and example domains', (page.match(/555-\d{4}/g) || []).every(n => /^555-01\d\d$/.test(n)) && (page.match(/[\w.-]+@[\w.-]+/g) || []).every(m => /@example\.(com|org|net)$/.test(m)));
+  ok('practice cards: the build copies the page and the Scan like a pro strip links it', vite.includes("dist/practice-cards.html") && /<details id="scanPro"[\s\S]*href="practice-cards\.html"/.test(html));
+  const pro = html.slice(html.indexOf('<details id="scanPro"'), html.indexOf('</details>', html.indexOf('<details id="scanPro"')));
+  const css = readFileSync(new URL('../src/modules/mod03-camera/camera.css', import.meta.url), 'utf8');
+  ok('plain edition: every Iris mark in the strip sits in .scan-pro-pilot, which plain hides; the practice page names no pilot', (pro.match(/🐈/g) || []).length === (pro.match(/class="scan-pro-pilot"[^>]*>(<span aria-hidden="true">)?🐈/g) || []).length && /Iris says/.test(pro.match(/class="scan-pro-pilot"><span aria-hidden="true">🐈<\/span> Iris says: <\/span>/)?.[0] || '') && /html\[data-edition="plain"\] \.scan-pro-pilot \{ display: none; \}/.test(css) && !/🐈|Iris/.test(page.slice(page.indexOf('<body>'))));
+  ok('scan like a pro: Too far, Just right and Too close, in that order', /Too far[\s\S]*Just right[\s\S]*Too close/.test(html.slice(html.indexOf('id="scanPro"'))));
+}
+
 // QR engine (ESM, delegates to shared formatter)
 {
   const { VCGEQREngine, qrPalette, pairPalette, QR_PAIRS, QR_PAIR_MIN_CONTRAST, QR_EYES, QR_DOT_SIZES } = await import(`${R}/modules/mod07-qr/qrGenerator.js`);
@@ -1784,6 +1842,22 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
       result = reads2(digitStrip('(616)555-014', 96));
       const short = await ocr.executeOCRScan('data:image/png;base64,x');
       ok('digits look: a digits reading that is not a whole number changes nothing', short.lines.find(l => l.text.startsWith('T ')).text === 'T (616) S55-O140', JSON.stringify(short.lines));
+
+      // Email look (format check l2, HQ-0479): an address that fails the email shape is read again in email characters only
+      const mailRead = { text: 'Jane Doe\njane©acme.corn', confidence: 80, words: words(6, 90), lines: [
+        { text: 'Jane Doe', bbox: box(40, 40, 400, 90), words: [{ text: 'Jane', confidence: 95, bbox: box(40, 40, 200, 90), symbols: sym('Jane') }, { text: 'Doe', confidence: 92, bbox: box(220, 40, 400, 90), symbols: sym('Doe') }] },
+        { text: 'jane©acme.corn', bbox: box(40, 300, 600, 340), words: [{ text: 'jane©acme.corn', confidence: 72, bbox: box(40, 300, 600, 340), symbols: sym('jane©acme.corn') }] }] };
+      const mailReads = (strip) => { let n = 0; return () => (n++ === 0 ? mailRead : strip); };
+      psms = []; seenParams = [];
+      result = mailReads(digitStrip('jane@acme.com', 94));
+      const mailed = await ocr.executeOCRScan('data:image/png;base64,x');
+      ok('email look: an address read as "jane©acme.corn" is read again in email characters only and fixed', mailed.lines.some(l => l.text === 'jane@acme.com') && mailed.lines.every(l => !('email' in l)), JSON.stringify(mailed.lines));
+      ok('email look: the strip allows only email characters, and the engine goes back to no character list after',
+        seenParams.some(p => p.tessedit_char_whitelist === ocr.EMAIL_LOOK_CHARS) && params.tessedit_char_whitelist === '' && !/[ ©]/.test(ocr.EMAIL_LOOK_CHARS), JSON.stringify(seenParams));
+      ok('email look: a win is counted in the look-win log', ocr.lookWinsOfLastScan().email === 1, JSON.stringify(ocr.lookWinsOfLastScan()));
+      result = mailReads(digitStrip('janeacme.com', 99));
+      const noAt = await ocr.executeOCRScan('data:image/png;base64,x');
+      ok('email look: a reading that is not an email address changes nothing', noAt.lines.some(l => l.text === 'jane©acme.corn'), JSON.stringify(noAt.lines));
       globalThis.Image = savedImage; globalThis.document.createElement = savedCreate;
     }
     ok('digits look: look-alike letters become digits', ocr.asDigits('(6l6) S55-O14O') === '(616) 555-0140' && ocr.asDigits('Sales') === '5a1e5');
@@ -1803,6 +1877,19 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
         ocr.digitsLookWins(target, { text: '(616) 555-0140', confidence: 65 }) && !ocr.digitsLookWins(target, { text: '(616) 555-014', confidence: 99 }) && !ocr.digitsLookWins(target, { text: '(616) 555-0140', confidence: 55 })
         && !ocr.digitsLookWins({ text: '(616) 555-0140', confidence: 80 }, { text: '(616) 556-0140', confidence: 85 }) && ocr.digitsLookWins({ text: '(616) 555-0140', confidence: 80 }, { text: '(616) 556-0140', confidence: 95 })
         && !ocr.digitsLookWins({ text: '(616) 555-0140', confidence: 80 }, { text: '(616) 555-01400', confidence: 99 }) && !ocr.digitsLookWins(target, null));
+      ok('email look: an email address is name@domain.tld and nothing else', ocr.isEmailShape('jane@acme.com') && ocr.isEmailShape('j.doe+cards@mail.acme.co.uk')
+        && !ocr.isEmailShape('jane©acme.com') && !ocr.isEmailShape('jane@acme') && !ocr.isEmailShape('jane @acme.com') && !ocr.isEmailShape('acme.com') && !ocr.isEmailShape(''));
+      const et = ocr.emailLookTarget(line(w('E', 95, 0), w('jo', 80, 60), w('@acme.com', 70, 120)));
+      ok('email look: an at sign that starts a word takes the word before it; the label word is kept', et && et.text === 'jo @acme.com' && et.box.x0 === 60 && et.box.x1 === 170 && et.before.length === 1, JSON.stringify(et));
+      const et2 = ocr.emailLookTarget(line(w('jo@', 80, 0), w('acme', 80, 60), w('.com', 80, 120), w('Suite', 90, 180)));
+      ok('email look: a word ending in @ or a dot takes the next word too, never past the address', et2 && et2.text === 'jo@ acme .com' && et2.after.length === 1, JSON.stringify(et2));
+      ok('email look: a sure address already in the email shape, a web address and a name are not read again',
+        ocr.emailLookTarget(line(w('jo@acme.com', 95, 0))) === null && ocr.emailLookTarget(line(w('www.acme.com', 60, 0))) === null && ocr.emailLookTarget(line(w('Bob', 40, 0))) === null
+        && ocr.emailLookTarget(line(w('jo@acme.com', 70, 0))) !== null && ocr.emailLookTarget(line(w('jo(at)acme.com', 95, 0))) !== null);
+      const mt = { text: 'jo©acme.corn', confidence: 70 };
+      ok('email look: only whole addresses win; an address already in shape needs a clearly surer reading',
+        ocr.emailLookWins(mt, { text: 'jo@acme.com', confidence: 65 }) && !ocr.emailLookWins(mt, { text: 'joacme.com', confidence: 99 }) && !ocr.emailLookWins(mt, { text: 'jo@acme.com', confidence: 55 })
+        && !ocr.emailLookWins({ text: 'jo@acme.com', confidence: 80 }, { text: 'jo@acne.com', confidence: 85 }) && ocr.emailLookWins({ text: 'jo@acme.com', confidence: 80 }, { text: 'jo@acne.com', confidence: 95 }) && !ocr.emailLookWins(mt, null));
       ok('digits look: the new digits replace just the run', ocr.joinDigitsLook('M 269.38O.6655 ext', ['269.38O.6655'], '269.380.6655') === 'M 269.380.6655 ext' && ocr.joinDigitsLook('T a b', ['x'], 'y') === null);
       const dw = ocr.digitWords({ words: [{ text: '555', confidence: 0, symbols: [{ text: '5', confidence: 24 }, { text: '5', confidence: 99 }, { text: '5', confidence: 99 }] }, { text: ' ', confidence: 0 }] });
       ok('digits look: words keep every digit (no echo clean-up) and score by their digits', dw.length === 1 && dw[0].text === '555' && Math.round(dw[0].confidence) === 74, JSON.stringify(dw));
@@ -1873,6 +1960,35 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   share.globalEventBus.publish(share.Events.MEMORY_PURGED, { reason: 'idle' });
   await new Promise(res => setTimeout(res, 0));
   ok('an idle purge terminates the OCR engine too', terminated === 2, String(terminated));
+  // Warm reader (f2, HQ-0479): the reader starts while the camera is open and cools when it is not needed
+  {
+    const tick = () => new Promise(res => setTimeout(res, 0));
+    const c0 = created, t0 = terminated;
+    ok('warm reader: warming starts the reader once, and warming again starts no second one', await ocr.warmOCREngine() === true && await ocr.warmOCREngine() === true && created === c0 + 1, String(created - c0));
+    statuses = [];
+    const warmed = await ocr.executeOCRScan('data:image/png;base64,x', { onStatus: s => statuses.push(s) });
+    ok('warm reader: the scan after warming skips "Preparing the reader" and reads with the warmed reader', statuses.join() === 'reading' && created === c0 + 1, `${statuses.join()} ${created - c0}`);
+    ok('stage timings: every scan says how long each step took, in whole ms, and nothing else',
+        JSON.stringify(Object.keys(warmed.timings)) === JSON.stringify(ocr.TIMING_STAGES) && Object.values(warmed.timings).every(v => Number.isInteger(v) && v >= 0)
+        && ocr.TIMING_STAGES.join() === 'prepMs,startMs,readMs,turnsMs,looksMs', JSON.stringify(warmed.timings));
+    const cooled = ocr.coolOCREngine();
+    await tick();
+    ok('warm reader: cooling stops the reader', cooled === true && terminated === t0 + 1, String(terminated - t0));
+    ok('warm reader: cooling with no reader does nothing', ocr.coolOCREngine() === false && terminated === t0 + 1);
+    const c1 = created;
+    const warming = ocr.warmOCREngine();
+    const joined = await ocr.executeOCRScan('data:image/png;base64,x');
+    ok('warm reader: a scan that begins while the reader is warming joins that start, no second reader', await warming === true && joined.text.startsWith('Jane Doe') && created === c1 + 1, String(created - c1));
+    const t1 = terminated;
+    hold = true;
+    const held = failure(ocr.executeOCRScan('data:image/png;base64,x'));
+    await new Promise(res => setTimeout(res, 20));
+    ok('warm reader: cooling never stops a read that is running', ocr.coolOCREngine() === false && terminated === t1, String(terminated - t1));
+    share.globalEventBus.publish(share.Events.VAULT_WIPED, { reason: 'test' });
+    await held; await tick();
+    hold = false;
+    ok('warm reader: the reader cools after 90 s unused', ocr.WARM_COOL_MS === 90000);
+  }
   // The engine crashing inside Recognize (WebKit, CI run 160): one more read with a fresh reader; other errors are not retried
   {
     const before = { created, terminated };   // the engine was purged just above: it starts, crashes, and a fresh one is started
@@ -2290,6 +2406,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('deck: six cards in step order, the Welcome card first', deck.CARDS.join('|') === 'welcome|capture|read|fields|card|share');
   ok('deck: tour steps name real cards', welcome.TOUR_STEPS.every(s => !s.card || deck.CARDS.includes(s.card)));
   const welcomeCode = fs.readFileSync(`${R}/modules/mod01-shell/welcome.js`, 'utf8'), mainCode = fs.readFileSync(`${R}/main.js`, 'utf8');
+  ok('warm reader: every camera opening warms the reader; closing the camera and leaving the app cool it; the photo is still kept out of view',
+    mainCode.split('camera.initCamera()').length === 2 && /function openCamera\(\) \{\s*warmOCREngine\(\);\s*camera\.initCamera\(\);/.test(mainCode)
+    && /stopCameraBtn'\)\.addEventListener\('click', \(\) => \{ camera\.closeCamera\(\); coolOCREngine\(\); \}\)/.test(mainCode)
+    && /externalAppUntil\) return;[^\n]*\n\s*coolOCREngine\(\);/.test(mainCode) && /parkPhoto/.test(mainCode));
   ok('welcome: START OVER goes through the deck hook to the Vault\'s startFresh, never a reload', /thankYouStartOverBtn'\)\.addEventListener\('click', \(\) => requestStartOver\(\)\)/.test(welcomeCode)
     && !/location\.reload/.test(welcomeCode) && /startOver: startFresh/.test(mainCode));
   ok('deck: a sideways swipe of 80 px closes a sheet; 48 px edge kept for the browser back gesture', deck.SWIPE_PX === 80 && deck.EDGE_PX === 48);
@@ -3523,11 +3643,11 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   const { lookWinsOfLastScan } = await import(`${R}/modules/mod04-ocr/ocrWorker.js`);
   const wins = lookWinsOfLastScan();
   wins.second = 99;
-  ok('look-win log: four looks start at zero and the getter hands out a copy (HomeLab #8, HQ-0427)',
-    JSON.stringify(lookWinsOfLastScan()) === JSON.stringify({ second: 0, digits: 0, faint: 0, colour: 0 }));
+  ok('look-win log: five looks start at zero and the getter hands out a copy (HomeLab #8, HQ-0427)',
+    JSON.stringify(lookWinsOfLastScan()) === JSON.stringify({ second: 0, digits: 0, email: 0, faint: 0, colour: 0 }));
   const ocrSrc = (await import('node:fs')).readFileSync(`${R}/modules/mod04-ocr/ocrWorker.js`, 'utf8');
   ok('look-win log: every extra look counts its wins, and a scan starts the count over',
-    ['second', 'digits', 'faint', 'colour'].every(n => ocrSrc.includes(`countLookWin('${n}')`)) && /const started = generation;\n    resetLookWins\(\);/.test(ocrSrc));
+    ['second', 'digits', 'email', 'faint', 'colour'].every(n => ocrSrc.includes(`countLookWin('${n}')`)) && /const started = generation;\n    resetLookWins\(\);/.test(ocrSrc));
   ok('line size: a line 1.5 times a usual line is size 1.5; unknown sizes give nothing', lineSize({ bbox: { y0: 0, y1: 45 } }, 30).size === 1.5 && Object.keys(lineSize({}, 30)).length === 0 && Object.keys(lineSize({ bbox: { y0: 0, y1: 45 } }, 0)).length === 0);
 
   const fm = await import(`${R}/modules/mod05-form/formMapper.js`);
