@@ -366,6 +366,9 @@ async function startReader(timeoutMs, onStep = () => {}) {
         created.then(w => w.terminate(), () => {});
         // A start stopped on purpose (a wipe, or a warmed reader cooled before it was up) is not a failure.
         if (error instanceof OcrCancelledError) console.log(`[${MODULE_ID}] Reader start stopped: ${error.message}`);
+        // The engine stopping in its own start-up step (WebKit) is a warning here: the scan starts a fresh reader once
+        // and logs the error only if that one stops too (main CI 52781909506: a retried start turned "no page errors" red).
+        else if (error instanceof OcrStartFailedError) console.warn(`[${MODULE_ID}] Reader start crashed: ${error.message}`);
         else console.error(`[${MODULE_ID}] Failed to initialize OCR worker:`, error);
         throw error instanceof OcrUnavailableError || error instanceof OcrStartFailedError || error instanceof OcrCancelledError ? error : new OcrUnavailableError(error && error.message || String(error));
     } finally {
@@ -1110,7 +1113,10 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
         catch (error) {
             if (!(error instanceof OcrStartFailedError) || generation !== started) throw error;
             console.warn(`[${MODULE_ID}] ${error.message}; starting a fresh reader once more`);
-            return initOCREngine(initTimeoutMs, onStep);
+            return initOCREngine(initTimeoutMs, onStep).catch((again) => {
+                if (again instanceof OcrStartFailedError) console.error(`[${MODULE_ID}] Failed to initialize OCR worker after a fresh start:`, again);
+                throw again;
+            });
         }
     };
     if (!tesseractWorker) onStatus('starting', 0);

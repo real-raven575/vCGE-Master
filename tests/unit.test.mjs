@@ -1630,15 +1630,22 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
       if (starts <= failFirst) { setTimeout(() => { opts.logger({ status: 'initializing api', progress: 0 }); opts.errorHandler('RuntimeError: Out of bounds memory access'); }, 1); return new Promise(() => {}); }
       return Promise.resolve({ setParameters: async () => {}, recognize: async () => ({ data: { text: 'Jane Doe\njane@example.com', confidence: 88, words: Array.from({ length: 8 }, () => ({ text: 'word', confidence: 90 })) } }), terminate() { stopped++; } });
     } };
+    // A start crash the fresh start recovers from is a warning, never a console error: the e2e "no page errors"
+    // checks count console errors (main CI 52781909506, iPhone). One that stops twice is still an error.
+    const errorsLogged = [], quietError = console.error;
+    console.error = (...a) => errorsLogged.push(a.map(String).join(' '));
     failFirst = 1;
     const second = await ocr.executeOCRScan('data:image/png;base64,x');
     ok('the engine stopping while starting gets one fresh start, and the photo is read', second.text.startsWith('Jane Doe') && starts === 2, String(starts));
+    ok('a start crash the fresh start recovers from logs no console error', errorsLogged.length === 0, errorsLogged.join(' | '));
     evt = null;   // that read published as it should; the checks below are failures again
     share.globalEventBus.publish(share.Events.VAULT_WIPED, { reason: 'test' });
     await new Promise(r => setTimeout(r, 0));
     starts = 0; failFirst = 2;
     const stoppedTwice = await failure(ocr.executeOCRScan('data:image/png;base64,x'));
     ok('stopping again ends the scan as OCR_START_FAILED after two starts', stoppedTwice && stoppedTwice.code === 'OCR_START_FAILED' && stoppedTwice instanceof ocr.OcrStartFailedError && !ocr.isEngineCrash(stoppedTwice) && stoppedTwice.message.includes('Out of bounds') && starts === 2, stoppedTwice && `${stoppedTwice.code} ${starts}`);
+    ok('stopping again logs one console error, after the fresh start', errorsLogged.length === 1 && errorsLogged[0].includes('after a fresh start'), errorsLogged.join(' | '));
+    console.error = quietError;
     starts = 0;
     globalThis.Tesseract = { createWorker: (l, o, opts) => { starts++; setTimeout(() => opts.errorHandler('Network error while fetching eng.traineddata.gz. Response code: 404'), 1); return new Promise(() => {}); } };
     const notLoaded = await failure(ocr.executeOCRScan('data:image/png;base64,x'));
