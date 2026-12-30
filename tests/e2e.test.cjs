@@ -4011,9 +4011,12 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         window.__camFake = navigator.mediaDevices.getUserMedia === fake ? 'in place' : 'not taken'; } catch (e) { window.__camFake = 'refused: ' + e.message; }
     }, ENGINE === 'firefox');
     const pC = await ctxC.newPage();
+    // Card readers started (the reader's worker goes through workerGuard.js): the warm-up waits for a live camera picture
+    let readerStarts = 0;
+    pC.on('worker', w => { if (w.url().includes('workerGuard')) readerStarts++; });
     await pC.goto(ORIGIN); await pC.waitForTimeout(300);
     const noFeedC = await cameraFeedMissing(pC);
-    if (noFeedC) notRunHere('camera in use by another app (12 checks)', `this engine has no ${noFeedC} for a test camera`);
+    if (noFeedC) notRunHere('camera in use by another app (14 checks)', `this engine has no ${noFeedC} for a test camera`);
     else {
     const popup = () => pC.isVisible('#cameraInUseModal');
     const cameraOff = () => pC.evaluate(() => document.getElementById('cameraStream').srcObject === null && document.getElementById('cameraPanel').classList.contains('hidden'));
@@ -4027,8 +4030,10 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await start('normal');
     const startedC = await pC.isVisible('#cameraPanel');
     ok('ordinary camera starts with no pop-up', startedC && !(await popup()) && await pC.evaluate(() => !!document.getElementById('cameraStream').srcObject), await camState());
-    if (!startedC) ok('camera in use by another app (11 checks)', false, 'not tried: the camera never started (the check above says why)');
+    if (!startedC) ok('camera in use by another app (13 checks)', false, 'not tried: the camera never started (the check above says why)');
     else {
+    for (let i = 0; i < 40 && !readerStarts; i++) await pC.waitForTimeout(250);
+    ok('warm reader: a live camera picture starts the card reader once', readerStarts === 1, String(readerStarts));
     await pC.click('#stopCameraBtn');
 
     await start('busy');
@@ -4041,6 +4046,7 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await start('virtual');
     ok('virtual camera: pop-up shown, camera off', await popup() && await cameraOff(), await camState());
     await closePopup();
+    ok('warm reader: a camera held by another app or a virtual camera starts no card reader', readerStarts === 1, String(readerStarts));
 
     await start('normal');
     await pC.evaluate(() => window.__camTrack && window.__camTrack.dispatchEvent(new Event('ended')));   // no test track: the check below fails

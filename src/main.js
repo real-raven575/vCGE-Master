@@ -660,9 +660,11 @@ function onPageShow(event) {
 
 // Warm reader (f2, HQ-0479): the card reader starts while the camera is open, so the read after the shot skips most of
 // the "Preparing the reader" wait. It cools again when the camera closes without a photo, out of view, or unused (ocrWorker).
-function openCamera() {
-    warmOCREngine();
-    camera.initCamera();
+// It warms only once the camera picture is live: a camera held by another app, a virtual camera or no camera at all
+// starts no reader (raven575's yes 21:11 UTC 2026-12-30, after a WebKit crash when the camera opened and closed fast).
+async function openCamera() {
+    await camera.initCamera();
+    if (camera.activeStream) warmOCREngine();
 }
 
 function onVisibilityChange() {
