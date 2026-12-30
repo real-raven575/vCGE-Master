@@ -1957,6 +1957,35 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   share.globalEventBus.publish(share.Events.MEMORY_PURGED, { reason: 'idle' });
   await new Promise(res => setTimeout(res, 0));
   ok('an idle purge terminates the OCR engine too', terminated === 2, String(terminated));
+  // Warm reader (f2, HQ-0479): the reader starts while the camera is open and cools when it is not needed
+  {
+    const tick = () => new Promise(res => setTimeout(res, 0));
+    const c0 = created, t0 = terminated;
+    ok('warm reader: warming starts the reader once, and warming again starts no second one', await ocr.warmOCREngine() === true && await ocr.warmOCREngine() === true && created === c0 + 1, String(created - c0));
+    statuses = [];
+    const warmed = await ocr.executeOCRScan('data:image/png;base64,x', { onStatus: s => statuses.push(s) });
+    ok('warm reader: the scan after warming skips "Preparing the reader" and reads with the warmed reader', statuses.join() === 'reading' && created === c0 + 1, `${statuses.join()} ${created - c0}`);
+    ok('stage timings: every scan says how long each step took, in whole ms, and nothing else',
+        JSON.stringify(Object.keys(warmed.timings)) === JSON.stringify(ocr.TIMING_STAGES) && Object.values(warmed.timings).every(v => Number.isInteger(v) && v >= 0)
+        && ocr.TIMING_STAGES.join() === 'prepMs,startMs,readMs,turnsMs,looksMs', JSON.stringify(warmed.timings));
+    const cooled = ocr.coolOCREngine();
+    await tick();
+    ok('warm reader: cooling stops the reader', cooled === true && terminated === t0 + 1, String(terminated - t0));
+    ok('warm reader: cooling with no reader does nothing', ocr.coolOCREngine() === false && terminated === t0 + 1);
+    const c1 = created;
+    const warming = ocr.warmOCREngine();
+    const joined = await ocr.executeOCRScan('data:image/png;base64,x');
+    ok('warm reader: a scan that begins while the reader is warming joins that start, no second reader', await warming === true && joined.text.startsWith('Jane Doe') && created === c1 + 1, String(created - c1));
+    const t1 = terminated;
+    hold = true;
+    const held = failure(ocr.executeOCRScan('data:image/png;base64,x'));
+    await new Promise(res => setTimeout(res, 20));
+    ok('warm reader: cooling never stops a read that is running', ocr.coolOCREngine() === false && terminated === t1, String(terminated - t1));
+    share.globalEventBus.publish(share.Events.VAULT_WIPED, { reason: 'test' });
+    await held; await tick();
+    hold = false;
+    ok('warm reader: the reader cools after 90 s unused', ocr.WARM_COOL_MS === 90000);
+  }
   // The engine crashing inside Recognize (WebKit, CI run 160): one more read with a fresh reader; other errors are not retried
   {
     const before = { created, terminated };   // the engine was purged just above: it starts, crashes, and a fresh one is started
@@ -2374,6 +2403,10 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
   ok('deck: six cards in step order, the Welcome card first', deck.CARDS.join('|') === 'welcome|capture|read|fields|card|share');
   ok('deck: tour steps name real cards', welcome.TOUR_STEPS.every(s => !s.card || deck.CARDS.includes(s.card)));
   const welcomeCode = fs.readFileSync(`${R}/modules/mod01-shell/welcome.js`, 'utf8'), mainCode = fs.readFileSync(`${R}/main.js`, 'utf8');
+  ok('warm reader: every camera opening warms the reader; closing the camera and leaving the app cool it; the photo is still kept out of view',
+    mainCode.split('camera.initCamera()').length === 2 && /function openCamera\(\) \{\s*warmOCREngine\(\);\s*camera\.initCamera\(\);/.test(mainCode)
+    && /stopCameraBtn'\)\.addEventListener\('click', \(\) => \{ camera\.closeCamera\(\); coolOCREngine\(\); \}\)/.test(mainCode)
+    && /externalAppUntil\) return;[^\n]*\n\s*coolOCREngine\(\);/.test(mainCode) && /parkPhoto/.test(mainCode));
   ok('welcome: START OVER goes through the deck hook to the Vault\'s startFresh, never a reload', /thankYouStartOverBtn'\)\.addEventListener\('click', \(\) => requestStartOver\(\)\)/.test(welcomeCode)
     && !/location\.reload/.test(welcomeCode) && /startOver: startFresh/.test(mainCode));
   ok('deck: a sideways swipe of 80 px closes a sheet; 48 px edge kept for the browser back gesture', deck.SWIPE_PX === 80 && deck.EDGE_PX === 48);

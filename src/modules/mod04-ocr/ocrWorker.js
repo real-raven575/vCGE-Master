@@ -272,7 +272,50 @@ export class OcrStartFailedError extends Error {
  * Tesseract.js 5 swallows failures of its language/initialize steps inside createWorker, whose promise then never
  * settles, so errors are caught through `errorHandler` and raced against the returned promise.
  */
-async function initOCREngine(timeoutMs, onStep = () => {}) {
+// One start at a time: a scan that begins while the reader is warming (warmOCREngine) joins that start instead of
+// starting a second reader, and sees its "Preparing the reader" progress from then on.
+let starting = null;
+function initOCREngine(timeoutMs, onStep = () => {}) {
+    const models = readingModelsFromPage();
+    if (starting && starting.models === models && starting.generation === generation) { starting.steps.add(onStep); return starting.promise; }
+    const steps = new Set([onStep]);
+    // Cleared as the start settles, before anyone waiting on it goes on: a retry after a failed start starts afresh.
+    const done = () => { if (starting === entry) starting = null; };
+    const promise = startReader(timeoutMs, (step, progress) => steps.forEach(f => f(step, progress)))
+        .then(worker => { done(); return worker; }, error => { done(); throw error; });
+    const entry = { models, generation, steps, promise };
+    starting = entry;
+    return promise;
+}
+
+// Warm reader (f2, HQ-0479): the reader starts while the camera is open, so the read after the shot skips the
+// "Preparing the reader" wait. A warmed reader no scan has used within WARM_COOL_MS is stopped again (it holds tens of
+// MB), as it is when the camera closes without a photo or the app goes out of view (coolOCREngine).
+export const WARM_COOL_MS = 90000;
+let coolTimer = null;
+function stopCoolTimer() { if (coolTimer) { clearTimeout(coolTimer); coolTimer = null; } }
+
+/** Starts the reader ahead of a scan, quietly: resolves true once it is ready, false when it could not start (the scan will say why). */
+export function warmOCREngine() {
+    stopCoolTimer();
+    coolTimer = setTimeout(() => { coolTimer = null; coolOCREngine(); }, WARM_COOL_MS);
+    if (tesseractWorker && tesseractModels === readingModelsFromPage()) return Promise.resolve(true);
+    return initOCREngine(OCR_INIT_TIMEOUT_MS).then(() => true, (error) => {
+        if (!(error instanceof OcrCancelledError)) console.warn(`[${MODULE_ID}] Warming the reader: ${error.message}`);
+        return false;
+    });
+}
+
+/** Stops a reader that no scan is using (warmed, or idle after a scan); a scan still running is left alone. Returns true when it stopped one. */
+export function coolOCREngine() {
+    stopCoolTimer();
+    if (cancelRunning) return false;
+    const had = !!(tesseractWorker || starting);
+    shutdownOCREngine();
+    return had;
+}
+
+async function startReader(timeoutMs, onStep = () => {}) {
     // Card reading changed since the reader started: retire the old reader and start one with the new models. Not a
     // shutdown: that would also cancel the scan that is starting now (bench, 2026-12-01).
     const models = readingModelsFromPage();
@@ -321,7 +364,9 @@ async function initOCREngine(timeoutMs, onStep = () => {}) {
     } catch (error) {
         // A worker that still finishes starting after a failure is not kept.
         created.then(w => w.terminate(), () => {});
-        console.error(`[${MODULE_ID}] Failed to initialize OCR worker:`, error);
+        // A start stopped on purpose (a wipe, or a warmed reader cooled before it was up) is not a failure.
+        if (error instanceof OcrCancelledError) console.log(`[${MODULE_ID}] Reader start stopped: ${error.message}`);
+        else console.error(`[${MODULE_ID}] Failed to initialize OCR worker:`, error);
         throw error instanceof OcrUnavailableError || error instanceof OcrStartFailedError || error instanceof OcrCancelledError ? error : new OcrUnavailableError(error && error.message || String(error));
     } finally {
         clearTimeout(timer);
@@ -333,6 +378,7 @@ async function initOCREngine(timeoutMs, onStep = () => {}) {
  * scan starts a fresh engine. Runs on every wipe and idle purge, so nothing from a photo outlives them.
  */
 export function shutdownOCREngine() {
+    stopCoolTimer();
     generation++;
     if (cancelRunning) cancelRunning(new OcrCancelledError());
     const worker = tesseractWorker;
@@ -1011,6 +1057,7 @@ export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOU
     console.log(`[${MODULE_ID}] Starting OCR extraction pipeline...`);
     const started = generation;
     resetLookWins();
+    stopCoolTimer();   // a warmed reader is in use now
     let cancel;
     const cancelled = new Promise((_, reject) => { cancel = reject; });
     cancelled.catch(() => {});
@@ -1022,11 +1069,24 @@ export async function executeOCRScan(imageSrc, { initTimeoutMs = OCR_INIT_TIMEOU
     }
 }
 
+// Stage timings (m2, HQ-0479): how long each step of a scan took, in whole ms, returned as `timings` for the read report
+// (photoMeter). prepMs readies the photo, startMs starts the reader, readMs reads (all reads of the page), turnsMs reads
+// it turned, looksMs is every second look at single lines. Numbers only: no text, so nothing private.
+export const TIMING_STAGES = ['prepMs', 'startMs', 'readMs', 'turnsMs', 'looksMs'];
+function stageClock() {
+    const timings = Object.fromEntries(TIMING_STAGES.map(k => [k, 0]));
+    let last = Date.now();
+    const lap = (stage) => { const now = Date.now(); timings[stage] += Math.max(0, Math.round(now - last)); last = now; };
+    return { timings, lap };
+}
+
 async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, gate, handwriting, forceTurns) {
+    const { timings, lap } = stageClock();
     // Preparing the photo counts as start-up: a photo the browser never finishes decoding ends at the same time limit.
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new OcrUnavailableError(`preparing the photo took longer than ${Math.round(initTimeoutMs / 1000)} s`)), initTimeoutMs); });
     let processedImage = await Promise.race([preProcessImageBuffer(imageSrc), late]).finally(() => clearTimeout(timer));
+    lap('prepMs');
     // Handwritten mode reads with the AccuScan handwriting reader first (raven575's pick, 2026-12-03 21:17 UTC). If it
     // cannot start, finds no writing or reads nothing, the usual reader reads the photo in Handwritten mode as before.
     if (handwriting) {
@@ -1037,7 +1097,8 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
                 return null;
             });
         if (generation !== started) throw new OcrCancelledError();
-        if (hw) return handwritingResult(hw);
+        lap('readMs');
+        if (hw) return { ...handwritingResult(hw), timings };
     }
     // Each start-up step moves the "Preparing the reader" percentage, so a slow first load (about 7 MB) is seen moving
     // and not taken for a freeze (raven575's first phone run of 0.8, 2026-11-03).
@@ -1054,6 +1115,7 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     };
     if (!tesseractWorker) onStatus('starting', 0);
     let worker = await startEngine();
+    lap('startMs');
     onStatus('reading');
     let result;
     try {
@@ -1065,14 +1127,17 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
         console.warn(`[${MODULE_ID}] The reader crashed (${error.message}); reading once more with a fresh reader`);
         if (tesseractWorker === worker) tesseractWorker = null;
         retire(worker);
+        lap('readMs');
         onStatus('starting', 0);
         worker = await startEngine();
         if (generation !== started) throw new OcrCancelledError();
+        lap('startMs');
         onStatus('reading');   // the fresh reader's start-up said "Preparing the reader"; the read is back on
         result = await readWithin(worker, processedImage, readTimeoutMs);
     }
     if (generation !== started) throw new OcrCancelledError();
     if (Math.round(result.data.confidence || 0) < SECOND_BINARIZE_BELOW) result = await secondBinarize(worker, processedImage, result, readTimeoutMs, started);
+    lap('readMs');
     // A card held the other way reads as near nothing, or as words standing on end: the photo is read turned and the
     // best kept. `forceTurns` (the app's second try when the fields made no sense) reads it turned whatever the first read.
     const turn = await tryTurns(worker, processedImage, result, readTimeoutMs, started, forceTurns);
@@ -1080,6 +1145,7 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     processedImage = turn.image;
     result = turn.result;
     if (turn.quarter && Math.round(result.data.confidence || 0) < SECOND_BINARIZE_BELOW) result = await secondBinarize(worker, processedImage, result, readTimeoutMs, started);
+    lap('turnsMs');
     const text = result.data.text || '';
     const confidence = Math.round(result.data.confidence || 0);
     const readableWords = readableWordCount(result.data);
@@ -1105,6 +1171,7 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
         if (gate) throw new OcrUnreadableError(confidence, readableWords, blur <= OCR_SHARP_BLUR);
         failedGate = { confidence, readableWords, sharp: blur <= OCR_SHARP_BLUR };
     }
+    lap('readMs');   // the blur check of a weak read
     const found = await linesWithIcons(processedImage, result.data);
     if (generation !== started) throw new OcrCancelledError();
     await secondLook(worker, processedImage, found, started);
@@ -1117,6 +1184,7 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     if (generation !== started) throw new OcrCancelledError();
     if (!turn.quarter) await colourLook(worker, imageSrc, result.data, found, started);
     if (generation !== started) throw new OcrCancelledError();
+    lap('looksMs');
     const lines = found.map(({ look, digits, email, y, ...line }) => (lowConfidence ? { ...line, lowConfidence: true } : line));
     // Where each line sits, in the reader's pixels (the photo times readerScale): the logo finder blanks out the contact
     // text with these (logoGuess.js). Boxes and text only, like the lines themselves. A turned reading's boxes are put
@@ -1127,8 +1195,8 @@ async function scan(imageSrc, initTimeoutMs, readTimeoutMs, onStatus, started, g
     globalEventBus.publish(Events.OCR_TEXT_EXTRACTED, { sourceModule: MODULE_ID, confidence, icons: lines.filter(l => l.icon).length, timestamp: Date.now() });
     // `quarter`: the quarter turns clockwise (0 to 3) the photo was read at, so the app can show the card upright too.
     const quarter = turn.quarter || 0;
-    if (failedGate) return { text, confidence, lines, boxes, quarter, failedGate };
-    return lowConfidence ? { text, confidence, lines, boxes, quarter, lowConfidence } : { text, confidence, lines, boxes, quarter };
+    if (failedGate) return { text, confidence, lines, boxes, quarter, failedGate, timings };
+    return lowConfidence ? { text, confidence, lines, boxes, quarter, lowConfidence, timings } : { text, confidence, lines, boxes, quarter, timings };
 }
 
 /**
