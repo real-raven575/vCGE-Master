@@ -276,6 +276,8 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia &
 export const TOAST_MS = 3000;            // a plain toast; one with a button (Undo) stays 8 s
 const TOAST_ACTION_MS = 8000;
 export const TOAST_HOLD_MS = 400;  // a press this long is a hold, not a tap
+/** A press from downAt to upAt (event timeStamps, ms) is a hold when it lasts TOAST_HOLD_MS or longer. */
+export const isHold = (downAt, upAt) => upAt - downAt >= TOAST_HOLD_MS;
 
 export class CardView {
     /**
@@ -1080,13 +1082,15 @@ export class CardView {
     wireToast() {
         const t = $('toast');
         if (!t) return;
-        let held = false, downAt = 0;
-        t.addEventListener('pointerdown', () => { held = true; downAt = Date.now(); clearTimeout(this.toastTimer); });
-        const release = () => { if (!held) return; held = false; if (!t.classList.contains('opacity-0')) this.armToast(); };
+        // The press is timed by each event's own timeStamp (when the finger went down and came up), not by the clock when the
+        // page got round to the handler: a busy page (camera, reader warming) must not turn a quick tap into a hold.
+        let held = false, downAt = 0, upAt = 0;
+        t.addEventListener('pointerdown', (e) => { held = true; downAt = e.timeStamp; upAt = 0; clearTimeout(this.toastTimer); });
+        const release = (e) => { if (!held) return; held = false; upAt = e.timeStamp; if (!t.classList.contains('opacity-0')) this.armToast(); };
         document.addEventListener('pointerup', release, true);
         document.addEventListener('pointercancel', release, true);
         // A press let go within TOAST_HOLD_MS is a tap and dismisses; a longer one was a hold, and the toast stays its 3 s.
-        t.addEventListener('click', (e) => { if (e.target.closest('#toastAction') || Date.now() - downAt >= TOAST_HOLD_MS) return; this.hideToast(); });
+        t.addEventListener('click', (e) => { if (e.target.closest('#toastAction') || isHold(downAt, upAt || e.timeStamp)) return; this.hideToast(); });
     }
 
     /**
