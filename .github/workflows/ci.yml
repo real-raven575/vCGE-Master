@@ -145,6 +145,11 @@ jobs:
 
       - run: npm ci
 
+      # Version = milestone from the repo + this run's number (0.8.0 -> 0.8.<run>), the same number Play gets as the
+      # version code, so every build shows a new version (raven575 card 19:37 UTC 2026-12-31; scripts/stamp-version.mjs).
+      - name: Stamp the version
+        run: node scripts/stamp-version.mjs "${{ github.run_number }}"
+
       - name: Rust tests (keychain device key)
         working-directory: src-tauri
         run: cargo test --locked
@@ -261,6 +266,11 @@ jobs:
 
       - run: npm ci
 
+      # Version = milestone from the repo + this run's number (0.8.0 -> 0.8.<run>), the same number Play gets as the
+      # version code, so every build shows a new version (raven575 card 19:37 UTC 2026-12-31; scripts/stamp-version.mjs).
+      - name: Stamp the version
+        run: node scripts/stamp-version.mjs "${{ github.run_number }}"
+
       - name: Build release APK
         run: npx tauri android build --apk --target aarch64 --target armv7 --target x86_64
 
@@ -371,6 +381,7 @@ jobs:
             scripts/play-upload.mjs
             store/play-release-notes/
             src-tauri/tauri.conf.json
+            scripts/stamp-version.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (Node.js 24)
         with:
@@ -419,6 +430,10 @@ jobs:
       # Auto-upload (raven575 ask 2026-12-07): the signed bundle goes to the closed testing track "alpha" as a DRAFT, after
       # the artifact above is saved (so a failed upload still leaves the .aab to upload by hand). Never production; testers
       # and the track's other releases are left alone. Nothing reaches testers until raven575 rolls it out in Play Console.
+      # Version = milestone from the repo + this run's number (0.8.0 -> 0.8.<run>), the same number Play gets as the
+      # version code, so every build shows a new version (raven575 card 19:37 UTC 2026-12-31; scripts/stamp-version.mjs).
+      - name: Stamp the version
+        run: node scripts/stamp-version.mjs "${{ github.run_number }}"
       - name: Upload to Play closed testing (alpha, draft)
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
