@@ -3,7 +3,7 @@
 **vCGE (vCard Generator Engine)** turns a photo of a business card into a phone contact, entirely on the device: no internet, nothing stored, and data leaves only when you share it. *Scan a card once. Keep the person for good.*
 
 ## 📲 Get vCGE
-- **Free beta (0.8.1):** [real-raven575.github.io/vCGE-Master](https://real-raven575.github.io/vCGE-Master/). [vcge.app](https://vcge.app) opens the vCGE home page.
+- **Free beta (0.8):** [real-raven575.github.io/vCGE-Master](https://real-raven575.github.io/vCGE-Master/). [vcge.app](https://vcge.app) opens the vCGE home page.
 - **Google Play, $0.99:** the closed test is live. To be a tester, ask to join the [vcge-testers Google Group](https://groups.google.com/g/vcge-testers).
 - **Microsoft Store**, also $0.99, is planned after Google Play.
 - The source code stays free and open. The store builds cost $0.99 once, with no ads and no subscription.

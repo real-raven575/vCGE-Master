@@ -206,6 +206,48 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   const v = JSON.parse(read('package.json')).version;
   ok('Version: tauri.conf.json matches package.json', JSON.parse(read('src-tauri/tauri.conf.json')).version === v);
   ok('Version: Cargo.toml matches package.json', read('src-tauri/Cargo.toml').split(/\r?\n/).includes(`version = "${v}"`));
+  ok('Version: Cargo.lock and package-lock.json match package.json',
+    read('src-tauri/Cargo.lock').includes(`name = "vcge"\nversion = "${v}"`) && JSON.parse(read('package-lock.json')).version === v
+      && JSON.parse(read('package-lock.json')).packages[''].version === v);
+}
+
+// Version stamp (raven575 card 19:37 UTC 2026-12-31: 0.MMM.BB = milestone, then build). The repo holds the milestone
+// with build 0; every CI build stamps its run number, so each update shows a new version (0.8.883, not 0.8.1 forever).
+{
+  const { stampedVersion, stamp, FILES } = await import(ROOT + 'scripts/stamp-version.mjs');
+  const v = JSON.parse(read('package.json')).version;
+  ok('Stamp: the repo holds only the milestone (build part 0)', /^\d+\.\d+\.0$/.test(v), v);
+  ok('Stamp: milestone 0.8 + build 883 = 0.8.883', stampedVersion('0.8.0', 883) === '0.8.883' && stampedVersion('0.9.0', '7') === '0.9.7');
+  let bad = 0;
+  for (const [ver, b] of [['0.8', 5], ['0.8.0', 0], ['0.8.0', 'abc'], ['0.8.0', 65536], ['0.8.0', undefined]]) { try { stampedVersion(ver, b); } catch { bad++; } }
+  ok('Stamp: a bad version or build number stops the build', bad === 5);
+  // Stamp a copy of the real files in memory: all five agree afterwards, and nothing else in them changed
+  const mem = Object.fromEntries(Object.keys(FILES).map(f => [ROOT + f, read(f)]));
+  const fakeFs = { existsSync: (p) => p in mem, readFileSync: (p) => mem[p], writeFileSync: (p, t) => { mem[p] = t; } };
+  const out = stamp(ROOT, 883, fakeFs);
+  const want = v.replace(/\.0$/, '.883');
+  const lockJ = JSON.parse(mem[ROOT + 'package-lock.json']);
+  ok('Stamp: package.json, package-lock.json, tauri.conf.json, Cargo.toml and Cargo.lock all get the stamped version',
+    out === want && JSON.parse(mem[ROOT + 'package.json']).version === want && lockJ.version === want && lockJ.packages[''].version === want
+      && JSON.parse(mem[ROOT + 'src-tauri/tauri.conf.json']).version === want
+      && mem[ROOT + 'src-tauri/Cargo.toml'].split(/\r?\n/).includes(`version = "${want}"`)
+      && mem[ROOT + 'src-tauri/Cargo.lock'].includes(`name = "vcge"\nversion = "${want}"`), out);
+  ok('Stamp: only the version lines change',
+    Object.keys(FILES).every(f => mem[ROOT + f].split('\n').filter((l, i) => l !== read(f).split('\n')[i]).length <= 2));
+  const sparse = { existsSync: (p) => p.endsWith('tauri.conf.json'), readFileSync: () => read('src-tauri/tauri.conf.json'), writeFileSync() {} };
+  ok('Stamp: a sparse checkout with only tauri.conf.json still stamps', stamp(ROOT, 9, sparse) === v.replace(/\.0$/, '.9'));
+  // Every CI job that builds or names an app file stamps first, with the same run number Play uses as the version code
+  const ci = read('.github/workflows/ci.yml');
+  const job = (name) => ci.split(/\n  (?=[a-z-]+:\n)/).find(j => j.startsWith(name + ':')) || '';
+  const STAMP = 'node scripts/stamp-version.mjs "${{ github.run_number }}"';
+  for (const [name, before] of [['desktop', 'cargo test --locked'], ['android', 'npx tauri android build --apk'], ['play-sign', 'node scripts/play-upload.mjs']]) {
+    const j = job(name);
+    ok(`Stamp: CI job ${name} stamps the version before it builds or uploads`, j.includes(STAMP) && j.indexOf(STAMP) < j.indexOf(before));
+  }
+  ok('Stamp: the Play job checks out the stamp script', /sparse-checkout: \|[\s\S]*scripts\/stamp-version\.mjs/.test(job('play-sign')));
+  const rel = read('.github/workflows/release.yml');
+  ok('Stamp: store release names use the stamped version (milestone + run number), not the repo\'s build 0',
+    rel.includes('cut -d. -f1,2') && /version=\$\(cut -d\. -f1,2 version\.txt\)\.\$\(jq -r \.run_number run\.json\)/.test(rel));
 }
 
 // Download names (raven575, 2026-11-15): version, platform letter and build number on every test download
@@ -332,7 +374,7 @@ const permissions = (xml) => [...xml.matchAll(/<uses-permission\s+android:name="
   const template = read('store/msix/AppxManifest.template.xml');
   const identity = JSON.parse(read('store/msix/identity.json'));
   const out = manifest(template, identity, JSON.parse(read('src-tauri/tauri.conf.json')).version);
-  ok('MSIX: the manifest is filled in, with no value left over', !/\{\{/.test(out) && out.includes(`Name="${identity.identityName}"`) && out.includes('Version="0.8.1.0"'));
+  ok('MSIX: the manifest is filled in, with no value left over', !/\{\{/.test(out) && out.includes(`Name="${identity.identityName}"`) && out.includes(`Version="${JSON.parse(read('src-tauri/tauri.conf.json')).version}.0"`));
   const caps = [...out.matchAll(/Capability Name="([^"]+)"/g)].map(m => m[1]).sort();
   ok('MSIX: capabilities are the desktop app and the webcam only (no internetClient)',
     caps.join(',') === 'runFullTrust,webcam' && !/internetClient/.test(template), caps.join(','));
