@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: vCGE version
-      description: Shown in Settings (for example 0.8.1).
+      description: Shown in Settings (for example 0.8.883).
     validations:
       required: true
   - type: input

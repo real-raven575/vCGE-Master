@@ -38,7 +38,8 @@ jobs:
           echo "number=$(jq -r .run_number run.json)" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$(jq -r .head_sha run.json)" --jq .content \
             | base64 -d | jq -r .version > version.txt
-          echo "version=$(cat version.txt)" >> "$GITHUB_OUTPUT"
+          # The repo holds the milestone (0.8.0); that run's builds were stamped 0.8.<run number> (scripts/stamp-version.mjs)
+          echo "version=$(cut -d. -f1,2 version.txt).$(jq -r .run_number run.json)" >> "$GITHUB_OUTPUT"
       - name: Download the store files from that run
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0 (Node.js 24)
         with:
