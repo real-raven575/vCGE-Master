@@ -12,7 +12,7 @@ No ads, no tracking, no accounts, no internet: the app talks to nothing but its 
 
 ## 📲 Get vCGE
 
-- **Try the free beta now (0.8.1):** [real-raven575.github.io/vCGE-Master](https://real-raven575.github.io/vCGE-Master/), in your phone's or computer's browser. Its future home, vcge.app, is not live yet.
+- **Try the free beta now (0.8):** [real-raven575.github.io/vCGE-Master](https://real-raven575.github.io/vCGE-Master/), in your phone's or computer's browser. Its future home, vcge.app, is not live yet.
 - **Google Play, coming first at $0.99.** It starts with a closed test. To be a tester, ask to join the [vcge-testers Google Group](https://groups.google.com/g/vcge-testers).
 - **Microsoft Store**, also $0.99, is planned after Google Play.
 - The source code here stays free and open. The store builds cost $0.99 once, with no ads and no subscription.
