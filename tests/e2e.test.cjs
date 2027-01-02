@@ -1481,6 +1481,8 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     ok('PIN setup pop-up: the Vault page\'s colours and buttons, titled "Session PIN"', s0.title === 'Session PIN' && s0.bg === s0.pageBg && s0.save === 'vault-btn' && s0.skip === 'vault-btn-quiet', JSON.stringify(s0));
     if (EDITION_PLAIN) ok('plain edition: no Ghost and no paw prints on the PIN setup pop-up; the PIN box shows its own dots', !s0.ghost && !s0.paws && s0.pinColor !== 'rgba(0, 0, 0, 0)', JSON.stringify(s0));
     else ok('PIN setup pop-up: Ghost looks away over four empty paw prints', s0.ghost && s0.paws && s0.face === 'away' && s0.filled === '0', JSON.stringify(s0));
+    if (!EDITION_PLAIN) ok('PIN setup pop-up: raven575\'s hand-drawn Ghost shows, arms down', await p8.$eval('#quickSetupGhost', g => g.dataset.drawn === 'on'
+      && [...g.querySelectorAll('.ghost-pose')].filter(i => getComputedStyle(i).opacity === '1').map(i => i.getAttribute('class')).join() === 'ghost-pose ghost-pose-down'));
     await p8.fill('#sessionPinInput', '12');
     const s2 = await setup8();
     ok('PIN setup pop-up: two digits typed, both paws over the eyes and two paw prints fill', s2.face === 'both' && s2.filled === '2', JSON.stringify(s2));
@@ -1529,20 +1531,29 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
         pawV: op('.ghost-paw-right'), pawW: op('.ghost-paw-left'), wink: op('.ghost-wink'), winkVis: vis('.ghost-wink'), eyes: op('.ghost-eyes'), shades: op('.ghost-shades'), shadesVis: vis('.ghost-shades'),
         filledPaws: [...document.querySelectorAll('#vaultPinPaws .vault-paw')].filter(s => getComputedStyle(s).fill !== 'none').length,
         pinColor: getComputedStyle(document.getElementById('vaultPin')).color,
-        ring: document.getElementById('vaultLockRing').getAttribute('stroke-dashoffset'), tail: document.getElementById('vaultTailMaskRing').getAttribute('stroke-dashoffset') };
+        ring: document.getElementById('vaultLockRing').getAttribute('stroke-dashoffset'), tail: document.getElementById('vaultTailMaskRing').getAttribute('stroke-dashoffset'),
+        // raven575's hand-drawn Ghost (CRTV-0149): which pose shows, and whether the vector Ghost is hidden under it
+        drawn: (document.getElementById('vaultGhost') || { dataset: {} }).dataset.drawn || '',
+        pose: [...document.querySelectorAll('#vaultGhost .ghost-pose')].filter(i => getComputedStyle(i).opacity === '1').map(i => i.getAttribute('class').replace('ghost-pose ghost-pose-', '')).join(),
+        poseBox: (() => { const i = document.querySelector('#vaultGhost .ghost-pose-down'); return i ? Math.round(i.getBoundingClientRect().width) : 0; })(),
+        vectorHidden: [...document.querySelectorAll('#vaultGhost > g:not(.ghost-drawn)')].every(g => getComputedStyle(g).display === 'none') };
     });
     const f0 = await face8();
+    if (!EDITION_PLAIN) ok('lock screen: raven575\'s hand-drawn Ghost shows, arms down, in place of the vector one', f0.drawn === 'on' && f0.pose === 'down' && f0.vectorHidden && f0.poseBox >= 80, JSON.stringify(f0));
     if (EDITION_PLAIN) ok('plain edition: no Ghost, no paw prints and no tail bands on the lock screen; the PIN box shows its own dots', !f0.ghost && !f0.paws && !f0.bands && f0.pinColor !== 'rgba(0, 0, 0, 0)', JSON.stringify(f0));
     else ok('lock screen: Creative\'s Ghost has his eyes open but looks away, paws down, over four empty paw prints in the PIN box', f0.ghost && !f0.oldParts && f0.paws && f0.face === 'away' && f0.look !== 'none' && f0.filled === '0' && f0.filledPaws === 0 && f0.pawV === '0' && f0.pawW === '0' && f0.winkVis === 'hidden' && f0.shadesVis === 'hidden', JSON.stringify(f0));
     ok('lock screen: the tail\'s bands follow the ring\'s countdown', f0.tail === f0.ring, JSON.stringify(f0));
     await p8.type('#vaultPin', '1'); await p8.waitForTimeout(500);
     const f1 = await face8();
+    if (!EDITION_PLAIN) ok('1st digit: the hand-drawn Ghost puts one paw over an eye', f1.pose === 'left', JSON.stringify(f1));
     ok('1st digit: one paw covers one eye and one paw print fills', f1.face === 'one' && f1.filled === '1' && (EDITION_PLAIN || (f1.filledPaws === 1 && f1.pawV === '1' && f1.pawW === '0')), JSON.stringify(f1));
     await p8.type('#vaultPin', '3'); await p8.waitForTimeout(500);
     const f2 = await face8();
+    if (!EDITION_PLAIN) ok('2nd digit: the hand-drawn Ghost covers both eyes', f2.pose === 'up', JSON.stringify(f2));
     ok('2nd digit: both paws cover the eyes and two paw prints fill', f2.face === 'both' && f2.filled === '2' && (EDITION_PLAIN || (f2.filledPaws === 2 && f2.pawV === '1' && f2.pawW === '1')), JSON.stringify(f2));
     await p8.type('#vaultPin', '5'); await p8.waitForTimeout(500);
     const f3 = await face8();
+    if (!EDITION_PLAIN) ok('3rd digit: the hand-drawn Ghost peeks with the other paw up', f3.pose === 'right', JSON.stringify(f3));
     ok('3rd digit: paws down, a wink and raised brows; the open eye glances down', f3.face === 'wink' && f3.filled === '3' && (EDITION_PLAIN || (f3.filledPaws === 3 && f3.pawV === '0' && f3.pawW === '0' && f3.wink === '1' && f3.winkVis === 'visible' && /, -3\)$/.test(f3.browsUp) && /, 2\.4\)$/.test(f3.look))), JSON.stringify(f3));
     const box8 = await p8.evaluate(() => { const i = document.getElementById('vaultPin'); return { type: i.type, mask: i.style.webkitTextSecurity, max: i.maxLength, labels: i.labels.length, pawsHidden: document.getElementById('vaultPinPaws').getAttribute('aria-hidden'), ghostHidden: document.getElementById('vaultGhost').getAttribute('aria-hidden') }; });
     ok('the paw prints are drawing only: the PIN box is still a masked 4-digit field', (box8.type === 'password' || (box8.type === 'text' && box8.mask === 'disc')) && box8.max === 4 && box8.labels > 0 && box8.pawsHidden === 'true' && box8.ghostHidden === 'true', JSON.stringify(box8));
@@ -1905,7 +1916,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await p11.click('#clearFormBtn'); await p11.click('#navSettings'); await p11.waitForTimeout(200);
     await p11.goBack(); await p11.waitForTimeout(300);
     ok('Back with an empty card and Settings open closes Settings first', p11.url() === ORIGIN && !(await p11.isVisible('#settingsSheet')), p11.url());
-    await p11.goBack(); await p11.waitForTimeout(500);
+    // Leaving is the browser's navigation, not the app's: wait for the address to change (up to 5 s) instead of a fixed
+    // 500 ms, which the iPhone profile (about 2x slower than desktop WebKit) ran out of on PR #150
+    await p11.goBack(); await p11.waitForURL(u => u.href !== ORIGIN, { timeout: 5000 }).catch(() => {});
     ok('then Back with nothing open and an empty card leaves, as before', p11.url() !== ORIGIN, p11.url());
     ok('Back guard: no page errors', errors11.length === 0, errors11.join(' | '));
     await ctx11.close();
@@ -4244,6 +4257,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
       ok('welcome (0.8): Shutout waves above the title, centred', await pH.isVisible('#welcomeArt')
         && await pH.$eval('#welcomeArt', a => { const r = a.getBoundingClientRect(), t = document.getElementById('welcomeTitle').getBoundingClientRect();
           return r.height >= 100 && r.bottom <= t.top && Math.abs((r.left + r.right) / 2 - (t.left + t.right) / 2) < 2; }));
+      ok('welcome: Shutout is raven575\'s hand-drawn waving turtle (CRTV-0150), a picture inside the same SVG, and it has loaded',
+        await pH.$eval('#welcomeArt', a => { const i = a.querySelector('image'); return a.dataset.drawn === 'on' && !!i && /^data:image\/webp;base64,/.test(i.getAttribute('href'))
+          && i.getBoundingClientRect().width >= 100 && a.getAttribute('aria-label') === 'Shutout the Box Turtle waving'; }));
       ok('Thank You page: the logo is drawn from the bundled file', await pH.$eval('#thankYouPage .vcge-welcome-logo', el => /url\(/.test(getComputedStyle(el).backgroundImage) && el.getAttribute('aria-label') === 'vCGE'));
     } else {
       ok('plain edition: the Welcome card says "Scan a card. Keep the contact." with no tagline and no Shutout', first.title === 'Scan a card. Keep the contact.' && first.tagline === undefined

@@ -32,7 +32,7 @@ import { BiometricUnlock, biometricAvailable } from './modules/mod02-vault/biome
 import { maskSecretInputs } from './modules/mod02-vault/secretInputs.js';
 import { LockHandoff } from './modules/mod02-vault/lockHandoff.js';
 import { WipeDialog, startFresh } from './modules/mod02-vault/wipeDialog.js';
-import { syncLockFace, syncSetupFace, farewell } from './modules/mod02-vault/lockFace.js';
+import { syncLockFace, syncSetupFace, farewell, drawGhosts } from './modules/mod02-vault/lockFace.js';
 import { VCGEActiveCamera } from './modules/mod03-camera/camera.js';
 import { CropEditor, whenDrawable } from './modules/mod03-camera/cropEditor.js';
 import { isBlobUrl, photoAsDataUrl, releasePhotoUrl, toPhotoUrl } from './modules/mod03-camera/photoUrl.js';
@@ -1671,6 +1671,7 @@ function boot() {
     $('vaultLockNowBtn').addEventListener('click', () => { if (sessionPin.isSet()) { closeSheet('vaultPage'); quickLock('Lock button'); lockedFromVault = true; } });
     $('quickSetupForm').addEventListener('submit', saveSessionPin);
     $('sessionPinInput').addEventListener('input', syncSetupFace);
+    drawGhosts();   // raven575's hand-drawn Ghost on the lock screen and PIN setup (CRTV-0149)
     $('quickSetupSkipBtn').addEventListener('click', closeQuickSetup);
     $('setSessionPinBtn').addEventListener('click', openQuickSetup);
     $('pinSwitch').addEventListener('click', togglePin);
