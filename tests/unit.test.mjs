@@ -2536,6 +2536,52 @@ ok('share barrel exports its public API', ['globalEventBus','EventBus','Events',
       /id="capIris"[\s\S]{0,900}?class="o-01-scan-iris"/.test(html) && /id="vaultGhost"[^>]*>[\s\S]{0,3000}?class="ghost-eyes"/.test(html)
       && /id="ocrMorePhotoOwl"[^>]*>[\s\S]{0,1200}?class="o-glyph-cant-read"/.test(html) && /id="ocrReadOwl"[^>]*>[\s\S]{0,2500}?class="glyph-pupils"/.test(html) && !html.includes('id="toastFalcon"')
       && !/class="(owl-body|vg-head|falcon-body)"/.test(html)); }
+  { // raven575's hand-drawn Ghost and Shutout (CRTV-0149, CRTV-0150, 2027-01-01): pictures inside the inline SVG
+    const drawn = await import(`${R}/modules/mod01-shell/handDrawnArt.js`);
+    const code = fs.readFileSync(`${R}/modules/mod01-shell/handDrawnArt.js`, 'utf8');
+    const script = fs.readFileSync(`${R}/../scripts/hand_drawn_art.py`, 'utf8');
+    const pinned = [...script.matchAll(/\('([\w-]+\.png)',\s*'([0-9a-f]{64})'\)/g)].map(m => `${m[1]} ${m[2]}`);
+    ok('hand-drawn art: four Ghost poses and Shutout waving, each a WebP data: URL made from the PNGs on Creative\'s cards (sha256 pinned)',
+      Object.keys(drawn.HAND_DRAWN).join() === 'ghost_down,ghost_up,ghost_left,ghost_right,shutout_wave'
+      && Object.values(drawn.HAND_DRAWN).every(u => /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(u))
+      && pinned.length === 5 && pinned.every(l => code.includes(`//   ${l}`))
+      && pinned.some(l => l.startsWith('ghost-arms-up-transparent.png b6b551007aa1')) && pinned.some(l => l.startsWith('shutout-wave-transparent.png 3d9b548f1055')));
+    ok('hand-drawn art: the tour\'s Ghost and Shutout are raven575\'s drawings inside the SVG, and pass the safety check',
+      art.TOUR_ART.ghost.svg.includes(drawn.HAND_DRAWN.ghost_down) && art.TOUR_ART.shutout.svg.includes(drawn.HAND_DRAWN.shutout_wave)
+      && art.safeSvg(art.TOUR_ART.ghost.svg) && art.safeSvg(art.TOUR_ART.shutout.svg) && /^<svg [^>]*viewBox="0 0 160 160"><circle /.test(art.TOUR_ART.ghost.svg));
+    ok('hand-drawn art: the safety check lets in only a WebP or PNG data: picture with a place and size (no SVG picture, handler, outside link or extra attribute)',
+      art.safeSvg('<svg><image href="data:image/webp;base64,QUJD" x="0" y="0" width="160" height="160"/></svg>')
+      && art.safeSvg('<svg><image href="data:image/png;base64,QUJD"/></svg>')
+      && !art.safeSvg('<svg><image href="data:image/svg+xml;base64,QUJD"/></svg>')
+      && !art.safeSvg('<svg><image href="data:image/png;base64,QUJD" onload="x()"/></svg>')
+      && !art.safeSvg('<svg><image href="data:image/png;base64,QUJD" class="a"/></svg>')
+      && !art.safeSvg('<svg><image xlink:href="https://x.test/a.png"/></svg>')
+      && !art.safeSvg('<svg><image href="data:image/png;base64,QUJD"/><use href="https://x.test/u"/></svg>'));
+    const face = await import(`${R}/modules/mod02-vault/lockFace.js`);
+    const made = [];
+    const el = (tag) => { const n = { tag, attrs: {}, kids: [], setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { this.kids.push(c); } }; made.push(n); return n; };
+    const svgs = { vaultGhost: { dataset: {}, kids: [], appendChild(c) { this.kids.push(c); } }, quickSetupGhost: { dataset: {}, kids: [], appendChild(c) { this.kids.push(c); } } };
+    const doc = { getElementById: (id) => svgs[id] || null, createElementNS: (ns, tag) => ns === 'http://www.w3.org/2000/svg' ? el(tag) : null };
+    const first = face.drawGhosts(doc), again = face.drawGhosts(doc);
+    const poses = svgs.vaultGhost.kids[0] ? svgs.vaultGhost.kids[0].kids.map(i => i.attrs.class) : [];
+    ok('hand-drawn Ghost: the lock screen and PIN setup each get the four poses once, every picture from the pinned art',
+      first === 2 && again === 0 && svgs.vaultGhost.dataset.drawn === 'on' && svgs.quickSetupGhost.dataset.drawn === 'on'
+      && svgs.vaultGhost.kids.length === 1 && svgs.vaultGhost.kids[0].attrs.class === 'ghost-drawn'
+      && poses.join() === 'ghost-pose ghost-pose-down,ghost-pose ghost-pose-left,ghost-pose ghost-pose-up,ghost-pose ghost-pose-right'
+      && made.filter(n => n.tag === 'image').every(n => Object.values(drawn.HAND_DRAWN).includes(n.attrs.href)), JSON.stringify({ first, again, poses }));
+    const vcss = fs.readFileSync(`${R}/modules/mod02-vault/vault.css`, 'utf8');
+    ok('hand-drawn Ghost: each of the five faces shows one pose (0 arms down, 1 one paw, 2 both paws, 3 the other paw, 4 arms down), the vector Ghost hides only once the poses are in',
+      face.FACES.every(f => face.GHOST_POSES[f] && vcss.includes(`[data-face="${f}"] .vault-ghost .ghost-pose-${face.GHOST_POSES[f]}`))
+      && Object.values(face.GHOST_POSES).join() === 'down,left,up,right,down'
+      && vcss.includes('.vault-ghost[data-drawn="on"] > g:not(.ghost-drawn) { display: none; }')
+      && vcss.includes('.vault-ghost:not([data-drawn="on"]) .ghost-drawn { display: none; }'));
+    const wel = await import(`${R}/modules/mod01-shell/welcome.js`);
+    const wsvg = { dataset: {}, kids: ['old'], replaceChildren(...k) { this.kids = k; } };
+    const put = wel.drawShutout(wsvg, doc), put2 = wel.drawShutout(wsvg, doc);
+    ok('hand-drawn Shutout: the welcome card\'s waving Shutout becomes raven575\'s drawing (disc + picture), once; plain still removes him',
+      put && !put2 && wsvg.dataset.drawn === 'on' && wsvg.kids.map(k => k.tag).join() === 'circle,image' && wsvg.kids[1].attrs.href === drawn.HAND_DRAWN.shutout_wave
+      && /if \(isPlain\(\)\) \['welcomeArt', 'welcomeTagline'\][^\n]*\n\s*else drawShutout\(document\.getElementById\('welcomeArt'\)\);/.test(fs.readFileSync(`${R}/modules/mod01-shell/welcome.js`, 'utf8')));
+  }
   const fakeDoc = { createElement: () => ({ dataset: {}, setAttribute(k, v) { this[k] = v; }, className: '', textContent: '', innerHTML: '' }) };
   const slot = art.tourArtEl('iris', fakeDoc, false);
   ok('tour art: the slot holds the drawing, hidden from screen readers; none in plain or for no pilot',

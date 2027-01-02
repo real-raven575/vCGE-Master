@@ -195,6 +195,20 @@ button.vault-switch[aria-checked="true"] .vault-switch-knob { left: auto; right:
 }
 @keyframes vault-dissolve { 0%, 45% { opacity: 1; filter: none; } 100% { opacity: 0; filter: blur(6px); } }
 
+/* raven575's hand-drawn Ghost (CRTV-0149, 2027-01-01): four poses inside the same SVG (lockFace.js drawGhosts). Once they
+   are in, the vector Ghost is hidden and one pose shows per face (GHOST_POSES); he is a little bigger so the drawing reads. */
+.vault-ghost[data-drawn="on"] { width: 6rem; height: 6rem; }
+.vault-ghost[data-drawn="on"] > g:not(.ghost-drawn) { display: none; }
+.vault-ghost .ghost-pose { opacity: 0; }
+.vault-ghost:not([data-drawn="on"]) .ghost-drawn { display: none; }
+:is(#vaultModal, #quickSetupModal):not([data-face]) .vault-ghost .ghost-pose-down,
+:is(#vaultModal, #quickSetupModal)[data-face="away"] .vault-ghost .ghost-pose-down,
+:is(#vaultModal, #quickSetupModal)[data-face="one"] .vault-ghost .ghost-pose-left,
+:is(#vaultModal, #quickSetupModal)[data-face="both"] .vault-ghost .ghost-pose-up,
+:is(#vaultModal, #quickSetupModal)[data-face="wink"] .vault-ghost .ghost-pose-right,
+:is(#vaultModal, #quickSetupModal)[data-face="shades"] .vault-ghost .ghost-pose-down { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) { .vault-ghost .ghost-pose { transition: opacity 0.2s ease; } }
+
 /* V2: four paw prints over the PIN box, one filled per digit. Empty paws are outlines, typed paws are solid, so the
    shape carries the count (colour-blind mode); they are sized in em, so they grow with the text size. The box's own
    dots are hidden under them; the box is unchanged for screen readers and the keyboard. */

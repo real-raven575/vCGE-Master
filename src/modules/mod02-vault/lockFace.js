@@ -16,11 +16,45 @@
  */
 import { PIN_LENGTH } from './sessionPin.js';
 import { isShelved } from '../mod01-shell/edition.js';
+import { HAND_DRAWN } from '../mod01-shell/handDrawnArt.js';
 
 const $ = (id) => document.getElementById(id);
 
 /** Ghost's face for 0, 1, 2, 3 and 4 digits typed. */
 export const FACES = ['away', 'one', 'both', 'wink', 'shades'];
+
+/**
+ * raven575's hand-drawn Ghost (CRTV-0149, 2027-01-01), four poses, put in as pictures inside his inline SVG ("Picture
+ * inside the SVG", raven575 23:41 UTC 2027-01-01). Which pose each face shows (vault.css): no digits = arms down, 1 = one
+ * paw over an eye, 2 = both paws, 3 = the other paw (peeking), 4 = arms down again as the lock screen dissolves. The
+ * wink and the sunglasses have no hand-drawn pose yet, so those faces borrow the nearest one.
+ */
+export const GHOST_POSES = Object.freeze({ away: 'down', one: 'left', both: 'up', wink: 'right', shades: 'down' });
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** Puts the hand-drawn poses into Ghost's drawings (lock screen and PIN setup). The vector Ghost stays underneath and
+ *  comes back if this never runs; vault.css shows one pose per face. Returns how many drawings got the poses. */
+export function drawGhosts(doc = document) {
+    let done = 0;
+    for (const id of ['vaultGhost', 'quickSetupGhost']) {
+        const svg = doc.getElementById(id);
+        if (!svg || svg.dataset.drawn === 'on') continue;
+        const g = doc.createElementNS(SVG_NS, 'g');
+        g.setAttribute('class', 'ghost-drawn');
+        for (const pose of ['down', 'left', 'up', 'right']) {
+            const img = doc.createElementNS(SVG_NS, 'image');
+            img.setAttribute('class', `ghost-pose ghost-pose-${pose}`);
+            img.setAttribute('href', HAND_DRAWN[`ghost_${pose}`]);
+            for (const [k, v] of [['x', '0'], ['y', '0'], ['width', '160'], ['height', '160']]) img.setAttribute(k, v);
+            g.appendChild(img);
+        }
+        svg.appendChild(g);
+        svg.dataset.drawn = 'on';
+        done += 1;
+    }
+    return done;
+}
 /** How long the sunglasses stay on and the lock screen takes to dissolve (vault.css: 45 % hold, then the fade). */
 export const FAREWELL_MS = 1000;
 

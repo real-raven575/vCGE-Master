@@ -17,6 +17,7 @@ import { isPlain } from './edition.js';
 import { go, current, openSheet, closeSheet, sheetOpen, cardEl, requestCancel, requestStartOver, SWIPE_PX } from './deck.js';
 import { tourSeen, rememberTourSeen, setEasyMode } from './settings.js';
 import { tourArtEl } from './tourArt.js';
+import { HAND_DRAWN } from './handDrawnArt.js';
 
 // A step lights its card, or one part of it (spot) when that part is in view: on Capture, the viewfinder and the shutter row.
 export const TOUR_STEPS = [
@@ -77,12 +78,28 @@ export function endSplashOnInput(doc = document) {
     for (const t of ['pointerdown', 'keydown']) doc.addEventListener(t, end, true);
 }
 
+/** raven575's hand-drawn Shutout, waving (CRTV-0150, 2027-01-01), in place of the vector one on the welcome card: the
+ *  soft disc stays and the drawing goes inside the same inline SVG as a picture. Returns true once he is in. */
+export function drawShutout(svg, doc = document) {
+    if (!svg || svg.dataset.drawn === 'on') return false;
+    const ns = 'http://www.w3.org/2000/svg';
+    const disc = doc.createElementNS(ns, 'circle');
+    for (const [k, v] of [['cx', '80'], ['cy', '82'], ['r', '72'], ['fill', 'var(--color-soft,#f3ece0)']]) disc.setAttribute(k, v);
+    const img = doc.createElementNS(ns, 'image');
+    img.setAttribute('href', HAND_DRAWN.shutout_wave);
+    for (const [k, v] of [['x', '0'], ['y', '0'], ['width', '160'], ['height', '160']]) img.setAttribute(k, v);
+    svg.replaceChildren(disc, img);
+    svg.dataset.drawn = 'on';
+    return true;
+}
+
 export function renderWelcomeCard() {
     endSplashOnInput();
     const host = document.getElementById('welcomeBody');
     if (!host) return;
     // Shutout's art and the tagline are the branded edition's (screens-r2.css also hides them in plain before this runs)
     if (isPlain()) ['welcomeArt', 'welcomeTagline'].forEach(id => { const n = document.getElementById(id); if (n) n.remove(); });
+    else drawShutout(document.getElementById('welcomeArt'));
     const on = (id, fn) => { const b = document.getElementById(id); if (b) b.addEventListener('click', fn); };
     on('welcomePinBtn', () => openSheet('vaultPage'));
     on('welcomeTourBtn', () => startTour());
