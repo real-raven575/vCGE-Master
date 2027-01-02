@@ -1912,7 +1912,9 @@ const cameraFeedMissing = (page) => page.evaluate(() => [typeof HTMLCanvasElemen
     await p11.click('#clearFormBtn'); await p11.click('#navSettings'); await p11.waitForTimeout(200);
     await p11.goBack(); await p11.waitForTimeout(300);
     ok('Back with an empty card and Settings open closes Settings first', p11.url() === ORIGIN && !(await p11.isVisible('#settingsSheet')), p11.url());
-    await p11.goBack(); await p11.waitForTimeout(500);
+    // Leaving is the browser's navigation, not the app's: wait for the address to change (up to 5 s) instead of a fixed
+    // 500 ms, which the iPhone profile (about 2x slower than desktop WebKit) ran out of on PR #150
+    await p11.goBack(); await p11.waitForURL(u => u.href !== ORIGIN, { timeout: 5000 }).catch(() => {});
     ok('then Back with nothing open and an empty card leaves, as before', p11.url() !== ORIGIN, p11.url());
     ok('Back guard: no page errors', errors11.length === 0, errors11.join(' | '));
     await ctx11.close();
